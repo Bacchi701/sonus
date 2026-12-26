@@ -118,8 +118,13 @@ def pagina(ids, dar, q, tope):
         "offset": desde,
         "previous": None,
         "total": len(ids),
-        "items": [dar(i) for i in ids[desde : desde + limite]],
+        "items": [i and dar(i) for i in ids[desde : desde + limite]],
     }
+
+
+def con_escondidas(ids):
+    """Spotify manda vacías las listas que no muestra a otras apps, y las cuenta igual."""
+    return [i for n, id_ in enumerate(ids) for i in ([None, id_] if n % 2 else [id_])]
 
 
 def llano(texto):
@@ -141,7 +146,7 @@ def buscar(q):
         "track": ("tracks", pistas, j_pista),
         "artist": ("artists", [i for i, a in C.artistas.items() if calza(a["name"])], lambda i: j_artista(i, True)),
         "album": ("albums", [i for i, a in C.albumes.items() if calza(a["name"], artista(a["artista"]))], j_album),
-        "playlist": ("playlists", [i for i, p in C.listas.items() if calza(p["name"])], j_lista),
+        "playlist": ("playlists", con_escondidas(i for i, p in C.listas.items() if calza(p["name"])), j_lista),
     }
     tipos = q.get("type", "track").split(",")
     return {todo[t][0]: pagina(todo[t][1], todo[t][2], q, 10) for t in tipos if t in todo}
@@ -413,7 +418,8 @@ def api(metodo, ruta, q, cuerpo):
         case ("GET", "me"):
             return 200, {"display_name": "Bruno", "id": "bruno", "product": "premium", "type": "user"}
         case ("GET", "me", "playlists"):
-            return 200, pagina(list(C.listas), j_lista, q, 50)
+            # También puede entregar menos de las que se le piden.
+            return 200, pagina(con_escondidas(C.listas), j_lista, q, 20)
         case ("GET", "me", "albums"):
             dar = lambda i: {
                 "added_at": "2026-01-01T00:00:00Z",
