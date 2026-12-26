@@ -165,7 +165,11 @@ impl Obra<'_> {
             let arriba = Rect::nuevo(x, r.y + self.p(10), an, self.p(20));
             self.texto(arriba, &nombre, fuente, self.t.texto, Lado::Izquierda);
             let abajo = Rect::nuevo(x, r.y + self.p(29), an, self.p(18));
-            self.texto(abajo, &detalle, Fuente::Menuda, self.t.suave, Lado::Izquierda);
+            // De quién es la lista se dice solo si cabe junto con cuántas canciones tiene.
+            let corto = detalle.rsplit_once(", ").filter(|(d, _)| d.starts_with("De ")).map(|(_, n)| n);
+            let cabe = self.ancho(&detalle, Fuente::Menuda) <= an;
+            let detalle = corto.filter(|_| !cabe).unwrap_or(&detalle);
+            self.texto(abajo, detalle, Fuente::Menuda, self.t.suave, Lado::Izquierda);
         }
         self.zona_en(self.d.estante, r, accion);
     }
