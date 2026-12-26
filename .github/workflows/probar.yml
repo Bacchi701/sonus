@@ -1,5 +1,5 @@
-# Compila Chincol en un Windows real, corre todas las pruebas, lo usa con un Spotify de mentira y mide
-# la RAM. Se lanza a mano: en un repositorio privado los minutos de Windows cuentan doble.
+# Compila Chincol en un Windows real, corre todas las pruebas, le pasa el antivirus, lo usa con un Spotify
+# de mentira y mide la RAM. Se lanza a mano: en un repositorio privado los minutos de Windows cuentan doble.
 name: Probar
 
 on:
@@ -46,6 +46,10 @@ jobs:
       - name: Pruebas automáticas
         run: cargo test --locked --target $env:OBJETIVO --lib
 
+      - name: Revisar el ejecutable
+        shell: pwsh
+        run: ./herramientas/revisar-exe.ps1 "target/$env:OBJETIVO/release/Chincol.exe"
+
       - name: Usar la app y medirla
         shell: pwsh
         run: |
@@ -84,8 +88,8 @@ jobs:
             medicion/capturas
 
   guardar:
-    # Deja las cifras y las capturas en la rama `medicion`, para mirarlas sin descargar nada. Va aparte
-    # porque es lo único que necesita permiso para escribir en el repositorio.
+    # Deja en la rama `medicion` las cifras, las capturas y el ejecutable. Va aparte porque es lo único que
+    # necesita permiso para escribir en el repositorio.
     needs: probar
     if: always() && needs.probar.result != 'cancelled'
     runs-on: ubuntu-latest
@@ -96,13 +100,20 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
-      - run: |
+      - env:
+          RESULTADO: ${{ needs.probar.result }}
+        run: |
+          repo="https://github.com/$GITHUB_REPOSITORY.git"
+          gh auth setup-git
           gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name medicion --dir medicion
           cd medicion
-          rm -f Chincol.exe
           git init --quiet --initial-branch medicion
+          if [ "$RESULTADO" != success ]; then
+            # Uno que falló no se entrega: se queda el último que pasó todo, si lo hay.
+            rm -f Chincol.exe
+            git fetch --quiet --depth 1 "$repo" medicion && git checkout --quiet FETCH_HEAD -- Chincol.exe || true
+          fi
           git add --all
           git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com \
             commit --quiet --message "Medición de $GITHUB_SHA"
-          gh auth setup-git
-          git push --force "https://github.com/$GITHUB_REPOSITORY.git" medicion
+          git push --force "$repo" medicion

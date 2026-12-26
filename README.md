@@ -28,10 +28,10 @@ uses, Chincol va anotando cada caso y lo muestra al hacer clic en la cifra de me
 Se hace una sola vez y toma unos cinco minutos. Al abrirla por primera vez, la misma ventana te lleva por los
 pasos 2 a 4, con botones que abren cada página.
 
-1. **Descarga** `Chincol.exe` desde [la última versión](../../releases/latest) y déjalo en una carpeta donde
-   se vaya a quedar. No tiene instalador ni pide permisos de administrador. La primera vez Windows avisa que
-   no conoce al autor, porque el programa no tiene un certificado pagado: elige **Más información** y después
-   **Ejecutar de todas formas**.
+1. **Descarga** [`Chincol.exe`](https://github.com/Bacchi701/sonus/raw/medicion/Chincol.exe)
+   y déjalo en una carpeta donde se vaya a quedar. No tiene instalador ni pide permisos de administrador. Como
+   no tiene un certificado pagado, Windows avisa que no conoce al autor: si el navegador pregunta, elige
+   **Conservar**, y la primera vez que lo abras, **Más información** y después **Ejecutar de todas formas**.
 2. **Conecta tu biblioteca.** Spotify pide que cada persona registre su propia app. En
    [el panel](https://developer.spotify.com/dashboard) elige *Create app*, ponle cualquier nombre y descripción,
    pega `http://127.0.0.1:8898/chincol` en *Redirect URI*, marca *Web API* y guarda. Después copia el
@@ -109,6 +109,6 @@ cargo build --release --features simulacion --bin Chincol --example soloist_simu
 python herramientas/medir.py --app target/release/Chincol.exe --motor target/release/examples/soloist_simulado.exe
 ```
 
-- **Probar** (Actions, a mano) compila en un Windows real, corre las pruebas, usa la app como una persona y mide
-  la memoria. Deja las cifras y las capturas en la rama `medicion`.
-- **Publicar** se lanza al subir una etiqueta como `v1.0.0` y deja el ejecutable en Releases.
+Para sacar una versión nueva, lanza **Probar** en la pestaña Actions. Compila en un Windows real, corre las
+pruebas, revisa el ejecutable con el antivirus, usa la app como lo haría una persona y mide la memoria. Deja las
+cifras y las capturas en la rama `medicion`, y cambia el ejecutable de esa rama solo si todo salió bien.
