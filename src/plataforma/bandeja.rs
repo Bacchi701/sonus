@@ -1,0 +1,137 @@
+//! El icono junto al reloj, los menús y las teclas multimedia del teclado.
+
+use std::ptr::null;
+
+use windows_sys::Win32::Foundation::{HWND, POINT};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey, VK_MEDIA_NEXT_TRACK, VK_MEDIA_PLAY_PAUSE,
+    VK_MEDIA_PREV_TRACK, VK_MEDIA_STOP,
+};
+use windows_sys::Win32::UI::Shell::{
+    NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIIF_LARGE_ICON, NIIF_NOSOUND, NIIF_USER, NIM_ADD,
+    NIM_DELETE, NIM_MODIFY, NIM_SETVERSION, NOTIFYICON_VERSION_4, NOTIFYICONDATAW, Shell_NotifyIconW,
+};
+use windows_sys::Win32::UI::WindowsAndMessaging::*;
+
+use super::sistema::{ancho, copiar_en};
+use crate::nucleo::app::{Comando, Opcion};
+
+pub const WM_BANDEJA: u32 = WM_APP + 2;
+
+pub struct Bandeja {
+    ventana: HWND,
+    icono: HICON,
+    icono_grande: HICON,
+}
+
+impl Bandeja {
+    pub fn nueva(ventana: HWND, icono: HICON, icono_grande: HICON) -> Self {
+        Self { ventana, icono, icono_grande }
+    }
+
+    fn datos(&self) -> NOTIFYICONDATAW {
+        NOTIFYICONDATAW {
+            cbSize: size_of::<NOTIFYICONDATAW>() as u32,
+            hWnd: self.ventana,
+            uID: 1,
+            ..Default::default()
+        }
+    }
+
+    /// Pone el icono. También sirve para reponerlo cuando se reinicia el Explorador.
+    pub fn poner(&self, leyenda: &str) {
+        let mut d = self.datos();
+        d.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP | NIF_SHOWTIP;
+        d.uCallbackMessage = WM_BANDEJA;
+        d.hIcon = self.icono;
+        copiar_en(&mut d.szTip, leyenda);
+        unsafe {
+            Shell_NotifyIconW(NIM_ADD, &d);
+            d.Anonymous.uVersion = NOTIFYICON_VERSION_4;
+            Shell_NotifyIconW(NIM_SETVERSION, &d);
+        }
+    }
+
+    pub fn decir(&self, leyenda: &str) {
+        let mut d = self.datos();
+        d.uFlags = NIF_TIP | NIF_SHOWTIP;
+        copiar_en(&mut d.szTip, leyenda);
+        unsafe { Shell_NotifyIconW(NIM_MODIFY, &d) };
+    }
+
+    pub fn avisar(&self, titulo: &str, texto: &str) {
+        let mut d = self.datos();
+        d.uFlags = NIF_INFO;
+        d.dwInfoFlags = NIIF_USER | NIIF_LARGE_ICON | NIIF_NOSOUND;
+        d.hBalloonIcon = self.icono_grande;
+        copiar_en(&mut d.szInfoTitle, titulo);
+        copiar_en(&mut d.szInfo, texto);
+        unsafe { Shell_NotifyIconW(NIM_MODIFY, &d) };
+    }
+
+    pub fn quitar(&self) {
+        unsafe { Shell_NotifyIconW(NIM_DELETE, &self.datos()) };
+    }
+}
+
+/// Muestra un menú y devuelve lo que se eligió. No vuelve hasta que se cierra, y mientras tanto la
+/// ventana sigue recibiendo mensajes: hay que llamarla sin tener prestado el estado.
+pub fn menu(ventana: HWND, opciones: &[Opcion], p: POINT) -> Option<Comando> {
+    unsafe {
+        let menu = CreatePopupMenu();
+        if menu.is_null() {
+            return None;
+        }
+        for (i, o) in opciones.iter().enumerate() {
+            match o {
+                Opcion::Separador => {
+                    AppendMenuW(menu, MF_SEPARATOR, 0, null());
+                }
+                Opcion::Comando { texto, activa, marcada, .. } => {
+                    // Un «&» en el nombre de una canción no es un atajo.
+                    let texto = ancho(&texto.replace('&', "&&"));
+                    let estilo = MF_STRING
+                        | if *activa { MF_ENABLED } else { MF_GRAYED }
+                        | if *marcada { MF_CHECKED } else { MF_UNCHECKED };
+                    AppendMenuW(menu, estilo, i + 1, texto.as_ptr());
+                }
+            }
+        }
+        // La primera es la que hace el clic normal.
+        SetMenuDefaultItem(menu, 0, 1);
+        // Sin esto el menú no se cierra al pulsar en otra parte.
+        SetForegroundWindow(ventana);
+        let estilo = TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON;
+        let elegida = TrackPopupMenuEx(menu, estilo, p.x, p.y, ventana, null()) as usize;
+        PostMessageW(ventana, WM_NULL, 0, 0);
+        DestroyMenu(menu);
+        match opciones.get(elegida.checked_sub(1)?)? {
+            Opcion::Comando { comando, .. } => Some(*comando),
+            Opcion::Separador => None,
+        }
+    }
+}
+
+const TECLAS: [(u16, Comando); 4] = [
+    (VK_MEDIA_PLAY_PAUSE, Comando::Alternar),
+    (VK_MEDIA_STOP, Comando::Detener),
+    (VK_MEDIA_NEXT_TRACK, Comando::Siguiente),
+    (VK_MEDIA_PREV_TRACK, Comando::Anterior),
+];
+
+/// Recibe las teclas multimedia aunque se esté usando otro programa.
+pub fn teclas_multimedia(ventana: HWND, si: bool) {
+    for (i, (tecla, _)) in TECLAS.iter().enumerate() {
+        unsafe {
+            if si {
+                RegisterHotKey(ventana, i as i32, MOD_NOREPEAT, *tecla as u32);
+            } else {
+                UnregisterHotKey(ventana, i as i32);
+            }
+        }
+    }
+}
+
+pub fn comando_de_tecla(cual: usize) -> Option<Comando> {
+    TECLAS.get(cual).map(|t| t.1)
+}

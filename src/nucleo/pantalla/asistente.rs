@@ -104,9 +104,7 @@ impl Obra<'_> {
 
     fn campo(&mut self, r: Rect, limite: Rect, cual: Cual, sugerencia: &'static str, secreto: bool) -> i32 {
         let caja = Rect { al: self.p(40), an: r.an.min(self.p(440)), ..r };
-        self.redondo(caja, 8, mezclar(self.t.linea, self.t.suave, 90));
-        let borde = self.p(1).max(1);
-        self.redondo(caja.margen(borde, borde), 7, self.t.campo);
+        self.caja_de_texto(caja);
         let alto = self.p(20);
         let dentro =
             Rect::nuevo(caja.x + self.p(12), caja.y + (caja.al - alto) / 2, caja.an - self.p(24), alto);

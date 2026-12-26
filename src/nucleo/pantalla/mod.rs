@@ -113,6 +113,15 @@ impl Obra<'_> {
         }
     }
 
+    /// Fondo de un campo de texto. El borde toma el acento mientras se escribe en él.
+    fn caja_de_texto(&mut self, r: Rect) {
+        let activo = self.app.campo_enfocado;
+        let borde = if activo { self.p(2) } else { self.p(1) }.max(1);
+        let reposo = mezclar(self.t.linea, self.t.suave, 90);
+        self.redondo(r, 8, if activo { self.t.acento } else { reposo });
+        self.redondo(r.margen(borde, borde), 7, self.t.campo);
+    }
+
     fn recorte(&mut self, r: Rect) {
         self.e.trazadas.push(Trazada::Recorte(r));
     }

@@ -32,9 +32,7 @@ impl Obra<'_> {
     }
 
     fn buscador(&mut self, r: Rect) {
-        self.redondo(r, 8, self.t.linea);
-        let dentro = r.margen(self.p(1).max(1), self.p(1).max(1));
-        self.redondo(dentro, 7, self.t.campo);
+        self.caja_de_texto(r);
         self.icono(Icono::Lupa, Rect::nuevo(r.x + self.p(4), r.y, self.p(32), r.al), 18, self.t.suave);
         let buscando = self.app.panel.destino == Destino::Busqueda;
         let cierre = if buscando { self.p(34) } else { self.p(8) };

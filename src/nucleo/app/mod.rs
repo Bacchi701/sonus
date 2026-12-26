@@ -262,6 +262,10 @@ pub struct App {
     pub caratulas: Caratulas,
     /// `Some` mientras hay ventana.
     pub medidas: Option<Medidas>,
+    /// La ventana está minimizada: no vale la pena mover la aguja.
+    pub oculta: bool,
+    /// Se está escribiendo en el campo de texto.
+    pub campo_enfocado: bool,
     pub encima: Option<Accion>,
     /// Posición del puntero, para mostrar el tiempo sobre el dial.
     pub puntero: (i32, i32),
@@ -324,6 +328,8 @@ impl App {
             columna: Columna::default(),
             caratulas: Caratulas::default(),
             medidas: None,
+            oculta: false,
+            campo_enfocado: false,
             encima: None,
             puntero: (-1, -1),
             arrastre: None,
@@ -435,6 +441,19 @@ impl App {
         self.efecto(Efecto::Api(asunto, peticion));
     }
 
+    /// Lo que debe decir un campo al aparecer.
+    pub fn texto_de(&self, cual: Cual) -> &str {
+        match cual {
+            Cual::Buscador => match &self.panel.contenido {
+                Contenido::Busqueda(b) => &b.texto,
+                _ => "",
+            },
+            Cual::IdCliente if self.texto_id.is_empty() => &self.ajustes.id_cliente,
+            Cual::IdCliente => &self.texto_id,
+            Cual::Clave => &self.texto_clave,
+        }
+    }
+
     // ---- Ventana ----------------------------------------------------------------------------
 
     pub fn abrir_ventana(&mut self, medidas: Medidas, reloj: Reloj) {
@@ -477,6 +496,8 @@ impl App {
     /// Suelta todo lo que solo servía para la ventana. La música sigue.
     pub fn cerrar_ventana(&mut self, reloj: Reloj) {
         self.medidas = None;
+        self.oculta = false;
+        self.campo_enfocado = false;
         self.vuelta += 1;
         self.panel = Panel::nuevo(Destino::Consumo, self.vuelta);
         self.historial = Vec::new();
@@ -512,11 +533,15 @@ impl App {
                 None => ahora + self.rep.proximo_control(ahora),
             });
         }
-        if self.medidas.is_some() && self.avanza() {
+        if self.se_ve() && self.avanza() {
             // Justo después de cambiar de segundo.
             plazos.push(ahora + 1005 - (self.rep.posicion(ahora) % 1000) as u64);
         }
         plazos.into_iter().min().map(|plazo| plazo.saturating_sub(ahora).max(10))
+    }
+
+    fn se_ve(&self) -> bool {
+        self.medidas.is_some() && !self.oculta
     }
 
     fn avanza(&self) -> bool {
@@ -542,7 +567,7 @@ impl App {
             self.anuncio = None;
             self.ensuciar(Sucio::TODO);
         }
-        if self.medidas.is_some() && self.avanza() {
+        if self.se_ve() && self.avanza() {
             self.ensuciar(Sucio::DIAL);
         }
         self.revisar_pedido(reloj);
