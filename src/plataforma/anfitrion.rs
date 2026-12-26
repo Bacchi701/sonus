@@ -476,25 +476,36 @@ fn es_la_unica() -> bool {
     }
 }
 
+/// Le pide salir a la app que tiene esa ventana y espera a que termine.
+fn cerrar_app(clase: PCWSTR) {
+    unsafe {
+        let otra = FindWindowW(clase, null());
+        if otra.is_null() {
+            return;
+        }
+        let mut id = 0;
+        GetWindowThreadProcessId(otra, &mut id);
+        let proceso = OpenProcess(PROCESS_SYNCHRONIZE, 0, id);
+        PostMessageW(otra, WM_CLOSE, 0, 0);
+        if !proceso.is_null() {
+            if WaitForSingleObject(proceso, 10_000) != WAIT_OBJECT_0 {
+                archivos::anotar("la app que estaba abierta no se cerró");
+            }
+            CloseHandle(proceso);
+        }
+    }
+}
+
+/// Para reemplazar el programa o quitarlo.
+pub fn cerrar_la_abierta() {
+    cerrar_app(CLASE);
+}
+
 /// Toma el lugar de la app con su nombre anterior, Chincol, que usa la misma carpeta y el mismo motor.
 fn relevar_a_chincol() {
-    unsafe {
-        let otra = FindWindowW(w!("Chincol.Oculta"), null());
-        if !otra.is_null() {
-            let mut id = 0;
-            GetWindowThreadProcessId(otra, &mut id);
-            let proceso = OpenProcess(PROCESS_SYNCHRONIZE, 0, id);
-            PostMessageW(otra, WM_CLOSE, 0, 0);
-            if !proceso.is_null() {
-                if WaitForSingleObject(proceso, 10_000) != WAIT_OBJECT_0 {
-                    archivos::anotar("la versión anterior no se cerró");
-                }
-                CloseHandle(proceso);
-            }
-        }
-        // Con su marca tomada, si alguien la abre por costumbre se cierra sola.
-        CreateMutexW(null(), 1, w!("Local\\Chincol.Unica"));
-    }
+    cerrar_app(w!("Chincol.Oculta"));
+    // Con su marca tomada, si alguien la abre por costumbre se cierra sola.
+    unsafe { CreateMutexW(null(), 1, w!("Local\\Chincol.Unica")) };
     sistema::heredar_inicio("Chincol");
 }
 
@@ -556,8 +567,8 @@ fn leer_ajustes() -> (Ajustes, u64) {
     (ajustes, huella(&datos))
 }
 
-/// Abre la app y no vuelve hasta que se cierra.
-pub fn correr(en_bandeja: bool) {
+/// Abre la app y no vuelve hasta que se cierra. Con una novedad, la cuenta al abrir la ventana.
+pub fn correr(en_bandeja: bool, novedad: Option<&str>) {
     if !es_la_unica() {
         if !en_bandeja {
             llamar_a_la_otra();
@@ -603,6 +614,10 @@ pub fn correr(en_bandeja: bool) {
         atender();
     } else {
         mostrar_ventana();
+        if let Some(texto) = novedad {
+            con(|a| a.app.anunciar(texto, reloj()));
+            atender();
+        }
     }
     unsafe {
         let mut m = MSG::default();

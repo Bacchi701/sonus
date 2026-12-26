@@ -30,8 +30,8 @@ Se hace una sola vez y toma unos cinco minutos. Al abrirla por primera vez, la m
 pasos 2 a 4, con botones que abren cada página.
 
 1. **Descarga** [`Sonus.exe`](https://github.com/Bacchi701/sonus/raw/medicion/Sonus.exe)
-   y déjalo en una carpeta donde se vaya a quedar. No tiene instalador ni pide permisos de administrador. Como
-   no tiene un certificado pagado, Windows avisa que no conoce al autor: si el navegador pregunta, elige
+   y ábrelo. Se instala solo: queda en el menú Inicio y en Aplicaciones instaladas, y después puedes borrar el archivo
+   descargado. No pide permisos de administrador. Como no tiene un certificado pagado, Windows avisa que no conoce al autor: si el navegador pregunta, elige
    **Conservar**, y la primera vez que lo abras, **Más información** y después **Ejecutar de todas formas**.
 2. **Conecta tu biblioteca.** Spotify pide que cada persona registre su propia app. En
    [el panel](https://developer.spotify.com/dashboard) elige *Create app*, ponle cualquier nombre y descripción,
@@ -44,17 +44,18 @@ pasos 2 a 4, con botones que abren cada página.
    en este computador, o en tu celular conectado a la misma red, pon cualquier canción, toca el icono de
    dispositivos y elige **Sonus**. Si desde una no conecta, prueba desde la otra.
 
-Para tenerla a mano, haz clic derecho en `Sonus.exe` y elige **Anclar a Inicio**. Después puedes
+Para tenerla a mano, búscala en el menú Inicio, haz clic derecho y elige **Anclar a Inicio**. Después puedes
 desinstalar la app oficial, porque Sonus no la necesita.
 
 Si tu Windows 11 tiene encendido el *Control inteligente de aplicaciones*, no deja abrir ningún programa sin
 certificado ni permite excepciones. En ese caso hay que apagarlo en Seguridad de Windows, Control de
 aplicaciones y navegador.
 
-### Si ya usabas Chincol
+### Actualizarla
 
-Sonus es la misma app con otro nombre y otro diseño. Descarga `Sonus.exe`, ábrelo y listo: cierra Chincol si estaba
-abierta y sigue con tu cuenta, tu motor y tus ajustes. Después borra `Chincol.exe` y vuelve a anclar Sonus al Inicio.
+Descarga el `Sonus.exe` nuevo y ábrelo. Cierra la que estaba abierta, aunque sea Chincol, su primer nombre, ocupa su lugar
+y sigue con tu cuenta, tu motor y tus ajustes. Si antes la usabas como archivo suelto, borra ese archivo y vuelve a
+anclarla desde el menú Inicio.
 
 ## Usarla
 
@@ -119,9 +120,8 @@ El detalle, con las amenazas que se revisaron, está en [docs/diseno.md](docs/di
 
 ## Quitarla
 
-En los ajustes apaga **Iniciar con Windows** y usa **Desconectar y borrar mis datos**. Después sal desde el
-icono junto al reloj y borra `Sonus.exe` y la carpeta `%LOCALAPPDATA%\Sonus`. Si venías
-de Chincol, la carpeta es `%LOCALAPPDATA%\Chincol`.
+En Configuración de Windows, **Aplicaciones instaladas**, busca Sonus y elige **Desinstalar**. Cierra la app y borra el
+programa, el motor, tu permiso, la clave y los ajustes.
 
 ## Desarrollo
 

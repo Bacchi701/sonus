@@ -87,6 +87,17 @@ Las órdenes de cada día (pausar, saltar, volumen, posición) van directas a So
 Web API solo se usa para lo que Soloist no sabe hacer: leer la biblioteca, buscar y empezar una lista
 en una canción concreta.
 
+## Instalación
+
+No hay un instalador aparte. El mismo ejecutable, abierto desde cualquier otra carpeta, cierra la app si está abierta, se
+copia a `%LOCALAPPDATA%\Programs\Sonus`, crea el acceso del menú Inicio y su ficha en Aplicaciones instaladas, y abre esa
+copia. Uno más nuevo la actualiza; el mismo, o uno más antiguo, solo muestra la que ya está. Si no se puede instalar, la
+app funciona desde donde se abrió. Todo queda en la cuenta de la persona, sin permisos de administrador.
+
+`Sonus.exe --desinstalar`, que es lo que abre Windows, pregunta, cierra la app y borra todo: programa, motor, datos, acceso,
+inicio con Windows y ficha. Un programa abierto no puede borrarse a sí mismo, así que esa última copia pasa a la carpeta
+temporal, que Windows limpia.
+
 ## Cómo se gasta tan poco
 
 1. **Sin navegador.** La ventana se dibuja por franjas de 64 píxeles sobre un búfer que se reutiliza.

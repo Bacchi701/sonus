@@ -1,5 +1,6 @@
 //! Piezas sueltas de Windows: textos, reloj, registro, portapapeles y navegador.
 
+use std::ffi::c_void;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -13,8 +14,8 @@ use windows_sys::Win32::System::DataExchange::{
 use windows_sys::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
 use windows_sys::Win32::System::Ole::CF_UNICODETEXT;
 use windows_sys::Win32::System::Registry::{
-    HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegGetValueW,
-    RegSetKeyValueW,
+    HKEY_CURRENT_USER, REG_DWORD, REG_SZ, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegDeleteKeyValueW,
+    RegDeleteTreeW, RegGetValueW, RegSetKeyValueW,
 };
 use windows_sys::Win32::System::SystemInformation::{GetSystemDirectoryW, GetTickCount64};
 use windows_sys::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
@@ -116,23 +117,16 @@ pub fn prefiere_oscuro() -> bool {
     estado == ERROR_SUCCESS && valor == 0
 }
 
-const INICIO: *const u16 = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
+// ---- El registro, siempre en la parte de esta cuenta ---------------------------------------------
 
-fn orden_de_inicio() -> Option<String> {
-    let exe = std::env::current_exe().ok()?;
-    Some(format!("\"{}\" --bandeja", exe.display()))
-}
-
-/// Lo que Windows abre al iniciar con ese nombre.
-fn inicio_de(nombre: &str) -> Option<String> {
-    let nombre = ancho(nombre);
+pub fn leer_texto(llave: &str, nombre: &str) -> Option<String> {
     let mut buf = [0_u16; 600];
     let mut largo = size_of_val(&buf) as u32;
     let estado = unsafe {
         RegGetValueW(
             HKEY_CURRENT_USER,
-            INICIO,
-            nombre.as_ptr(),
+            ancho(llave).as_ptr(),
+            ancho(nombre).as_ptr(),
             RRF_RT_REG_SZ,
             null_mut(),
             buf.as_mut_ptr() as _,
@@ -143,34 +137,62 @@ fn inicio_de(nombre: &str) -> Option<String> {
     (estado == ERROR_SUCCESS).then_some(texto)
 }
 
+pub fn escribir_texto(llave: &str, nombre: &str, texto: &str) {
+    let texto = ancho(texto);
+    escribir(llave, nombre, REG_SZ, texto.as_ptr() as _, texto.len() * 2);
+}
+
+pub fn escribir_numero(llave: &str, nombre: &str, numero: u32) {
+    escribir(llave, nombre, REG_DWORD, &numero as *const u32 as _, 4);
+}
+
+/// Si la llave no existe, Windows la crea.
+fn escribir(llave: &str, nombre: &str, tipo: u32, datos: *const c_void, largo: usize) {
+    let (llave, nombre) = (ancho(llave), ancho(nombre));
+    unsafe {
+        RegSetKeyValueW(HKEY_CURRENT_USER, llave.as_ptr(), nombre.as_ptr(), tipo, datos, largo as u32);
+    }
+}
+
+fn borrar_valor(llave: &str, nombre: &str) {
+    unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, ancho(llave).as_ptr(), ancho(nombre).as_ptr()) };
+}
+
+pub fn borrar_llave(llave: &str) {
+    unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, ancho(llave).as_ptr()) };
+}
+
+const INICIO: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+
+fn orden_de_inicio(exe: &Path) -> String {
+    format!("\"{}\" --bandeja", exe.display())
+}
+
 /// Verdadero solo si lo que se inicia es esta misma copia del programa.
 pub fn inicia_con_windows() -> bool {
-    inicio_de(NOMBRE).is_some_and(|i| Some(i) == orden_de_inicio())
+    let orden = std::env::current_exe().map(|exe| orden_de_inicio(&exe)).ok();
+    orden.is_some() && leer_texto(INICIO, NOMBRE) == orden
+}
+
+pub fn iniciar_con_windows(si: bool) {
+    if !si {
+        borrar_valor(INICIO, NOMBRE);
+    } else if let Ok(exe) = std::env::current_exe() {
+        escribir_texto(INICIO, NOMBRE, &orden_de_inicio(&exe));
+    }
+}
+
+/// Si la app partía con Windows desde otra carpeta, ahora parte la instalada.
+pub fn mudar_inicio(instalada: &Path) {
+    if leer_texto(INICIO, NOMBRE).is_some() {
+        escribir_texto(INICIO, NOMBRE, &orden_de_inicio(instalada));
+    }
 }
 
 /// Si la app partía con Windows con otro nombre, ahora parte esta copia.
 pub fn heredar_inicio(anterior: &str) {
-    if inicio_de(anterior).is_some() {
+    if leer_texto(INICIO, anterior).is_some() {
         iniciar_con_windows(true);
-        unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, INICIO, ancho(anterior).as_ptr()) };
-    }
-}
-
-pub fn iniciar_con_windows(si: bool) {
-    let nombre = ancho(NOMBRE);
-    unsafe {
-        if !si {
-            RegDeleteKeyValueW(HKEY_CURRENT_USER, INICIO, nombre.as_ptr());
-        } else if let Some(orden) = orden_de_inicio() {
-            let orden = ancho(&orden);
-            RegSetKeyValueW(
-                HKEY_CURRENT_USER,
-                INICIO,
-                nombre.as_ptr(),
-                REG_SZ,
-                orden.as_ptr() as _,
-                (orden.len() * 2) as u32,
-            );
-        }
+        borrar_valor(INICIO, anterior);
     }
 }

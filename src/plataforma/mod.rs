@@ -8,6 +8,7 @@ mod buzon;
 mod cripto;
 mod dibujo;
 mod http;
+mod instalacion;
 mod instalador;
 mod memoria;
 mod motor;
@@ -24,8 +25,16 @@ pub fn principal() {
         let lugar = p.location().map(|l| format!("{}:{}", l.file(), l.line())).unwrap_or_default();
         archivos::anotar(&format!("error interno en {lugar}: {}", p.payload_as_str().unwrap_or_default()));
     }));
-    match std::env::args().nth(1).as_deref() {
+    let argumentos: Vec<String> = std::env::args().skip(1).take(2).collect();
+    let argumento = |i: usize| argumentos.get(i).map(String::as_str);
+    match argumento(0) {
         Some(instalador::ARGUMENTO) => instalador::correr(),
-        otro => anfitrion::correr(otro == Some("--bandeja")),
+        Some(instalacion::DESINSTALAR) => instalacion::desinstalar(argumento(1)),
+        otro => {
+            let en_bandeja = otro == Some("--bandeja");
+            if !instalacion::ceder(en_bandeja) {
+                anfitrion::correr(en_bandeja, otro.and_then(instalacion::novedad));
+            }
+        }
     }
 }

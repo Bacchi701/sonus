@@ -107,8 +107,13 @@ pub fn borrar_datos() -> bool {
     borrar(&todo, Duration::from_secs(2))
 }
 
+/// Borra la carpeta completa, con el motor y los ajustes. Solo al desinstalar.
+pub fn borrar_todo() -> bool {
+    borrar(&[base().to_path_buf()], Duration::from_secs(5))
+}
+
 /// Insiste un momento, porque el antivirus suele tener abierto lo recién escrito.
-fn borrar(rutas: &[PathBuf], plazo: Duration) -> bool {
+pub fn borrar(rutas: &[PathBuf], plazo: Duration) -> bool {
     let limite = Instant::now() + plazo;
     loop {
         let quedan = rutas.iter().filter(|r| {

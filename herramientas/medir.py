@@ -221,6 +221,26 @@ def foto(nombre, con_borde=False, sin_tocar=False):
     ImageGrab.grab(caja).save(CAPTURAS / f"{nombre}.png")
 
 
+class Abierta:
+    """Una app que no abrió este programa: la copia instalada, que la abre la que se descargó."""
+
+    def __init__(self, clase=VENTANA):
+        id_ = w.DWORD()
+        u.GetWindowThreadProcessId(w.HWND(u.FindWindowW(clase, None)), ctypes.byref(id_))
+        self.pid, self.proceso = id_.value, k.OpenProcess(0x100000 | 0x1000, False, id_.value)
+
+    def exe(self):
+        ruta, largo = ctypes.create_unicode_buffer(600), w.DWORD(600)
+        k.QueryFullProcessImageNameW(w.HANDLE(self.proceso), 0, ruta, ctypes.byref(largo))
+        return Path(ruta.value)
+
+    def wait(self, segundos):
+        codigo = w.DWORD()
+        k.WaitForSingleObject(w.HANDLE(self.proceso), int(segundos * 1000))
+        k.GetExitCodeProcess(w.HANDLE(self.proceso), ctypes.byref(codigo))
+        return codigo.value
+
+
 def abrir(*argumentos, exe=None, **entorno):
     global APP
     APP = subprocess.Popen([str(exe or A.app.resolve()), *argumentos], env=ENTORNO | entorno)
@@ -547,6 +567,73 @@ def mudanza():
     ENTORNO = antes
 
 
+def powershell(orden):
+    r = subprocess.run(["powershell", "-NoProfile", "-Command", orden], capture_output=True, text=True, timeout=120)
+    return r.stdout.strip()
+
+
+def ficha():
+    """Lo que Windows sabe de la app en Aplicaciones instaladas."""
+    import winreg
+
+    try:
+        llave = winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Sonus")
+    except OSError:
+        return None
+    return {n: v for n, v, _ in (winreg.EnumValue(llave, i) for i in range(winreg.QueryInfoKey(llave)[1]))}
+
+
+def instalacion():
+    """Quien la usaba desde Descargas abre la nueva: queda instalada, sigue igual, y se puede desinstalar."""
+    import winreg
+
+    global ENTORNO, APP
+    antes, perfil = ENTORNO, CAPTURAS.parent / "perfil-instalada"
+    datos, instalada = perfil / "Chincol", perfil / "Programs" / "Sonus" / "Sonus.exe"
+    acceso = Path(os.environ["APPDATA"]) / r"Microsoft\Windows\Start Menu\Programs\Sonus.lnk"
+    shutil.copytree(CAPTURAS.parent / "datos", datos)
+    ENTORNO = {c: v for c, v in antes.items() if c != "SONUS_DATOS"} | {"LOCALAPPDATA": str(perfil)}
+    inicio = winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run")
+    winreg.SetValueEx(inicio, "Sonus", 0, winreg.REG_SZ, f'"{A.app.resolve()}" --bandeja')
+    abrir()
+    suelta = APP
+    esperar(lambda: control("motor")["conectado"], 30, "el motor")
+
+    descargada = subprocess.Popen([str(A.app.resolve())], env=ENTORNO | {"SONUS_INSTALAR": "1"})
+    comprobar(descargada.wait(30) == 0 and suelta.wait(5) == 0, "la descargada cierra la anterior y se retira")
+    esperar(ventana, 15, "la ventana de la instalada")
+    APP = Abierta()
+    u.SetWindowPos(ventana(), None, 20, 20, 0, 0, 0x15)
+    time.sleep(1)
+    foto("28-instalada")
+    comprobar(APP.exe() == instalada, f"queda abierta la instalada ({APP.exe()})")
+    esperar(lambda: control("motor")["conectado"], 30, "el motor")
+    valor = winreg.QueryValueEx(inicio, "Sonus")[0]
+    comprobar(valor == f'"{instalada}" --bandeja', f"el inicio con Windows pasa a la instalada ({valor})")
+    destino = powershell(f"(New-Object -ComObject WScript.Shell).CreateShortcut('{acceso}').TargetPath")
+    comprobar(destino == str(instalada), f"el menú Inicio abre la instalada ({destino})")
+    print("en el menú Inicio:", powershell("Get-StartApps | Where-Object Name -eq 'Sonus' | Format-List"), flush=True)
+    f = ficha()
+    print("ficha:", json.dumps(f, ensure_ascii=False), flush=True)
+    comprobar(f and f["DisplayName"] == "Sonus" and f["DisplayIcon"] == str(instalada), "aparece en Aplicaciones instaladas")
+    os.startfile("ms-settings:appsfeatures")
+    time.sleep(12)
+    ImageGrab.grab().save(CAPTURAS / "29-aplicaciones.png")
+
+    # Abrir otra vez el archivo descargado no reinicia nada.
+    antes_id = APP.pid
+    codigo = subprocess.run([str(A.app.resolve())], env=ENTORNO | {"SONUS_INSTALAR": "1"}, timeout=30).returncode
+    time.sleep(1)
+    comprobar(codigo == 0 and Abierta().pid == antes_id, "abrir de nuevo la descargada solo muestra la que ya está")
+
+    subprocess.run(f["QuietUninstallString"], env=ENTORNO, timeout=60)
+    comprobar(APP.wait(1) == 0 and not ventana(), "desinstalar cierra la app")
+    quedan = [str(r) for r in (instalada.parent, datos, acceso) if r.exists()] + ([ficha()] if ficha() else [])
+    en_inicio = [winreg.EnumValue(inicio, i)[0] for i in range(winreg.QueryInfoKey(inicio)[1])]
+    comprobar(not quedan and "Sonus" not in en_inicio, f"desinstalar no deja nada (quedan {quedan}, al iniciar {en_inicio})")
+    ENTORNO = antes
+
+
 def ventanas_de(ids):
     """Título de las ventanas a la vista de esos procesos."""
     halladas = []
@@ -592,13 +679,15 @@ def de_verdad():
 
     Usa la app que se publica. Sin cuenta no puede sonar.
     """
-    global ENTORNO
+    global ENTORNO, APP
     antes, perfil = ENTORNO, CAPTURAS.parent / "perfil"
     datos = perfil / "Sonus"
     datos.mkdir(parents=True, exist_ok=True)
     (datos / "ajustes.json").write_text('{"con_biblioteca":false}')
     ENTORNO = {c: v for c, v in antes.items() if not c.startswith("SONUS_")} | {"LOCALAPPDATA": str(perfil)}
     abrir(exe=A.publicada)
+    APP = Abierta()
+    comprobar(APP.exe() == perfil / "Programs" / "Sonus" / "Sonus.exe", f"la que se publica se instala ({APP.exe()})")
     time.sleep(1)
     foto("23-instalar")
     escribir("clave-falsa-solo-para-probar")
@@ -619,6 +708,9 @@ def de_verdad():
     cerrar()
     registro = datos / "registro.txt"
     print("registro:", registro.read_text(encoding="utf-8") if registro.exists() else "vacío", flush=True)
+    subprocess.run(ficha()["QuietUninstallString"], env=ENTORNO, timeout=60)
+    quedan = [str(r) for r in (perfil / "Programs" / "Sonus", datos) if r.exists()] + ([ficha()] if ficha() else [])
+    comprobar(not quedan, f"la que se publica se desinstala, con el motor de verdad (quedan {quedan})")
     ENTORNO = antes
 
 
@@ -629,6 +721,7 @@ PASOS = {
     "cortes": con_cortes,
     "lastre": con_lastre,
     "mudanza": mudanza,
+    "instalacion": instalacion,
     "borrar": borrar,
     "real": de_verdad,
 }
@@ -645,7 +738,7 @@ def main():
     p.add_argument("--tls", nargs=2, default=[])
     p.add_argument("--pausa", action="store_true")
     p.add_argument("--rapido", action="store_true")
-    p.add_argument("--pasos", default="recorrido,inicio,celular,cortes,lastre,mudanza,borrar")
+    p.add_argument("--pasos", default="recorrido,inicio,celular,cortes,lastre,mudanza,instalacion,borrar")
     A = p.parse_args()
     import ssl
 
