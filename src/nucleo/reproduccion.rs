@@ -215,7 +215,8 @@ impl Reproduccion {
         match self.marcha {
             Marcha::Cargando => Some(self.marcha_desde + CARGA_MAXIMA_MS),
             Marcha::Sonando if self.pista.duracion_ms > 0 && self.velocidad > 0.0 => {
-                let falta = self.pista.duracion_ms.saturating_sub(self.posicion_ms) as f64 / self.velocidad as f64;
+                let falta =
+                    self.pista.duracion_ms.saturating_sub(self.posicion_ms) as f64 / self.velocidad as f64;
                 Some(self.posicion_mono + falta as u64 + MARGEN_FINAL_MS)
             }
             _ => None,
@@ -433,7 +434,8 @@ mod pruebas {
     #[test]
     fn el_retorno_sobrevive_al_disco() {
         let mut r = sonando();
-        r.pista.autores = vec![Referencia { uri: "spotify:artist:x".into(), nombre: "Los \"Jaivas\"".into() }];
+        r.pista.autores =
+            vec![Referencia { uri: "spotify:artist:x".into(), nombre: "Los \"Jaivas\"".into() }];
         r.pista.origen = Referencia { uri: "spotify:album:y".into(), nombre: "Alturas".into() };
         r.pista.caratula = "https://i.scdn.co/image/z".into();
         r.contexto = Referencia { uri: "spotify:playlist:p".into(), nombre: "Mi lista ñ".into() };

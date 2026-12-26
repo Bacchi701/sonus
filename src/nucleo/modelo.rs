@@ -570,7 +570,10 @@ mod pruebas {
             assert_eq!(c.artista_id.unwrap().como_texto(), "0TnOYISbd1XYRBk9myaseg");
             assert_eq!(c.duracion_ms, 272_000);
             assert!(c.disponible);
-            assert_eq!(p.elementos.iter().map(|p| p.disponible).collect::<Vec<_>>(), [true, false, false, false]);
+            assert_eq!(
+                p.elementos.iter().map(|p| p.disponible).collect::<Vec<_>>(),
+                [true, false, false, false]
+            );
         }
     }
 
@@ -588,14 +591,17 @@ mod pruebas {
     fn lee_albumes_artistas_y_busqueda() {
         let album = r#"{"album_type":"album","total_tracks":14,"name":"Alturas","uri":"spotify:album:4aawyAB9vmqN3uQ7FjRGTy",
             "release_date":"1981-12","artists":[{"name":"Los Jaivas"}],"images":[],"tracks":{"total":14,"items":[{"name":"no se usa"}]}}"#;
-        let p = albumes_guardados(format!(r#"{{"total":1,"items":[{{"added_at":"x","album":{album}}}]}}"#).as_bytes());
+        let p = albumes_guardados(
+            format!(r#"{{"total":1,"items":[{{"added_at":"x","album":{album}}}]}}"#).as_bytes(),
+        );
         let p = p.unwrap();
         assert_eq!(&*p.elementos[0].detalle, "Los Jaivas, 1981");
         assert_eq!(p.elementos[0].total, 14);
 
         let artista = r#"{"name":"Mon Laferte","uri":"spotify:artist:4boI7bJtmB1L3b1cuL75Zr","images":[{"url":"https://a/320","width":320},{"url":"https://a/160","width":160}]}"#;
         let p = artistas_seguidos(
-            format!(r#"{{"artists":{{"items":[{artista}],"cursors":{{"after":"abc"}},"total":20}}}}"#).as_bytes(),
+            format!(r#"{{"artists":{{"items":[{artista}],"cursors":{{"after":"abc"}},"total":20}}}}"#)
+                .as_bytes(),
         )
         .unwrap();
         assert_eq!(p.siguiente.as_deref(), Some("abc"));
@@ -609,12 +615,16 @@ mod pruebas {
         )
         .unwrap();
         assert_eq!((r.pistas.total, r.pistas.elementos.len()), (900, 1));
-        assert_eq!((r.artistas.elementos.len(), r.albumes.elementos.len(), r.listas.elementos.len()), (1, 1, 0));
+        assert_eq!(
+            (r.artistas.elementos.len(), r.albumes.elementos.len(), r.listas.elementos.len()),
+            (1, 1, 0)
+        );
     }
 
     #[test]
     fn lee_cola_dispositivos_y_perfil() {
-        let c = cola(format!(r#"{{"currently_playing":{PISTA},"queue":[{PISTA},null,{PISTA}]}}"#).as_bytes()).unwrap();
+        let c = cola(format!(r#"{{"currently_playing":{PISTA},"queue":[{PISTA},null,{PISTA}]}}"#).as_bytes())
+            .unwrap();
         assert_eq!(c.len(), 2);
         let d = dispositivos(br#"{"devices":[{"id":null,"name":"Web"},{"id":"abc","is_active":true,"name":"Chincol","type":"Speaker"}]}"#);
         assert_eq!(d.unwrap(), [Dispositivo { id: "abc".into(), nombre: "Chincol".into() }]);

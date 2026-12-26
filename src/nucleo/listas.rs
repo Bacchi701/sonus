@@ -100,7 +100,8 @@ impl ListaFichas {
     pub fn recibir(&mut self, pagina: Pagina<Ficha>) {
         self.en_camino = false;
         // Una página vacía cierra la lista aunque el total diga otra cosa: si no, se pediría sin fin.
-        self.total = Some(if pagina.elementos.is_empty() { self.fichas.len() } else { pagina.total as usize });
+        self.total =
+            Some(if pagina.elementos.is_empty() { self.fichas.len() } else { pagina.total as usize });
         self.fichas.extend(pagina.elementos);
     }
 
@@ -133,7 +134,11 @@ pub mod pruebas {
     }
 
     pub fn pagina(desde: usize, total: usize) -> Pagina<Pista> {
-        Pagina { elementos: (desde..total.min(desde + 50)).map(pista).collect(), total: total as u32, siguiente: None }
+        Pagina {
+            elementos: (desde..total.min(desde + 50)).map(pista).collect(),
+            total: total as u32,
+            siguiente: None,
+        }
     }
 
     #[test]

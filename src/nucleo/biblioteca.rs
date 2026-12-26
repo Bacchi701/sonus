@@ -122,12 +122,7 @@ pub struct Biblioteca {
 
 impl Default for Biblioteca {
     fn default() -> Self {
-        Self {
-            estantes: Default::default(),
-            seccion: Seccion::Listas,
-            desplazamiento: [0; 3],
-            elegida: None,
-        }
+        Self { estantes: Default::default(), seccion: Seccion::Listas, desplazamiento: [0; 3], elegida: None }
     }
 }
 
@@ -189,7 +184,8 @@ impl Biblioteca {
         let e = &mut self.estantes[s as usize];
         let primera = desde == 0;
         let llegaron = pagina.elementos.len();
-        let igual = primera && pagina.total as usize == e.fichas.len() && e.fichas.starts_with(&pagina.elementos);
+        let igual =
+            primera && pagina.total as usize == e.fichas.len() && e.fichas.starts_with(&pagina.elementos);
         if igual {
             e.en_camino = false;
             e.revisado = Some(ahora);
@@ -279,13 +275,20 @@ mod pruebas {
             uri: Uri::leer(&format!("spotify:playlist:{n:022}")).unwrap(),
             nombre: nombre.into(),
             detalle: "De Violeta, 12 canciones".into(),
-            imagenes: Imagenes { fila: "https://i.scdn.co/image/f".into(), grande: "https://i.scdn.co/image/g".into() },
+            imagenes: Imagenes {
+                fila: "https://i.scdn.co/image/f".into(),
+                grande: "https://i.scdn.co/image/g".into(),
+            },
             total: 12,
         }
     }
 
     fn pagina(desde: usize, hasta: usize, total: u32) -> Pagina<Ficha> {
-        Pagina { elementos: (desde..hasta).map(|n| ficha(n, &format!("Lista {n}"))).collect(), total, siguiente: None }
+        Pagina {
+            elementos: (desde..hasta).map(|n| ficha(n, &format!("Lista {n}"))).collect(),
+            total,
+            siguiente: None,
+        }
     }
 
     #[test]
@@ -359,7 +362,8 @@ mod pruebas {
     fn busca_sin_tildes_y_por_comienzo_de_palabra() {
         let mut b = Biblioteca::default();
         b.actualizar(Seccion::Listas, 0, false);
-        let fichas = vec![ficha(1, "Para la mañana"), ficha(2, "Canción de autor"), ficha(3, "Mañanas de campo")];
+        let fichas =
+            vec![ficha(1, "Para la mañana"), ficha(2, "Canción de autor"), ficha(3, "Mañanas de campo")];
         b.recibir(Seccion::Listas, 0, Pagina { elementos: fichas, total: 3, siguiente: None }, 0);
         let nombres = |t: &str| b.buscar(t, 5).iter().map(|f| f.nombre.to_string()).collect::<Vec<_>>();
         assert_eq!(nombres("manana"), ["Mañanas de campo", "Para la mañana"]);

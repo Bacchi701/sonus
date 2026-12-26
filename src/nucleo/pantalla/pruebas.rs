@@ -99,7 +99,9 @@ fn el_asistente_se_puede_completar_en_todos_los_tamanos() {
             }
             assert!(visto && campo, "no se alcanza {boton:?} en {m:?}");
             match boton {
-                BotonAsistente::Entrar => app.accionar(Accion::Asistente(BotonAsistente::SinBiblioteca), RELOJ),
+                BotonAsistente::Entrar => {
+                    app.accionar(Accion::Asistente(BotonAsistente::SinBiblioteca), RELOJ)
+                }
                 BotonAsistente::Instalar => {
                     app.escribio(Cual::Clave, "una-clave-larga", RELOJ);
                     app.accionar(Accion::Asistente(boton), RELOJ);

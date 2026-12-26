@@ -107,7 +107,11 @@ impl Banco {
     }
 
     fn responder(&mut self, cual: impl Fn(&Asunto) -> bool, r: Result<Datos, FallaApi>) {
-        let i = self.api.iter().position(|(a, _)| cual(a)).unwrap_or_else(|| panic!("no se pidió: {:?}", self.api));
+        let i = self
+            .api
+            .iter()
+            .position(|(a, _)| cual(a))
+            .unwrap_or_else(|| panic!("no se pidió: {:?}", self.api));
         let (asunto, _) = self.api.remove(i);
         self.hacer(|a, reloj| a.respuesta(asunto, r, reloj));
     }
@@ -123,7 +127,11 @@ impl Banco {
     }
 
     fn reproducciones(&self) -> Vec<&str> {
-        self.api.iter().filter(|(a, _)| *a == Asunto::Reproducir).map(|(_, p)| p.cuerpo.as_deref().unwrap()).collect()
+        self.api
+            .iter()
+            .filter(|(a, _)| *a == Asunto::Reproducir)
+            .map(|(_, p)| p.cuerpo.as_deref().unwrap())
+            .collect()
     }
 }
 

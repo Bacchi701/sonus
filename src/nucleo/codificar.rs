@@ -86,6 +86,38 @@ pub fn parametro(consulta: &str, nombre: &str) -> Option<String> {
     })
 }
 
+/// Junta argumentos en una línea de órdenes de Windows. Sigue las reglas de `CommandLineToArgvW`, así
+/// un nombre con espacios o comillas llega entero y no se convierte en otra opción.
+pub fn linea_de_ordenes<'a>(argumentos: impl IntoIterator<Item = &'a str>) -> String {
+    let mut salida = String::new();
+    for a in argumentos {
+        if !salida.is_empty() {
+            salida.push(' ');
+        }
+        if !a.is_empty() && !a.contains([' ', '\t', '\n', '"']) {
+            salida.push_str(a);
+            continue;
+        }
+        salida.push('"');
+        let mut barras = 0;
+        for c in a.chars() {
+            match c {
+                '\\' => barras += 1,
+                '"' => {
+                    // Las barras que preceden a una comilla se duplican, y la comilla se escapa.
+                    salida.extend(std::iter::repeat_n('\\', barras + 1));
+                    barras = 0;
+                }
+                _ => barras = 0,
+            }
+            salida.push(c);
+        }
+        salida.extend(std::iter::repeat_n('\\', barras));
+        salida.push('"');
+    }
+    salida
+}
+
 /// SHA-1, solo para el apretón de manos de WebSocket, que lo exige. No se usa para seguridad.
 pub fn sha1(datos: &[u8]) -> [u8; 20] {
     let mut h = [0x67452301_u32, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0];
@@ -135,15 +167,29 @@ pub fn huella(datos: &[u8]) -> u64 {
 mod pruebas {
     use super::*;
 
+    #[test]
+    fn cita_los_argumentos_como_windows_los_lee() {
+        assert_eq!(linea_de_ordenes(["a.exe", "-n", "Chincol"]), "a.exe -n Chincol");
+        assert_eq!(linea_de_ordenes([r"C:\Mis cosas\a.exe", ""]), r#""C:\Mis cosas\a.exe" """#);
+        assert_eq!(linea_de_ordenes([r"C:\Mis cosas\"]), r#""C:\Mis cosas\\""#);
+        assert_eq!(linea_de_ordenes([r#"di "hola""#]), r#""di \"hola\"""#);
+        assert_eq!(linea_de_ordenes([r#"a\" -x"#]), r#""a\\\" -x""#);
+    }
+
     fn hex(datos: &[u8]) -> String {
         datos.iter().map(|b| format!("{b:02x}")).collect()
     }
 
     #[test]
     fn base64_segun_rfc_4648() {
-        for (texto, esperado) in
-            [("", ""), ("f", "Zg=="), ("fo", "Zm8="), ("foo", "Zm9v"), ("foob", "Zm9vYg=="), ("foobar", "Zm9vYmFy")]
-        {
+        for (texto, esperado) in [
+            ("", ""),
+            ("f", "Zg=="),
+            ("fo", "Zm8="),
+            ("foo", "Zm9v"),
+            ("foob", "Zm9vYg=="),
+            ("foobar", "Zm9vYmFy"),
+        ] {
             assert_eq!(base64(texto.as_bytes()), esperado);
         }
         assert_eq!(base64_url(&[0xFB, 0xFF, 0xFE]), "-__-");

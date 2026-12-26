@@ -1,0 +1,371 @@
+//! El motor de audio: Soloist, el reproductor oficial de Spotify que no tiene ventana.
+//!
+//! La app lo lanza, le habla por un WebSocket en este mismo equipo y lo apaga. Cada tarea lleva un
+//! número, para no confundir un aviso atrasado del motor anterior con uno del actual.
+
+use std::fs::{self, File};
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::net::{Ipv4Addr, Shutdown, TcpStream};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
+
+use super::buzon::{self, Aviso};
+use super::cripto::azar;
+use super::proceso::{Orden as Lanzar, Proceso, Trabajo, lanzar};
+use super::{archivos, instalador, memoria};
+use crate::nucleo::app::{AvisoMotor, NOMBRE, PedidoMotor};
+use crate::nucleo::soloist::{Orden, Suceso, leer_suceso};
+use crate::nucleo::websocket::{
+    Mensaje, Receptor, revisar_saludo, saludo, trama_cierre, trama_pong, trama_texto,
+};
+
+/// RAM que Windows le deja usar al motor. Con esto y su proceso auxiliar, que ocupa unos 2 MB, el
+/// motor completo no pasa de 60 MB: lo que queda de la meta al descontar la app.
+pub const MAXIMO: usize = 56 * 1024 * 1024;
+/// Código con el que termina cuando su versión ya no sirve.
+const VENCIDO: u32 = 10;
+const PLAZO_ARRANQUE: Duration = Duration::from_secs(15);
+/// Lo que puede ocupar en el disco con música ya escuchada.
+const CACHE_MB: &str = "500";
+/// Programa de consola sin consola a la vista.
+pub const SIN_CONSOLA: u32 = CREATE_NO_WINDOW;
+
+/// Carpeta del motor. Dentro van el programa (`actual`), sus datos y su copia de música.
+pub fn carpeta(nombre: &str) -> PathBuf {
+    archivos::ruta(archivos::MOTOR).join(nombre)
+}
+
+pub fn programa() -> PathBuf {
+    #[cfg(feature = "simulacion")]
+    if let Some(r) = std::env::var_os("CHINCOL_MOTOR") {
+        return r.into();
+    }
+    carpeta("actual").join("soloist.exe")
+}
+
+/// Soloist guarda la clave en su propia carpeta. La app no conserva ninguna copia.
+pub fn tiene_clave() -> bool {
+    let ruta = carpeta("datos").join("credentials").join("api_key");
+    fs::metadata(ruta).is_ok_and(|m| m.is_file() && m.len() > 0)
+}
+
+/// Una tarea en marcha: el motor sonando, la instalación o el guardado de la clave.
+struct Control {
+    trabajo: Trabajo,
+    socket: Mutex<Option<TcpStream>>,
+    /// La app pidió terminar, así que el final no es una caída.
+    apagado: AtomicBool,
+}
+
+impl Control {
+    fn apagado(&self) -> bool {
+        self.apagado.load(Ordering::Acquire)
+    }
+
+    fn escribir(&self, datos: &[u8]) {
+        if let Some(s) = &mut *self.socket.lock().unwrap()
+            && s.write_all(datos).is_err()
+        {
+            // Quien está leyendo se entera y da el aviso.
+            let _ = s.shutdown(Shutdown::Both);
+        }
+    }
+
+    fn esperar_fin(&self, plazo: Duration) {
+        let limite = Instant::now() + plazo;
+        while !self.trabajo.procesos().is_empty() && Instant::now() < limite {
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
+type Avisar<'a> = &'a dyn Fn(AvisoMotor);
+
+#[derive(Default)]
+pub struct Motor {
+    numero: u32,
+    control: Option<Arc<Control>>,
+}
+
+impl Motor {
+    /// Los avisos de una tarea anterior ya no interesan.
+    pub fn vigente(&self, numero: u32) -> bool {
+        numero == self.numero
+    }
+
+    pub fn procesos(&self) -> Vec<u32> {
+        self.control.as_ref().map(|c| c.trabajo.procesos()).unwrap_or_default()
+    }
+
+    pub fn atender(&mut self, pedido: PedidoMotor) {
+        match pedido {
+            PedidoMotor::Enviar(orden) => self.enviar(&orden),
+            PedidoMotor::Apagar => {
+                self.apagar();
+            }
+            PedidoMotor::Instalar => self.empezar(instalar),
+            PedidoMotor::GuardarClave(clave) => self.empezar(move |c, _| guardar_clave(c, &clave)),
+            PedidoMotor::Encender { volumen, igualar } => {
+                self.empezar(move |c, avisar| funcionar(c, volumen, igualar, avisar))
+            }
+        }
+    }
+
+    fn enviar(&self, orden: &Orden) {
+        if let Some(c) = &self.control {
+            for mensaje in orden.mensajes() {
+                c.escribir(&trama_texto(&mensaje, azar()));
+            }
+        }
+    }
+
+    fn apagar(&mut self) -> Option<Arc<Control>> {
+        self.numero = self.numero.wrapping_add(1);
+        let control = self.control.take()?;
+        control.apagado.store(true, Ordering::Release);
+        control.escribir(&trama_cierre(azar()));
+        if let Some(s) = control.socket.lock().unwrap().take() {
+            let _ = s.shutdown(Shutdown::Both);
+        }
+        control.trabajo.terminar();
+        Some(control)
+    }
+
+    /// Apaga y espera un momento a que suelte sus archivos.
+    pub fn apagar_del_todo(&mut self) {
+        if let Some(c) = self.apagar() {
+            c.esperar_fin(Duration::from_secs(2));
+        }
+    }
+
+    /// Hace una tarea en otro hilo. La anterior se termina primero, porque Soloist no acepta que
+    /// dos copias usen los mismos datos.
+    fn empezar(&mut self, tarea: impl FnOnce(&Control, Avisar) -> AvisoMotor + Send + 'static) {
+        let anterior = self.apagar();
+        let numero = self.numero;
+        let avisar = move |a| buzon::dejar(Aviso::Motor(numero, a));
+        let trabajo = match Trabajo::nuevo() {
+            Ok(t) => t,
+            Err(e) => return avisar(AvisoMotor::Fallo(format!("No se pudo preparar el motor: {e}."))),
+        };
+        let control =
+            Arc::new(Control { trabajo, socket: Mutex::new(None), apagado: AtomicBool::new(false) });
+        self.control = Some(control.clone());
+        let hilo = thread::Builder::new().name("motor".into()).stack_size(256 * 1024).spawn(move || {
+            if let Some(a) = anterior {
+                a.esperar_fin(Duration::from_secs(3));
+            }
+            let ultimo = tarea(&control, &avisar);
+            control.trabajo.terminar();
+            if !control.apagado() {
+                avisar(ultimo);
+            }
+        });
+        if let Err(e) = hilo {
+            avisar(AvisoMotor::Fallo(format!("No se pudo preparar el motor: {e}.")));
+        }
+    }
+}
+
+// ---- Reproducir -------------------------------------------------------------------------------
+
+fn funcionar(c: &Control, volumen: u8, igualar: bool, avisar: Avisar) -> AvisoMotor {
+    let (datos, cache) = (carpeta("datos"), carpeta("cache"));
+    for d in [&datos, &cache] {
+        if let Err(e) = fs::create_dir_all(d) {
+            return AvisoMotor::Fallo(format!("No se pudo crear la carpeta del motor: {e}."));
+        }
+    }
+    // Si quedaran de antes, la app hablaría con un puerto que ya no es del motor.
+    for viejo in ["ws.port", "ws.addr"] {
+        let _ = fs::remove_file(datos.join(viejo));
+    }
+    let volumen = volumen.min(100).to_string();
+    let orden = Lanzar {
+        exe: &programa(),
+        argumentos: &[
+            "-n",
+            NOMBRE,
+            "--integrator-name",
+            "chincol",
+            "-D",
+            &datos.to_string_lossy(),
+            "-C",
+            &cache.to_string_lossy(),
+            "-z",
+            CACHE_MB,
+            "-w",
+            "127.0.0.1:0",
+            "-i",
+            &volumen,
+            "--volume-normalization",
+            if igualar { "normal" } else { "off" },
+        ],
+        carpeta: &datos,
+        trabajo: &c.trabajo,
+        con_entrada: false,
+        con_salida: false,
+        registro: File::create(carpeta("motor.log")).ok(),
+        banderas: SIN_CONSOLA,
+    };
+    let proceso = match lanzar(orden) {
+        Ok(p) => p,
+        Err(e) => return AvisoMotor::Fallo(format!("No se pudo abrir el motor: {e}.")),
+    };
+    if !memoria::limitar(proceso.id, MAXIMO) {
+        archivos::anotar("Windows no aceptó el límite de memoria del motor");
+    }
+    match conectar(c, &proceso, &datos.join("ws.port")) {
+        Some((socket, receptor)) => escuchar(c, socket, receptor, avisar),
+        None if !c.apagado() => archivos::anotar("el motor no abrió su puerto"),
+        None => {}
+    }
+    let codigo = proceso.esperar(2000);
+    if !c.apagado() {
+        archivos::anotar(&format!("el motor terminó con código {codigo:?}"));
+    }
+    if codigo == Some(VENCIDO) { AvisoMotor::Vencido } else { AvisoMotor::Cayo }
+}
+
+/// Espera a que el motor diga en qué puerto quedó y abre la conexión.
+fn conectar(c: &Control, proceso: &Proceso, archivo: &Path) -> Option<(TcpStream, Receptor)> {
+    let limite = Instant::now() + PLAZO_ARRANQUE;
+    while !c.apagado() && Instant::now() < limite && proceso.esperar(60).is_none() {
+        let puerto = fs::read_to_string(archivo).ok().and_then(|t| t.trim().parse().ok());
+        let Some(puerto) = puerto.filter(|p| *p != 0) else { continue };
+        if let Ok((socket, receptor)) = saludar(puerto) {
+            *c.socket.lock().unwrap() = Some(socket.try_clone().ok()?);
+            return Some((socket, receptor));
+        }
+    }
+    None
+}
+
+fn saludar(puerto: u16) -> io::Result<(TcpStream, Receptor)> {
+    let mut s = TcpStream::connect_timeout(&(Ipv4Addr::LOCALHOST, puerto).into(), Duration::from_secs(2))?;
+    s.set_nodelay(true)?;
+    s.set_read_timeout(Some(Duration::from_secs(3)))?;
+    // Las órdenes se escriben desde el hilo de la ventana, que no puede quedarse esperando.
+    s.set_write_timeout(Some(Duration::from_millis(200)))?;
+    let clave = azar::<16>();
+    s.write_all(saludo(puerto, &clave).as_bytes())?;
+    let mut recibido = Vec::new();
+    let mut buf = [0; 1024];
+    let largo = loop {
+        let n = s.read(&mut buf)?;
+        if n == 0 {
+            return Err(io::ErrorKind::UnexpectedEof.into());
+        }
+        recibido.extend_from_slice(&buf[..n]);
+        match revisar_saludo(&recibido, &clave) {
+            Ok(Some(largo)) => break largo,
+            Ok(None) => {}
+            Err(_) => return Err(io::ErrorKind::InvalidData.into()),
+        }
+    };
+    let mut receptor = Receptor::default();
+    receptor.agregar(&recibido[largo..]);
+    s.set_read_timeout(None)?;
+    Ok((s, receptor))
+}
+
+/// Lee lo que cuenta el motor hasta que se corte la conexión.
+fn escuchar(c: &Control, mut socket: TcpStream, mut receptor: Receptor, avisar: Avisar) {
+    let mut buf = vec![0; 4096];
+    loop {
+        loop {
+            match receptor.siguiente() {
+                Ok(Some(Mensaje::Texto(texto))) => match leer_suceso(&texto) {
+                    Ok(Suceso::Otro) => {}
+                    Ok(suceso) => avisar(AvisoMotor::Suceso(suceso)),
+                    Err(_) => archivos::anotar("el motor mandó un mensaje que no se entiende"),
+                },
+                Ok(Some(Mensaje::Ping(datos))) => c.escribir(&trama_pong(&datos, azar())),
+                Ok(Some(Mensaje::Cierre)) | Err(_) => return,
+                Ok(None) => break,
+            }
+        }
+        match socket.read(&mut buf) {
+            Ok(0) | Err(_) => return,
+            Ok(n) => receptor.agregar(&buf[..n]),
+        }
+    }
+}
+
+// ---- Preparar ---------------------------------------------------------------------------------
+
+/// La clave va por la entrada del programa: en la línea de órdenes la vería cualquier proceso.
+fn guardar_clave(c: &Control, clave: &str) -> AvisoMotor {
+    let datos = carpeta("datos");
+    let falla = |motivo: String| {
+        archivos::anotar(&format!("clave del motor: {motivo}"));
+        AvisoMotor::Fallo("No se pudo guardar la clave. Revísala y vuelve a intentarlo.".into())
+    };
+    if let Err(e) = fs::create_dir_all(&datos) {
+        return falla(e.to_string());
+    }
+    let orden = Lanzar {
+        exe: &programa(),
+        argumentos: &["setup-api-key", "-D", &datos.to_string_lossy()],
+        carpeta: &datos,
+        trabajo: &c.trabajo,
+        con_entrada: true,
+        con_salida: false,
+        registro: None,
+        banderas: SIN_CONSOLA,
+    };
+    let mut proceso = match lanzar(orden) {
+        Ok(p) => p,
+        Err(e) => return falla(e.to_string()),
+    };
+    if let Some(mut entrada) = proceso.entrada.take() {
+        let _ = entrada.write_all(format!("{clave}\n").as_bytes());
+    }
+    match proceso.esperar(20_000) {
+        Some(0) if tiene_clave() => AvisoMotor::ClaveGuardada,
+        Some(VENCIDO) => AvisoMotor::Vencido,
+        codigo => falla(format!("código {codigo:?}")),
+    }
+}
+
+/// La descarga y la revisión de la firma cargan componentes grandes de Windows, así que ocurren en
+/// otro proceso que después desaparece.
+fn instalar(c: &Control, avisar: Avisar) -> AvisoMotor {
+    #[cfg(feature = "simulacion")]
+    if std::env::var_os("CHINCOL_MOTOR").is_some() {
+        for hecho in 0..=20 {
+            avisar(AvisoMotor::Avance { hecho: hecho * 500_000, total: 10_000_000 });
+            thread::sleep(Duration::from_millis(60));
+        }
+        return AvisoMotor::Instalado { fecha: super::sistema::reloj().epoca / 1000 };
+    }
+    let mut ultimo = AvisoMotor::Fallo("La instalación del motor se interrumpió.".into());
+    let Ok(exe) = std::env::current_exe() else { return ultimo };
+    let orden = Lanzar {
+        exe: &exe,
+        argumentos: &[instalador::ARGUMENTO],
+        carpeta: archivos::base(),
+        trabajo: &c.trabajo,
+        con_entrada: false,
+        con_salida: true,
+        registro: None,
+        banderas: 0,
+    };
+    let salida = match lanzar(orden) {
+        Ok(mut p) => p.salida.take(),
+        Err(e) => return AvisoMotor::Fallo(format!("No se pudo empezar la instalación: {e}.")),
+    };
+    for linea in BufReader::new(salida.unwrap()).lines().map_while(Result::ok) {
+        match instalador::leer_linea(&linea) {
+            Some(avance @ AvisoMotor::Avance { .. }) => avisar(avance),
+            Some(final_) => ultimo = final_,
+            None => {}
+        }
+    }
+    ultimo
+}

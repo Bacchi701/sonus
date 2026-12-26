@@ -54,7 +54,12 @@ pub struct Pedido {
 }
 
 impl Pedido {
-    pub fn nuevo(contexto: Option<String>, pista: Option<String>, sueltas: Vec<String>, posicion_ms: u32) -> Self {
+    pub fn nuevo(
+        contexto: Option<String>,
+        pista: Option<String>,
+        sueltas: Vec<String>,
+        posicion_ms: u32,
+    ) -> Self {
         let via = if contexto.is_some() {
             Via::Lista
         } else if sueltas.len() > 1 {
@@ -94,7 +99,9 @@ impl Pedido {
                 };
                 Accion::WebApi(Que::Contexto { uri: uri.clone(), desde })
             }
-            (Via::Sueltas, _, _) if !self.sueltas.is_empty() => Accion::WebApi(Que::Sueltas(self.sueltas.clone())),
+            (Via::Sueltas, _, _) if !self.sueltas.is_empty() => {
+                Accion::WebApi(Que::Sueltas(self.sueltas.clone()))
+            }
             (_, _, Some(pista)) => Accion::Motor(pista.clone()),
             (_, contexto, None) => Accion::Motor(contexto.clone().unwrap_or_default()),
         }
@@ -153,7 +160,10 @@ mod pruebas {
     #[test]
     fn si_suena_la_pedida_termina() {
         let mut p = pedido();
-        assert_eq!(p.accion(), Accion::WebApi(Que::Contexto { uri: "lista".into(), desde: Desde::Pista("c".into()) }));
+        assert_eq!(
+            p.accion(),
+            Accion::WebApi(Que::Contexto { uri: "lista".into(), desde: Desde::Pista("c".into()) })
+        );
         assert_eq!(p.revisar("x", "", Marcha::Sonando, 0), Veredicto::Esperar, "todavía no se envió");
         p.enviado(1000);
         assert_eq!(p.revisar("vieja", "", Marcha::Sonando, 1500), Veredicto::Esperar);

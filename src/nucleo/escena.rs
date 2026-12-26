@@ -64,7 +64,13 @@ pub enum Trazada {
     Figura(Icono, Rect, Color),
     Imagen(Rc<Imagen>, i32, i32, i32),
     /// Una línea de texto centrada en vertical. Lo que no cabe termina en puntos suspensivos.
-    Texto { r: Rect, texto: Box<str>, fuente: Fuente, color: Color, lado: Lado },
+    Texto {
+        r: Rect,
+        texto: Box<str>,
+        fuente: Fuente,
+        color: Color,
+        lado: Lado,
+    },
     /// Todo lo que sigue se dibuja solo dentro de esta zona.
     Recorte(Rect),
 }
@@ -73,7 +79,9 @@ impl Trazada {
     /// Lugar que ocupa. `None` si no se puede descartar por posición.
     pub fn caja(&self) -> Option<Rect> {
         match self {
-            Self::Rect(r, _) | Self::Redondo(r, ..) | Self::Figura(_, r, _) | Self::Texto { r, .. } => Some(*r),
+            Self::Rect(r, _) | Self::Redondo(r, ..) | Self::Figura(_, r, _) | Self::Texto { r, .. } => {
+                Some(*r)
+            }
             Self::Imagen(i, x, y, _) => Some(Rect::nuevo(*x, *y, i.ancho as i32, i.alto as i32)),
             Self::Recorte(_) => None,
         }

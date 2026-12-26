@@ -524,8 +524,25 @@ mod pruebas {
     #[test]
     fn rechaza_lo_que_serde_rechaza() {
         for texto in [
-            "", "{", "[1,]", "{\"a\"}", "{\"a\":}", "{,}", "01", "-", "1.", "1e", "tru", "\"a", "\"\\x\"", "\"\\u12\"",
-            "[1 2]", "{} {}", "nul", "\"\n\"", "{a:1}",
+            "",
+            "{",
+            "[1,]",
+            "{\"a\"}",
+            "{\"a\":}",
+            "{,}",
+            "01",
+            "-",
+            "1.",
+            "1e",
+            "tru",
+            "\"a",
+            "\"\\x\"",
+            "\"\\u12\"",
+            "[1 2]",
+            "{} {}",
+            "nul",
+            "\"\n\"",
+            "{a:1}",
         ] {
             assert!(serde_json::from_str::<Value>(texto).is_err(), "serde acepta {texto:?}");
             assert!(leer(texto.as_bytes()).is_err(), "se aceptó {texto:?}");
@@ -562,11 +579,17 @@ mod pruebas {
             }
             let nuestro = leer(&datos);
             match serde_json::from_slice::<Value>(&datos) {
-                Ok(v) => assert_eq!(nuestro.unwrap(), sin_enteros(v), "{:?}", String::from_utf8_lossy(&datos)),
+                Ok(v) => {
+                    assert_eq!(nuestro.unwrap(), sin_enteros(v), "{:?}", String::from_utf8_lossy(&datos))
+                }
                 Err(_) => {
                     // La única diferencia permitida: una mitad suelta de carácter se reemplaza.
                     if nuestro.is_ok() {
-                        assert!(datos.windows(2).any(|p| p == b"\\u"), "{:?}", String::from_utf8_lossy(&datos));
+                        assert!(
+                            datos.windows(2).any(|p| p == b"\\u"),
+                            "{:?}",
+                            String::from_utf8_lossy(&datos)
+                        );
                     }
                 }
             }

@@ -32,7 +32,9 @@ impl Destino {
 
     pub fn leer(texto: &str) -> Self {
         match Uri::leer(texto) {
-            Some(uri) if matches!(uri.clase, Clase::Lista | Clase::Album | Clase::Artista) => Self::Ficha(uri),
+            Some(uri) if matches!(uri.clase, Clase::Lista | Clase::Album | Clase::Artista) => {
+                Self::Ficha(uri)
+            }
             _ => Self::MeGusta,
         }
     }
@@ -158,7 +160,8 @@ impl Busqueda {
             ($campo:ident) => {{
                 let nuevos = r.$campo;
                 let mio = &mut self.hallados.$campo;
-                mio.total = if nuevos.elementos.is_empty() { mio.elementos.len() as u32 } else { nuevos.total };
+                mio.total =
+                    if nuevos.elementos.is_empty() { mio.elementos.len() as u32 } else { nuevos.total };
                 mio.elementos.extend(nuevos.elementos);
             }};
         }
@@ -451,7 +454,11 @@ mod pruebas {
     fn los_resultados_se_despliegan_de_a_poco() {
         let mut b = Busqueda::nueva("algo", vec![]);
         assert_eq!(b.filas(), [Fila::Cargando]);
-        let diez = |desde: usize| Pagina { elementos: (desde..desde + 10).map(pista).collect(), total: 25, siguiente: None };
+        let diez = |desde: usize| Pagina {
+            elementos: (desde..desde + 10).map(pista).collect(),
+            total: 25,
+            siguiente: None,
+        };
         b.recibir(None, Resultados { pistas: diez(0), ..Default::default() });
         assert_eq!(b.filas().len(), 1 + 6 + 1);
         assert_eq!(b.ver_mas(Grupo::Pistas), Some(10), "pide 10 más para llegar a 16");

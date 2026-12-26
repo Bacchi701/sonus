@@ -164,7 +164,16 @@ impl Obra<'_> {
     }
 
     /// Botón con texto y, si se quiere, un icono. Devuelve dónde termina.
-    fn boton(&mut self, limite: Rect, x: i32, y: i32, icono: Option<Icono>, texto: &str, estilo: Boton, a: Accion) -> i32 {
+    fn boton(
+        &mut self,
+        limite: Rect,
+        x: i32,
+        y: i32,
+        icono: Option<Icono>,
+        texto: &str,
+        estilo: Boton,
+        a: Accion,
+    ) -> i32 {
         let alto = self.p(36);
         let lado = self.p(14);
         let hueco = if icono.is_some() { self.p(24) } else { 0 };
@@ -189,7 +198,12 @@ impl Obra<'_> {
         let viva = arrastrando || self.encima(accion);
         let mango = b.mango();
         let grosor = self.p(if viva { 8 } else { 4 });
-        let r = Rect::nuevo(b.pista.derecha() - grosor - self.p(3), mango.y + self.p(3), grosor, mango.al - self.p(6));
+        let r = Rect::nuevo(
+            b.pista.derecha() - grosor - self.p(3),
+            mango.y + self.p(3),
+            grosor,
+            mango.al - self.p(6),
+        );
         let color = mezclar(self.t.hoja, self.t.suave, if viva { 190 } else { 95 });
         self.redondo(r, 4, color);
         self.zona(b.pista, accion);
@@ -200,9 +214,11 @@ impl Obra<'_> {
         let texto = a.texto.clone();
         let ancho_maximo = (self.m.an - self.p(32)).min(self.p(620));
         let relleno = self.p(18);
-        let lineas = super::escena::renglones(self.medidor, &texto, Fuente::Cuerpo, ancho_maximo - 2 * relleno);
+        let lineas =
+            super::escena::renglones(self.medidor, &texto, Fuente::Cuerpo, ancho_maximo - 2 * relleno);
         let renglon = self.p(Fuente::Cuerpo.renglon());
-        let an = lineas.iter().map(|l| self.ancho(l, Fuente::Cuerpo)).max().unwrap_or(0) + 2 * relleno + self.p(2);
+        let an =
+            lineas.iter().map(|l| self.ancho(l, Fuente::Cuerpo)).max().unwrap_or(0) + 2 * relleno + self.p(2);
         let al = renglon * lineas.len() as i32 + self.p(20);
         let r = Rect::nuevo((self.m.an - an) / 2, self.m.al - al - self.p(18), an, al);
         let (fondo, color) = if self.t.oscuro { (0xE7EBF5, 0x17213A) } else { (0x17213A, 0xF7F9FC) };

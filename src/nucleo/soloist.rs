@@ -448,7 +448,9 @@ mod pruebas {
     #[test]
     fn lee_los_mensajes_reales_sin_sesion() {
         assert_eq!(
-            leer_suceso(r#"{"type":"auth_state","logged_in":false,"is_active":false,"device_name":"Prueba-CI"}"#),
+            leer_suceso(
+                r#"{"type":"auth_state","logged_in":false,"is_active":false,"device_name":"Prueba-CI"}"#
+            ),
             Ok(Suceso::Sesion { conectado: false, activo: false })
         );
         assert_eq!(
@@ -463,7 +465,10 @@ mod pruebas {
             (r#"{"type":"playback_changed","status":"paused"}"#, Suceso::Marcha(Marcha::Pausada)),
             (r#"{"status":"buffering","type":"playback_changed"}"#, Suceso::Marcha(Marcha::Cargando)),
             (r#"{"type":"volume_changed","volume":42}"#, Suceso::Volumen(42)),
-            (r#"{"type":"device_changed","is_active":true,"device_name":"x"}"#, Suceso::Dispositivo { activo: true }),
+            (
+                r#"{"type":"device_changed","is_active":true,"device_name":"x"}"#,
+                Suceso::Dispositivo { activo: true },
+            ),
             (r#"{"type":"queue_changed","previous":[],"upcoming":[]}"#, Suceso::ColaCambio),
             (r#"{"type":"command_result","command":"pause"}"#, Suceso::Hecho),
             (r#"{"type":"algo_nuevo","x":[1,{"y":2}]}"#, Suceso::Otro),

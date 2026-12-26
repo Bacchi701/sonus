@@ -116,7 +116,13 @@ impl Obra<'_> {
         let x = caratula.derecha() + self.p(20);
         let an = r.derecha() - self.p(28) - x;
         let titulo = if e.titulo.is_empty() { "Cargando…" } else { &e.titulo };
-        self.texto(Rect::nuevo(x, r.y + self.p(18), an, self.p(32)), titulo, Fuente::Titulo, self.t.texto, Lado::Izquierda);
+        self.texto(
+            Rect::nuevo(x, r.y + self.p(18), an, self.p(32)),
+            titulo,
+            Fuente::Titulo,
+            self.t.texto,
+            Lado::Izquierda,
+        );
         let detalle = Rect::nuevo(x, r.y + self.p(50), an, self.p(21));
         self.texto(detalle, &e.detalle, Fuente::Cuerpo, self.t.suave, Lado::Izquierda);
 
@@ -125,19 +131,43 @@ impl Obra<'_> {
         let ancho_total = |o: &Self, textos: &[&str]| {
             textos.iter().map(|t| o.ancho(t, Fuente::Subtitulo) + o.p(52)).sum::<i32>() + hueco * 2
         };
-        let fin = self.boton(limite, x, y, Some(Icono::Reproducir), "Reproducir", Boton::Principal, Accion::ReproducirTodo);
+        let fin = self.boton(
+            limite,
+            x,
+            y,
+            Some(Icono::Reproducir),
+            "Reproducir",
+            Boton::Principal,
+            Accion::ReproducirTodo,
+        );
         let es_lista = !matches!(destino, Destino::Ficha(u) if u.clase == uri::Clase::Artista);
         let mut sigue = fin + hueco;
         if es_lista {
             if ancho_total(self, &["Reproducir", "Aleatorio"]) <= an {
-                sigue = self.boton(limite, sigue, y, Some(Icono::Aleatorio), "Aleatorio", Boton::Normal, Accion::TodoAleatorio);
+                sigue = self.boton(
+                    limite,
+                    sigue,
+                    y,
+                    Some(Icono::Aleatorio),
+                    "Aleatorio",
+                    Boton::Normal,
+                    Accion::TodoAleatorio,
+                );
             } else {
                 sigue = self.boton_redondo(limite, sigue, y, Icono::Aleatorio, Accion::TodoAleatorio);
             }
             sigue += hueco;
         }
         if sigue - x + self.ancho("Abrir en Spotify", Fuente::Subtitulo) + self.p(52) <= an {
-            self.boton(limite, sigue, y, Some(Icono::Spotify), "Abrir en Spotify", Boton::Normal, Accion::PanelEnSpotify);
+            self.boton(
+                limite,
+                sigue,
+                y,
+                Some(Icono::Spotify),
+                "Abrir en Spotify",
+                Boton::Normal,
+                Accion::PanelEnSpotify,
+            );
         } else {
             self.boton_redondo(limite, sigue, y, Icono::Spotify, Accion::PanelEnSpotify);
         }
@@ -213,7 +243,13 @@ impl Obra<'_> {
         let libre = duracion.x - self.p(16) - x;
         let con_album = !p.album.is_empty() && r.an >= self.p(CON_ALBUM);
         let an = if con_album { libre * 56 / 100 } else { libre };
-        self.texto(Rect::nuevo(x, r.y + self.p(5), an, self.p(21)), &p.titulo, Fuente::Cuerpo, fuerte, Lado::Izquierda);
+        self.texto(
+            Rect::nuevo(x, r.y + self.p(5), an, self.p(21)),
+            &p.titulo,
+            Fuente::Cuerpo,
+            fuerte,
+            Lado::Izquierda,
+        );
         let mut autores = Rect::nuevo(x, r.y + self.p(26), an, self.p(18));
         if p.explicita {
             let caja = Rect::nuevo(x, autores.y + self.p(2), self.p(14), self.p(14));
@@ -233,7 +269,13 @@ impl Obra<'_> {
     fn pista_por_llegar(&mut self, fila: Fila, r: Rect) {
         if let Fila::Pista(n) = fila {
             let color = mezclar(self.t.hoja, self.t.suave, 120);
-            self.texto(self.margen_de_fila(r), &tiempo::miles(n as u32 + 1), Fuente::Dial, color, Lado::Centro);
+            self.texto(
+                self.margen_de_fila(r),
+                &tiempo::miles(n as u32 + 1),
+                Fuente::Dial,
+                color,
+                Lado::Centro,
+            );
             let x = r.x + self.p(EJE);
             // Largos distintos, para que se lea como una lista y no como una tabla vacía.
             let an = self.p(120 + (n as i32 * 53) % 130);
@@ -285,7 +327,10 @@ impl Obra<'_> {
             let grosor = self.p(8);
             let (fin_app, fin) = (x_de(mb(m.app)), x_de(mb(m.total())));
             self.rect(Rect::nuevo(caja.x, base - grosor, fin - caja.x, grosor), azul);
-            self.rect(Rect::nuevo(caja.x, base - grosor, (fin_app - caja.x).max(self.p(2)), grosor), self.t.acento);
+            self.rect(
+                Rect::nuevo(caja.x, base - grosor, (fin_app - caja.x).max(self.p(2)), grosor),
+                self.t.acento,
+            );
             leyenda = format!(
                 "{} de {tope} en total, {} de {tope_app} la app. {}",
                 tiempo::megas(m.total()),
@@ -327,12 +372,20 @@ impl Obra<'_> {
         let aj = &self.app.ajustes;
         let entrar = self.app.sesion != Sesion::Lista;
         let (nombre, detalle) = match a {
-            Ajuste::InicioConWindows => ("Iniciar con Windows", "Parte en la bandeja, sin abrir la ventana.".to_string()),
-            Ajuste::TeclasMultimedia => ("Usar las teclas multimedia", "Reproducir, pausar y saltar desde el teclado.".into()),
-            Ajuste::IgualarVolumen => ("Igualar el volumen entre canciones", "Evita saltos fuertes de una a otra.".into()),
+            Ajuste::InicioConWindows => {
+                ("Iniciar con Windows", "Parte en la bandeja, sin abrir la ventana.".to_string())
+            }
+            Ajuste::TeclasMultimedia => {
+                ("Usar las teclas multimedia", "Reproducir, pausar y saltar desde el teclado.".into())
+            }
+            Ajuste::IgualarVolumen => {
+                ("Igualar el volumen entre canciones", "Evita saltos fuertes de una a otra.".into())
+            }
             Ajuste::Tema => ("Colores", "Claro, oscuro o el que use Windows.".into()),
             Ajuste::Cuenta if entrar => ("Biblioteca de Spotify", "Sin conectar.".into()),
-            Ajuste::Cuenta => ("Biblioteca de Spotify", "Conectada. Spotify pide renovar el permiso cada 6 meses.".into()),
+            Ajuste::Cuenta => {
+                ("Biblioteca de Spotify", "Conectada. Spotify pide renovar el permiso cada 6 meses.".into())
+            }
             Ajuste::Clave => ("Clave de Soloist", "Cámbiala si la revocaste en el panel de Spotify.".into()),
             Ajuste::Motor => (
                 "Motor de sonido",
@@ -345,9 +398,10 @@ impl Obra<'_> {
                     _ => version_del_motor(aj.motor_fecha, self.reloj.epoca / 1000),
                 },
             ),
-            Ajuste::Desconectar => {
-                ("Desconectar y borrar mis datos", "Quita de este equipo tu permiso, tu clave y las copias.".into())
-            }
+            Ajuste::Desconectar => (
+                "Desconectar y borrar mis datos",
+                "Quita de este equipo tu permiso, tu clave y las copias.".into(),
+            ),
         };
         let interruptor = match a {
             Ajuste::InicioConWindows => Some(self.app.inicio_con_windows),
@@ -372,7 +426,8 @@ impl Obra<'_> {
 
         let derecha = r.derecha() - self.p(28);
         if let Some(si) = interruptor {
-            let pista = Rect::nuevo(derecha - self.p(40), r.y + (r.al - self.p(22)) / 2, self.p(40), self.p(22));
+            let pista =
+                Rect::nuevo(derecha - self.p(40), r.y + (r.al - self.p(22)) / 2, self.p(40), self.p(22));
             self.redondo(pista, 11, if si { self.t.acento } else { mezclar(self.t.hoja, self.t.suave, 140) });
             let x = if si { pista.derecha() - self.p(19) } else { pista.x + self.p(3) };
             self.redondo(Rect::nuevo(x, pista.y + self.p(3), self.p(16), self.p(16)), 8, self.t.hoja);

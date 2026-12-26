@@ -237,7 +237,9 @@ mod pruebas {
     fn todas() -> Vec<Distribucion> {
         let mut salida = Vec::new();
         for escala in [1.0, 1.25, 1.5, 1.75, 2.0, 3.0] {
-            for (an, al) in [(420, 480), (560, 700), (719, 600), (720, 480), (980, 700), (1920, 1080), (3840, 2160)] {
+            for (an, al) in
+                [(420, 480), (560, 700), (719, 600), (720, 480), (980, 700), (1920, 1080), (3840, 2160)]
+            {
                 let m = Medidas { an: (an as f32 * escala) as i32, al: (al as f32 * escala) as i32, escala };
                 for columna in [Columna::Biblioteca, Columna::Panel] {
                     for (sola, buscando) in [(false, false), (true, false), (false, true)] {
@@ -253,8 +255,23 @@ mod pruebas {
     fn nada_se_sale_ni_se_encima_en_la_franja() {
         for d in todas() {
             let piezas = [
-                d.caratula, d.titulo, d.autores, d.contexto, d.anterior, d.alternar, d.siguiente, d.aleatorio, d.repetir,
-                d.guardar, d.cola, d.spotify, d.altavoz, d.volumen, d.dial, d.transcurrido, d.total,
+                d.caratula,
+                d.titulo,
+                d.autores,
+                d.contexto,
+                d.anterior,
+                d.alternar,
+                d.siguiente,
+                d.aleatorio,
+                d.repetir,
+                d.guardar,
+                d.cola,
+                d.spotify,
+                d.altavoz,
+                d.volumen,
+                d.dial,
+                d.transcurrido,
+                d.total,
             ];
             let piezas: Vec<Rect> = piezas.into_iter().filter(|r| !r.vacio()).collect();
             for (i, a) in piezas.iter().enumerate() {

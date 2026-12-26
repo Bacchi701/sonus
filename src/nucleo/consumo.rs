@@ -139,7 +139,10 @@ mod pruebas {
     #[test]
     fn se_guarda_y_se_lee() {
         let mut c = Consumo::default();
-        c.anotar(Some(Situacion::Bandeja), Medicion { app: 3_000_000, motor: 40_000_000, cuando: 1_798_000_000 });
+        c.anotar(
+            Some(Situacion::Bandeja),
+            Medicion { app: 3_000_000, motor: 40_000_000, cuando: 1_798_000_000 },
+        );
         c.anotar(None, Medicion::default());
         let texto = c.a_json();
         let leido = Consumo::de_json(&mut Lector::nuevo(texto.as_bytes())).unwrap();

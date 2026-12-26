@@ -100,7 +100,10 @@ impl Ajustes {
         let mut a = Self::default();
         l.objeto(|l, clave| {
             match clave {
-                "id_cliente" => a.id_cliente = Some(l.texto()?.into_owned()).filter(|t| id_cliente_valido(t)).unwrap_or_default(),
+                "id_cliente" => {
+                    a.id_cliente =
+                        Some(l.texto()?.into_owned()).filter(|t| id_cliente_valido(t)).unwrap_or_default()
+                }
                 "con_biblioteca" => a.con_biblioteca = l.logico()?,
                 "volumen" => a.volumen = l.natural()?.min(100) as u8,
                 "tema" => a.tema = ModoTema::leer(&l.texto()?),
@@ -160,7 +163,8 @@ mod pruebas {
         for malo in ["", "{", "[]", "null", "{\"volumen\":}", "\0\0\0"] {
             assert_eq!(Ajustes::leer(malo.as_bytes()), Ajustes::default(), "{malo}");
         }
-        let raro = Ajustes::leer(br#"{"volumen":900,"id_cliente":"no soy un id","marco":{"an":0},"nuevo":[1]}"#);
+        let raro =
+            Ajustes::leer(br#"{"volumen":900,"id_cliente":"no soy un id","marco":{"an":0},"nuevo":[1]}"#);
         assert_eq!((raro.volumen, raro.id_cliente.as_str(), raro.marco), (100, "", None));
     }
 }

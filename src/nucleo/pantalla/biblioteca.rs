@@ -22,7 +22,8 @@ impl Obra<'_> {
         if let Some(r) = d.buscador {
             // En una sola columna el buscador flota sobre el panel, con su propio fondo.
             if d.biblioteca.is_none() {
-                let arriba = Rect::nuevo(0, d.banda.abajo(), self.m.an, r.abajo() + self.p(8) - d.banda.abajo());
+                let arriba =
+                    Rect::nuevo(0, d.banda.abajo(), self.m.an, r.abajo() + self.p(8) - d.banda.abajo());
                 self.recorte(arriba);
                 self.rect(arriba, self.t.hoja);
             }
@@ -55,11 +56,22 @@ impl Obra<'_> {
     fn pestanas(&mut self) {
         let d = self.d;
         if self.app.sesion == Sesion::Vencida {
-            let r = Rect::nuevo(d.pestanas[0].x, d.pestanas[0].y, d.pestanas[2].derecha() - d.pestanas[0].x, self.p(34));
+            let r = Rect::nuevo(
+                d.pestanas[0].x,
+                d.pestanas[0].y,
+                d.pestanas[2].derecha() - d.pestanas[0].x,
+                self.p(34),
+            );
             let r = r.margen(self.p(4), 0);
             let fondo = if self.encima(Accion::VolverAEntrar) { self.t.acento_encima } else { self.t.acento };
             self.redondo(r, 8, fondo);
-            self.texto(r, "Tu permiso venció. Volver a entrar", Fuente::CuerpoFuerte, self.t.sobre_acento, Lado::Centro);
+            self.texto(
+                r,
+                "Tu permiso venció. Volver a entrar",
+                Fuente::CuerpoFuerte,
+                self.t.sobre_acento,
+                Lado::Centro,
+            );
             self.zona(r, Accion::VolverAEntrar);
             return;
         }
@@ -90,15 +102,21 @@ impl Obra<'_> {
         let estante = self.app.biblioteca.actual();
         if estante.fichas.is_empty() {
             let y = r.y + self.app.biblioteca.filas() as i32 * alto + self.p(16);
-            let aviso = match (estante.cargando(), estante.fallo, self.app.sesion, self.app.biblioteca.seccion) {
-                (true, ..) => "Cargando…",
-                (_, true, ..) => "No se pudo cargar. Pulsa F5 para reintentar.",
-                (_, _, Sesion::Lista, Seccion::Listas) => "Todavía no tienes playlists.",
-                (_, _, Sesion::Lista, Seccion::Albumes) => "Todavía no guardas álbumes.",
-                (_, _, Sesion::Lista, Seccion::Artistas) => "Todavía no sigues artistas.",
-                _ => "Conecta tu biblioteca desde Ajustes.",
-            };
-            self.parrafo(aviso, Rect::nuevo(r.x + self.p(20), y, r.an - self.p(40), 0), Fuente::Cuerpo, self.t.suave);
+            let aviso =
+                match (estante.cargando(), estante.fallo, self.app.sesion, self.app.biblioteca.seccion) {
+                    (true, ..) => "Cargando…",
+                    (_, true, ..) => "No se pudo cargar. Pulsa F5 para reintentar.",
+                    (_, _, Sesion::Lista, Seccion::Listas) => "Todavía no tienes playlists.",
+                    (_, _, Sesion::Lista, Seccion::Albumes) => "Todavía no guardas álbumes.",
+                    (_, _, Sesion::Lista, Seccion::Artistas) => "Todavía no sigues artistas.",
+                    _ => "Conecta tu biblioteca desde Ajustes.",
+                };
+            self.parrafo(
+                aviso,
+                Rect::nuevo(r.x + self.p(20), y, r.an - self.p(40), 0),
+                Fuente::Cuerpo,
+                self.t.suave,
+            );
         }
         if let Some(barra) = self.app.barra_biblioteca(&self.d) {
             let arrastrando = matches!(self.app.arrastre, Some(Arrastre::BarraBiblioteca(_)));
@@ -119,7 +137,11 @@ impl Obra<'_> {
             && self.app.biblioteca.elegida == Some(i);
         if enfocada {
             self.redondo(marco, 8, self.t.acento);
-            self.redondo(marco.margen(self.p(2), self.p(2)), 6, if abierta { self.t.elegida } else { self.t.fondo });
+            self.redondo(
+                marco.margen(self.p(2), self.p(2)),
+                6,
+                if abierta { self.t.elegida } else { self.t.fondo },
+            );
         } else if abierta {
             self.redondo(marco, 8, self.t.elegida);
         } else if self.encima(accion) {
@@ -142,8 +164,20 @@ impl Obra<'_> {
         let x = r.x + self.p(EJE);
         let an = r.an - self.p(EJE + 16);
         let color = if suena && !self.app.rep.pista.vacia() { self.t.acento } else { self.t.texto };
-        self.texto(Rect::nuevo(x, r.y + self.p(8), an, self.p(21)), &nombre, Fuente::Cuerpo, color, Lado::Izquierda);
-        self.texto(Rect::nuevo(x, r.y + self.p(29), an, self.p(18)), &detalle, Fuente::Menuda, self.t.suave, Lado::Izquierda);
+        self.texto(
+            Rect::nuevo(x, r.y + self.p(8), an, self.p(21)),
+            &nombre,
+            Fuente::Cuerpo,
+            color,
+            Lado::Izquierda,
+        );
+        self.texto(
+            Rect::nuevo(x, r.y + self.p(29), an, self.p(18)),
+            &detalle,
+            Fuente::Menuda,
+            self.t.suave,
+            Lado::Izquierda,
+        );
         self.zona_en(self.d.estante, r, accion);
     }
 
@@ -172,7 +206,8 @@ impl Obra<'_> {
         } else {
             format!("{} en memoria, {} la app", tiempo::megas(ahora.total()), tiempo::megas(ahora.app))
         };
-        let zona = Rect::nuevo(r.x + self.p(14), r.y + self.p(1), boton.x - r.x - self.p(18), r.al - self.p(1));
+        let zona =
+            Rect::nuevo(r.x + self.p(14), r.y + self.p(1), boton.x - r.x - self.p(18), r.al - self.p(1));
         let encima = self.encima(Accion::Consumo) || self.app.panel.destino == Destino::Consumo;
         let color = if encima { self.t.texto } else { self.t.suave };
         self.texto(zona, &texto, Fuente::Menuda, color, Lado::Izquierda);

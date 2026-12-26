@@ -73,8 +73,13 @@ pub enum PedidoMotor {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum AvisoMotor {
-    Avance { hecho: u32, total: u32 },
-    Instalado { fecha: i64 },
+    Avance {
+        hecho: u32,
+        total: u32,
+    },
+    Instalado {
+        fecha: i64,
+    },
     ClaveGuardada,
     Suceso(Suceso),
     /// Terminó sin que se lo pidieran.
@@ -307,7 +312,8 @@ impl App {
             rep.recordar(retorno, reloj.mono);
         }
         let motor = if ajustes.motor_fecha > 0 { EstadoMotor::Apagado } else { EstadoMotor::SinInstalar };
-        let sesion = if tiene_permiso && !ajustes.id_cliente.is_empty() { Sesion::Lista } else { Sesion::SinEntrar };
+        let sesion =
+            if tiene_permiso && !ajustes.id_cliente.is_empty() { Sesion::Lista } else { Sesion::SinEntrar };
         Self {
             rep,
             motor,
@@ -436,7 +442,8 @@ impl App {
         for s in Seccion::TODAS {
             self.efecto(Efecto::LeerEstante(s));
         }
-        let destino = if self.sin_preparar() { Destino::Asistente } else { Destino::leer(&self.ajustes.destino) };
+        let destino =
+            if self.sin_preparar() { Destino::Asistente } else { Destino::leer(&self.ajustes.destino) };
         self.columna = Columna::Biblioteca;
         self.mostrar(Panel::nuevo(destino, 0), reloj);
         self.columna = if destino == Destino::Asistente { Columna::Panel } else { Columna::Biblioteca };
@@ -641,7 +648,8 @@ impl App {
 
     fn entrar(&mut self, reloj: Reloj) {
         let escrito = self.texto_id.trim();
-        let id = if escrito.is_empty() { self.ajustes.id_cliente.clone() } else { escrito.to_ascii_lowercase() };
+        let id =
+            if escrito.is_empty() { self.ajustes.id_cliente.clone() } else { escrito.to_ascii_lowercase() };
         if !super::ajustes::id_cliente_valido(&id) {
             self.anunciar("Ese Client ID no está completo. Son 32 letras y números.", reloj);
             return;

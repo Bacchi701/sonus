@@ -54,9 +54,9 @@ pub fn revisar_saludo(recibido: &[u8], azar: &[u8; 16]) -> Result<Option<usize>,
         return Err(ErrorWs::Rechazado);
     }
     let esperado = aceptacion(&base64(azar));
-    let correcto = lineas
-        .filter_map(|l| l.split_once(':'))
-        .any(|(clave, valor)| clave.trim().eq_ignore_ascii_case("sec-websocket-accept") && valor.trim() == esperado);
+    let correcto = lineas.filter_map(|l| l.split_once(':')).any(|(clave, valor)| {
+        clave.trim().eq_ignore_ascii_case("sec-websocket-accept") && valor.trim() == esperado
+    });
     if correcto { Ok(Some(fin + 4)) } else { Err(ErrorWs::Rechazado) }
 }
 
@@ -234,7 +234,10 @@ mod pruebas {
             [0x81, 0x85, 0x37, 0xFA, 0x21, 0x3D, 0x7F, 0x9F, 0x4D, 0x51, 0x58]
         );
         assert_eq!(trama_texto(&"a".repeat(200), [0; 4])[..4], [0x81, 0xFE, 0, 200]);
-        assert_eq!(trama_texto(&"a".repeat(70_000), [0; 4])[..10], [0x81, 0xFF, 0, 0, 0, 0, 0, 1, 0x11, 0x70]);
+        assert_eq!(
+            trama_texto(&"a".repeat(70_000), [0; 4])[..10],
+            [0x81, 0xFF, 0, 0, 0, 0, 0, 1, 0x11, 0x70]
+        );
     }
 
     #[test]

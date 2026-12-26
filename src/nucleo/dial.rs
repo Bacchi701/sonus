@@ -98,7 +98,9 @@ mod pruebas {
 
     #[test]
     fn lo_largo_no_se_amontona() {
-        for (minutos, ancho, escala) in [(1, 300, 1.0), (12, 300, 1.0), (75, 880, 1.0), (240, 420, 1.5), (900, 300, 1.0)] {
+        for (minutos, ancho, escala) in
+            [(1, 300, 1.0), (12, 300, 1.0), (75, 880, 1.0), (240, 420, 1.5), (900, 300, 1.0)]
+        {
             let dial = Dial { x: 0, ancho, duracion_ms: minutos * 60_000 };
             let marcas = dial.marcas(escala);
             let numeros: Vec<i32> = marcas.iter().filter(|m| m.minuto.is_some()).map(|m| m.x).collect();

@@ -158,7 +158,8 @@ impl App {
         // Al final de la canción no queda nada que retomar.
         let casi_termina = r.pista.duracion_ms > 0 && r.posicion_ms + 3000 >= r.pista.duracion_ms;
         let posicion = if casi_termina { 0 } else { r.posicion_ms };
-        let pedido = Pedido::nuevo(contexto, Some(uri.clone()), vec![uri], posicion).con_titulo(&r.pista.nombre);
+        let pedido =
+            Pedido::nuevo(contexto, Some(uri.clone()), vec![uri], posicion).con_titulo(&r.pista.nombre);
         self.reproducir(pedido, Some(r.pista), Some(r.opciones), reloj);
     }
 
@@ -266,11 +267,8 @@ impl App {
         };
         let de_album = matches!(self.panel.destino, Destino::Ficha(u) if u.clase == Clase::Album);
         let e = &self.panel.encabezado;
-        let anticipo = if de_album {
-            anticipar(&pista, &e.titulo, &e.imagen)
-        } else {
-            anticipar(&pista, "", "")
-        };
+        let anticipo =
+            if de_album { anticipar(&pista, &e.titulo, &e.imagen) } else { anticipar(&pista, "", "") };
         let pedido = Pedido::nuevo(contexto, Some(uri.to_string()), sueltas, 0).con_titulo(&pista.titulo);
         self.reproducir(pedido, Some(anticipo), None, reloj);
     }
@@ -465,7 +463,10 @@ impl App {
                 let recien = self.instalado.is_some_and(|t| reloj.mono.saturating_sub(t) < 5 * 60_000);
                 self.soltar_motor(reloj);
                 if recien {
-                    self.fallo_motor("El motor dice que ya venció. Revisa la fecha de tu equipo.".into(), reloj);
+                    self.fallo_motor(
+                        "El motor dice que ya venció. Revisa la fecha de tu equipo.".into(),
+                        reloj,
+                    );
                 } else {
                     self.encender_al_instalar = true;
                     self.motor = EstadoMotor::Instalando { hecho: 0, total: 0 };
@@ -507,7 +508,8 @@ impl App {
         self.caidas.retain(|t| reloj.mono.saturating_sub(*t) < VENTANA_CAIDAS_MS);
         self.caidas.push(reloj.mono);
         if self.caidas.len() > CAIDAS_MAXIMO {
-            let motivo = "El motor de sonido se cerró varias veces seguidas. Espera un momento y vuelve a intentarlo.";
+            let motivo =
+                "El motor de sonido se cerró varias veces seguidas. Espera un momento y vuelve a intentarlo.";
             self.caidas.clear();
             self.motor = EstadoMotor::Falla(motivo.into());
             self.cancelar_pedido();
@@ -654,7 +656,11 @@ impl App {
         }
         self.pedir(Asunto::Guardar(uri, guardar), rutas::guardar(&uri, guardar));
         self.anunciar(
-            if guardar { "Agregada a Canciones que te gustan." } else { "Quitada de Canciones que te gustan." },
+            if guardar {
+                "Agregada a Canciones que te gustan."
+            } else {
+                "Quitada de Canciones que te gustan."
+            },
             reloj,
         );
     }

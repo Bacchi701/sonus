@@ -308,7 +308,11 @@ impl App {
                 }
             }
             Accion::Asistente(boton) => self.asistente(boton, reloj),
-            Accion::Fila(_) | Accion::Dial | Accion::Volumen | Accion::BarraPanel | Accion::BarraBiblioteca => {}
+            Accion::Fila(_)
+            | Accion::Dial
+            | Accion::Volumen
+            | Accion::BarraPanel
+            | Accion::BarraBiblioteca => {}
         }
     }
 
@@ -394,7 +398,8 @@ impl App {
                     Foco::Panel => Foco::Biblioteca,
                 };
                 if self.distribucion().is_some_and(|d| !d.ancha) {
-                    self.columna = if self.foco == Foco::Panel { Columna::Panel } else { Columna::Biblioteca };
+                    self.columna =
+                        if self.foco == Foco::Panel { Columna::Panel } else { Columna::Biblioteca };
                     self.ensuciar(Sucio::TODO);
                 }
                 self.mover_eleccion(0, reloj);
@@ -465,7 +470,12 @@ impl App {
 
     /// Clic derecho.
     pub fn menu(&mut self, accion: Option<Accion>) {
-        let opcion = |comando, texto: &str, activa| Opcion::Comando { comando, texto: texto.into(), activa, marcada: false };
+        let opcion = |comando, texto: &str, activa| Opcion::Comando {
+            comando,
+            texto: texto.into(),
+            activa,
+            marcada: false,
+        };
         let mut opciones = Vec::new();
         self.objetivo = match accion {
             Some(a @ (Accion::Fila(i) | Accion::ReproducirFila(i))) => {
@@ -510,8 +520,11 @@ impl App {
                     Some((uri, valor)) if uri == o.uri => valor,
                     _ => self.panel.destino == Destino::MeGusta && matches!(o.accion, Accion::Fila(_)),
                 };
-                let texto =
-                    if guardada { "Quitar de Canciones que te gustan" } else { "Guardar en Canciones que te gustan" };
+                let texto = if guardada {
+                    "Quitar de Canciones que te gustan"
+                } else {
+                    "Guardar en Canciones que te gustan"
+                };
                 opciones.push(opcion(Comando::Guardar(!guardada), texto, self.sesion == Sesion::Lista));
             }
             opciones.push(Opcion::Separador);
@@ -637,12 +650,13 @@ fn parte_de(accion: Option<Accion>) -> Sucio {
     use Accion::*;
     match accion {
         None => Sucio::default(),
-        Some(Pestana(_) | FilaBiblioteca(_) | BarraBiblioteca | Consumo | Ajustes | VolverAEntrar | LimpiarBusqueda) => {
-            Sucio::BIBLIOTECA
-        }
         Some(
-            Fila(_) | ReproducirFila(_) | BarraPanel | ReproducirTodo | TodoAleatorio | PanelEnSpotify | Atras
-            | Reintentar | Asistente(_),
+            Pestana(_) | FilaBiblioteca(_) | BarraBiblioteca | Consumo | Ajustes | VolverAEntrar
+            | LimpiarBusqueda,
+        ) => Sucio::BIBLIOTECA,
+        Some(
+            Fila(_) | ReproducirFila(_) | BarraPanel | ReproducirTodo | TodoAleatorio | PanelEnSpotify
+            | Atras | Reintentar | Asistente(_),
         ) => Sucio::PANEL,
         Some(_) => Sucio::BANDA,
     }

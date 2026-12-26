@@ -16,7 +16,11 @@ const PROPIAS_MAXIMO: usize = 5;
 const TIPOS: &str = "track,artist,album,playlist";
 
 pub(super) fn encabezado_de(f: &Ficha) -> Encabezado {
-    Encabezado { titulo: f.nombre.to_string(), detalle: f.detalle.to_string(), imagen: f.imagenes.grande.to_string() }
+    Encabezado {
+        titulo: f.nombre.to_string(),
+        detalle: f.detalle.to_string(),
+        imagen: f.imagenes.grande.to_string(),
+    }
 }
 
 impl App {
@@ -83,7 +87,11 @@ impl App {
     }
 
     fn ficha_conocida(&self, uri: &Uri) -> Option<Ficha> {
-        Seccion::TODAS.iter().flat_map(|s| &self.biblioteca.estante(*s).fichas).find(|f| f.uri == *uri).cloned()
+        Seccion::TODAS
+            .iter()
+            .flat_map(|s| &self.biblioteca.estante(*s).fichas)
+            .find(|f| f.uri == *uri)
+            .cloned()
     }
 
     pub(super) fn abrir_ficha(&mut self, ficha: &Ficha, reloj: Reloj) {
@@ -294,7 +302,9 @@ impl App {
                         Datos::Pistas(p),
                         Contenido::Pistas(lista),
                     ) => lista.recibir(*desde, p),
-                    (Asunto::Catalogo { .. }, Datos::Fichas(p), Contenido::Catalogo(lista)) => lista.recibir(p),
+                    (Asunto::Catalogo { .. }, Datos::Fichas(p), Contenido::Catalogo(lista)) => {
+                        lista.recibir(p)
+                    }
                     (Asunto::Busqueda { grupo, .. }, Datos::Resultados(r), Contenido::Busqueda(b)) => {
                         b.recibir(*grupo, *r)
                     }
@@ -307,9 +317,10 @@ impl App {
             }
             Err(falla) => {
                 match (&asunto, &mut panel.contenido) {
-                    (Asunto::Pistas { desde, .. } | Asunto::PistasDeAlbum { desde, .. }, Contenido::Pistas(l)) => {
-                        l.fallo(*desde)
-                    }
+                    (
+                        Asunto::Pistas { desde, .. } | Asunto::PistasDeAlbum { desde, .. },
+                        Contenido::Pistas(l),
+                    ) => l.fallo(*desde),
                     (_, Contenido::Catalogo(l)) => l.fallo(),
                     (_, Contenido::Busqueda(b)) => b.cargando = false,
                     _ => {}

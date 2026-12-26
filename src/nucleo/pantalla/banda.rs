@@ -30,7 +30,13 @@ impl Obra<'_> {
             self.caratula(&pista.caratula, d.caratula, 4, tema::BANDA_ENCIMA, Icono::Nota);
             self.zona(d.caratula, Accion::VerAlbum);
             self.enlace(d.titulo, &pista.nombre, Fuente::Titulo, BANDA_TEXTO, Accion::VerAlbum);
-            self.enlace(d.autores, &pista.autores_en_linea(), Fuente::Cuerpo, BANDA_SUAVE, Accion::VerArtista);
+            self.enlace(
+                d.autores,
+                &pista.autores_en_linea(),
+                Fuente::Cuerpo,
+                BANDA_SUAVE,
+                Accion::VerArtista,
+            );
             if let Some(estado) = self.estado() {
                 self.texto(d.contexto, &estado, Fuente::Menuda, TRIGO, Lado::Izquierda);
             } else if !self.app.rep.contexto.nombre.is_empty() && !self.app.esperando() {
@@ -136,7 +142,9 @@ impl Obra<'_> {
                 self.boton_banda(d.guardar, Icono::Disco, TRIGO, Accion::GuardarActual);
                 self.icono(Icono::Hecho, d.guardar, 22, BANDA);
             }
-            Some((_, false)) => self.boton_banda(d.guardar, Icono::Guardar, BANDA_TEXTO, Accion::GuardarActual),
+            Some((_, false)) => {
+                self.boton_banda(d.guardar, Icono::Guardar, BANDA_TEXTO, Accion::GuardarActual)
+            }
             None => {}
         }
         self.boton_banda(d.spotify, Icono::Spotify, BANDA_TEXTO, Accion::EnSpotify);

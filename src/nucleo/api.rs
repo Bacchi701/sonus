@@ -83,12 +83,18 @@ impl FallaApi {
     pub fn mensaje(&self) -> String {
         match self {
             Self::SinInternet => "Sin conexión con Spotify. Revisa tu internet.".into(),
-            Self::SinPermiso => "Tu permiso de Spotify venció. Vuelve a entrar para ver tu biblioteca.".into(),
+            Self::SinPermiso => {
+                "Tu permiso de Spotify venció. Vuelve a entrar para ver tu biblioteca.".into()
+            }
             Self::Espera(s) if *s < 90 => format!("Spotify pide esperar {s} segundos."),
             Self::Espera(s) if *s < 5400 => format!("Spotify pide esperar {} minutos.", s.div_ceil(60)),
-            Self::Espera(s) => format!("Se alcanzó el límite de Spotify. Vuelve en {} horas.", s.div_ceil(3600)),
+            Self::Espera(s) => {
+                format!("Se alcanzó el límite de Spotify. Vuelve en {} horas.", s.div_ceil(3600))
+            }
             Self::NoExiste => "Spotify no entrega esta lista a otras apps. Ábrela en Spotify.".into(),
-            Self::Rechazada(estado, motivo) if motivo.is_empty() => format!("Spotify respondió con un error {estado}."),
+            Self::Rechazada(estado, motivo) if motivo.is_empty() => {
+                format!("Spotify respondió con un error {estado}.")
+            }
             Self::Rechazada(estado, motivo) => format!("Spotify respondió con un error {estado}: {motivo}"),
             Self::Ilegible => "Spotify respondió algo que no se entiende.".into(),
         }
@@ -112,7 +118,9 @@ fn leer(asunto: &Asunto, cuerpo: &[u8]) -> Resultado<Datos> {
         Asunto::Perfil => Datos::Texto(modelo::perfil(cuerpo)?),
         Asunto::Estante(Seccion::Albumes, _) => Datos::Fichas(modelo::albumes_guardados(cuerpo)?),
         Asunto::Estante(Seccion::Artistas, _) => Datos::Fichas(modelo::artistas_seguidos(cuerpo)?),
-        Asunto::Estante(Seccion::Listas, _) | Asunto::Catalogo { .. } => Datos::Fichas(modelo::fichas(cuerpo)?),
+        Asunto::Estante(Seccion::Listas, _) | Asunto::Catalogo { .. } => {
+            Datos::Fichas(modelo::fichas(cuerpo)?)
+        }
         Asunto::Encabezado { .. } => Datos::Ficha(Box::new(modelo::una_ficha(cuerpo)?)),
         Asunto::Pistas { .. } => Datos::Pistas(modelo::pistas_envueltas(cuerpo)?),
         Asunto::PistasDeAlbum { .. } => Datos::Pistas(modelo::pistas_de_album(cuerpo)?),
@@ -137,10 +145,14 @@ mod pruebas {
         assert_eq!(interpretar(&a, 200, b"<html>", None), Err(FallaApi::Ilegible));
         assert!(matches!(interpretar(&a, 200, br#"{"items":[],"total":0}"#, None), Ok(Datos::Fichas(_))));
         assert_eq!(interpretar(&Asunto::Reproducir, 204, b"", None), Ok(Datos::Hecho));
-        let e = interpretar(&a, 403, br#"{"error":{"status":403,"message":"Insufficient client scope"}}"#, None);
+        let e =
+            interpretar(&a, 403, br#"{"error":{"status":403,"message":"Insufficient client scope"}}"#, None);
         assert_eq!(e.unwrap_err().mensaje(), "Spotify respondió con un error 403: Insufficient client scope");
         assert_eq!(FallaApi::Espera(45).mensaje(), "Spotify pide esperar 45 segundos.");
         assert_eq!(FallaApi::Espera(600).mensaje(), "Spotify pide esperar 10 minutos.");
-        assert_eq!(FallaApi::Espera(80_000).mensaje(), "Se alcanzó el límite de Spotify. Vuelve en 23 horas.");
+        assert_eq!(
+            FallaApi::Espera(80_000).mensaje(),
+            "Se alcanzó el límite de Spotify. Vuelve en 23 horas."
+        );
     }
 }

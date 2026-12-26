@@ -23,10 +23,22 @@ impl Obra<'_> {
         } else {
             let x = r.x + self.p(20);
             let linea = Rect::nuevo(x, y0 + self.p(18), r.an - self.p(40), self.p(18));
-            self.texto(linea, &format!("Paso {} de 3", actual + 1), Fuente::Menuda, self.t.suave, Lado::Izquierda);
+            self.texto(
+                linea,
+                &format!("Paso {} de 3", actual + 1),
+                Fuente::Menuda,
+                self.t.suave,
+                Lado::Izquierda,
+            );
             (x, r.an - self.p(40), y0 + self.p(38))
         };
-        self.texto(Rect::nuevo(x, y, an, self.p(34)), PASOS[actual], Fuente::Titulo, self.t.texto, Lado::Izquierda);
+        self.texto(
+            Rect::nuevo(x, y, an, self.p(34)),
+            PASOS[actual],
+            Fuente::Titulo,
+            self.t.texto,
+            Lado::Izquierda,
+        );
         y += self.p(44);
         let caja = Rect::nuevo(x, y, an, 0);
         let fin = match actual {
@@ -96,7 +108,8 @@ impl Obra<'_> {
         let borde = self.p(1).max(1);
         self.redondo(caja.margen(borde, borde), 7, self.t.campo);
         let alto = self.p(20);
-        let dentro = Rect::nuevo(caja.x + self.p(12), caja.y + (caja.al - alto) / 2, caja.an - self.p(24), alto);
+        let dentro =
+            Rect::nuevo(caja.x + self.p(12), caja.y + (caja.al - alto) / 2, caja.an - self.p(24), alto);
         // Es un control de Windows y no se puede recortar: o se ve entero o no se muestra.
         if dentro.cruce(&limite) == dentro {
             self.e.campo = Some(Campo { r: dentro, cual, sugerencia, secreto });
@@ -106,7 +119,10 @@ impl Obra<'_> {
 
     fn paso_biblioteca(&mut self, r: Rect, limite: Rect) -> i32 {
         if self.app.sesion == Sesion::Entrando {
-            let y = self.instruccion("Se abrió tu navegador. Acepta el permiso y vuelve aquí: esta pantalla avanza sola.", r);
+            let y = self.instruccion(
+                "Se abrió tu navegador. Acepta el permiso y vuelve aquí: esta pantalla avanza sola.",
+                r,
+            );
             return self.botones(
                 Rect { y, ..r },
                 limite,
@@ -117,7 +133,8 @@ impl Obra<'_> {
             "Spotify pide que cada persona registre su propia app para leer su biblioteca. Nadie más podrá usarla.",
             r,
         );
-        y = self.instruccion("1. Abre el panel de Spotify y crea una app con cualquier nombre.", Rect { y, ..r });
+        y = self
+            .instruccion("1. Abre el panel de Spotify y crea una app con cualquier nombre.", Rect { y, ..r });
         y = self.instruccion(
             &format!("2. En «Redirect URIs» agrega {RETORNO_LOCAL} y en «APIs» marca Web API."),
             Rect { y, ..r },
@@ -149,7 +166,11 @@ impl Obra<'_> {
             } else if hecho >= total {
                 "Revisando la firma digital de Spotify…".to_string()
             } else {
-                format!("Descargando Soloist desde Spotify: {} de {}.", tiempo::megas(hecho as u64), tiempo::megas(total as u64))
+                format!(
+                    "Descargando Soloist desde Spotify: {} de {}.",
+                    tiempo::megas(hecho as u64),
+                    tiempo::megas(total as u64)
+                )
             };
             let y = self.instruccion(&texto, r);
             let pista = Rect::nuevo(r.x, y, r.an.min(self.p(440)), self.p(6));

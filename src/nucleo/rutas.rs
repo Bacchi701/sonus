@@ -94,7 +94,9 @@ pub fn encabezado(uri: &Uri) -> Option<Peticion> {
         Clase::Album => format!("/v1/albums/{id}"),
         Clase::Artista => format!("/v1/artists/{id}"),
         Clase::Lista => {
-            format!("/v1/playlists/{id}?fields=uri,name,images,owner(display_name),items(total),tracks(total)")
+            format!(
+                "/v1/playlists/{id}?fields=uri,name,images,owner(display_name),items(total),tracks(total)"
+            )
         }
         _ => return None,
     }))
@@ -202,7 +204,10 @@ mod pruebas {
             "/v1/search?q=los%20jaivas%20%26%20m%C3%A1s&type=track%2Cartist&limit=10&offset=10"
         );
         let g = guardar(&Uri::leer(PISTA).unwrap(), false);
-        assert_eq!((g.metodo, g.ruta.as_str()), (Metodo::Delete, "/v1/me/library?uris=spotify%3Atrack%3A2JRo0gjbX4GrCqBYdRohoo"));
+        assert_eq!(
+            (g.metodo, g.ruta.as_str()),
+            (Metodo::Delete, "/v1/me/library?uris=spotify%3Atrack%3A2JRo0gjbX4GrCqBYdRohoo")
+        );
     }
 
     #[test]
@@ -213,7 +218,11 @@ mod pruebas {
 
     #[test]
     fn cuerpos_de_reproducir() {
-        let p = reproducir("abc", &Que::Contexto { uri: LISTA.into(), desde: Desde::Pista(PISTA.into()) }, 12_000);
+        let p = reproducir(
+            "abc",
+            &Que::Contexto { uri: LISTA.into(), desde: Desde::Pista(PISTA.into()) },
+            12_000,
+        );
         assert_eq!(p.ruta, "/v1/me/player/play?device_id=abc");
         assert_eq!(
             p.cuerpo.unwrap(),

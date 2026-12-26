@@ -56,7 +56,12 @@ impl Trazo {
             let largo = (x1 - x0).hypot(y1 - y0);
             if largo > 0.0 {
                 let (nx, ny) = (-(y1 - y0) / largo * mitad, (x1 - x0) / largo * mitad);
-                self.pieza(vec![(x0 + nx, y0 + ny), (x1 + nx, y1 + ny), (x1 - nx, y1 - ny), (x0 - nx, y0 - ny)]);
+                self.pieza(vec![
+                    (x0 + nx, y0 + ny),
+                    (x1 + nx, y1 + ny),
+                    (x1 - nx, y1 - ny),
+                    (x0 - nx, y0 - ny),
+                ]);
             }
         }
         for &(x, y) in puntos {
@@ -193,10 +198,7 @@ fn curva(salida: &mut Vec<(f32, f32)>, p0: (f32, f32), p1: (f32, f32), p2: (f32,
         let t = i as f32 / PASOS as f32;
         let u = 1.0 - t;
         let (a, b, c, d) = (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t);
-        salida.push((
-            a * p0.0 + b * p1.0 + c * p2.0 + d * p3.0,
-            a * p0.1 + b * p1.1 + c * p2.1 + d * p3.1,
-        ));
+        salida.push((a * p0.0 + b * p1.0 + c * p2.0 + d * p3.0, a * p0.1 + b * p1.1 + c * p2.1 + d * p3.1));
     }
 }
 
@@ -454,7 +456,8 @@ mod pruebas {
 
     #[test]
     fn las_figuras_cubren_su_area_real() {
-        let circulo = pintar(40, 40, |l| l.figura(&Trazo::nuevo().circulo(20.3, 19.6, 15.0), 0.0, 0.0, 1.0, BLANCO));
+        let circulo =
+            pintar(40, 40, |l| l.figura(&Trazo::nuevo().circulo(20.3, 19.6, 15.0), 0.0, 0.0, 1.0, BLANCO));
         let esperada = std::f32::consts::PI * 225.0;
         assert!((area(&circulo) - esperada).abs() < 8.0, "{} y no {esperada}", area(&circulo));
 
