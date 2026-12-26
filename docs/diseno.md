@@ -19,8 +19,28 @@ Nombre: **Chincol**, por el pájaro chileno. Es pequeño, pesa unos 20 gramos y 
 | En pausa más de 10 minutos | 6 MB | 6 MB |
 
 "RAM" es la columna Memoria del Administrador de tareas (conjunto de trabajo privado), sumando todos
-los procesos: la app, el motor y cualquier proceso que el motor abra. También se informa el conjunto
-de trabajo total, que cuenta además las bibliotecas de Windows compartidas con otros programas.
+los procesos: la app, el motor y cualquier proceso que el motor abra.
+
+### Lo que se midió
+
+La app en un Windows Server 2025 real, con música simulada, 340 canciones guardadas y el recorrido completo
+hecho antes de medir. Cada cifra es la mayor de varias muestras, en MB.
+
+| Momento | Memoria | Contando lo compartido con otros programas | Todo lo que pidió, esté o no en la RAM |
+|---|---:|---:|---:|
+| Ventana recién usada | 6,7 | 26,5 | 7,8 |
+| **Ventana abierta, con música** | **1,9** | 5,6 | 7,3 |
+| **En la bandeja, con música** | **1,7** | 3,4 | 5,9 |
+| Iniciada con Windows, en la bandeja | 0,1 | 0,2 | 1,8 |
+| **En pausa más de 10 minutos** | **0,5** | 1,1 | 5,1 |
+
+La última columna es la más exigente, porque no se puede bajar devolviendo memoria a Windows, y también
+queda dentro de la meta.
+
+El motor de verdad, encendido y sin cuenta, ocupa 0,3 MB en reposo. Mientras suena no se puede medir sin una
+cuenta Premium, así que la meta no se deja al azar: Windows le hace respetar un tope de 56 MB. Se probó con un
+motor que quería usar 150 MB y no pasó de 55,7. En el peor caso el total queda en 65 MB con la ventana abierta
+y en 60 MB en la bandeja.
 
 ## Caminos evaluados
 
@@ -67,20 +87,33 @@ en una canción concreta.
    canciones ocupa lo mismo que una de 500.
 4. **A los 10 minutos en pausa se cierra el motor.** Se guarda lista, canción, segundo, volumen,
    orden aleatorio y repetición. Al volver a dar a reproducir se retoma en el mismo punto.
-5. **El motor corre dentro de un objeto de trabajo de Windows** que lo cierra si la app muere y le
-   devuelve al sistema la memoria que usó solo para arrancar.
+5. **La memoria que ya no se usa se devuelve.** Un momento después de la última acción, la app y el motor le
+   entregan a Windows lo que solo sirvió para arrancar o para dibujar.
+6. **El motor tiene un tope que Windows hace respetar.** Al llegar, Windows saca lo que lleva más tiempo sin
+   usarse y la música no se entera.
 
 ## Seguridad
 
-- El permiso de Spotify se pide con PKCE en el navegador. La app nunca ve la contraseña.
-- El permiso de larga duración se guarda cifrado con DPAPI, ligado a la cuenta de Windows. El de corta
-  duración vive solo en memoria.
-- La clave de Soloist se le entrega por la entrada estándar, nunca en la línea de órdenes.
-- Soloist se descarga de los servidores de Spotify y solo se ejecuta si la firma digital es válida y
-  es de Spotify AB.
-- Solo se habla con dominios de Spotify, siempre por HTTPS y sin seguir redirecciones.
-- Sin telemetría, sin permisos de administrador y con una sola dependencia externa en tiempo de
-  ejecución además de las definiciones de Windows (el lector de JPEG).
+| Qué podría pasar | Qué lo impide |
+|---|---|
+| Que alguien vea tu contraseña | Entras en la página de Spotify, en tu navegador. La app solo recibe un permiso |
+| Que otro programa se quede con ese permiso cuando llega | PKCE, un sello distinto en cada intento y una dirección que solo atiende a este equipo |
+| Que alguien copie la carpeta de datos | El permiso va cifrado con DPAPI, ligado a tu cuenta de Windows. El de corta duración vive solo en memoria |
+| Que el motor descargado no sea el de Spotify | Solo se ejecuta si la firma digital es válida, no está revocada y es de Spotify AB |
+| Que otro proceso vea la clave de Soloist | Se entrega por la entrada del programa, nunca en la línea de órdenes, y la app no guarda copia |
+| Que una página web maneje la música | El puerto del motor no pide clave ni mira quién llama, y eso no se puede cambiar. Por eso atiende en una dirección al azar entre 16 millones que solo existen dentro del equipo: probar los puertos de `127.0.0.1` no encuentra nada |
+| Que una respuesta mal armada tome el control | Rust con límites de tamaño y de profundidad en todo lo que se lee. Las carátulas se decodifican solo si vienen de servidores de Spotify |
+| Que alguien espíe o cambie lo que viaja | Solo TLS 1.2 o 1.3, solo dominios de Spotify, sin redirecciones, cookies ni credenciales de Windows |
+| Que un programa cuele una biblioteca falsa | Solo se cargan bibliotecas de la carpeta del sistema y firmadas por Microsoft |
+| Que el motor quede suelto | Corre dentro de un objeto de trabajo: si la app muere, Windows lo cierra |
+| Que borrar no borre | «Desconectar y borrar mis datos» espera a que el motor suelte sus archivos, borra y comprueba. Si algo queda, lo dice |
+
+Sin telemetría, sin permisos de administrador y con una sola dependencia externa en tiempo de ejecución
+además de las definiciones de Windows: el lector de JPEG. El registro de errores nunca incluye permisos,
+claves ni lo que suena.
+
+Lo que ninguna app puede evitar es que un programa malicioso que ya corre con tu cuenta de Windows haga lo
+mismo que puedes hacer tú.
 
 ## Reglas de Spotify que marcan el diseño
 

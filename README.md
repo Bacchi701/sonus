@@ -1,6 +1,114 @@
-# Reproductor ligero de Spotify para Windows
+# Chincol
 
-En construcción. Es una app de escritorio de uso personal: biblioteca, buscador y controles de
-Spotify Premium con el menor consumo de memoria posible.
+Una app de escritorio para Windows que reproduce Spotify con tu cuenta Premium y casi no gasta memoria.
+Tiene tu biblioteca, buscador, cola, controles y música en segundo plano desde la bandeja. Está hecha
+desde cero en Rust, pesa 1,1 MB y es solo para uso personal.
 
-El diseño y las decisiones están en [`docs/diseno.md`](docs/diseno.md).
+![Chincol con una canción sonando](docs/capturas/sonando.png)
+
+<sub>Todas las capturas usan un catálogo inventado.</sub>
+
+## Cuánta memoria usa
+
+Es la columna Memoria del Administrador de tareas, en MB, medida en un Windows real.
+
+| Situación | Meta en total | De eso, la app | Medido: la app | Lo más que puede llegar a sumar todo |
+|---|---:|---:|---:|---:|
+| Ventana abierta, con música | 75 | 15 | **1,9** (6,7 recién usada) | 65 |
+| En la bandeja, con música | 66 | 6 | **1,7** | 60 |
+| En pausa más de 10 minutos | 6 | 6 | **0,5** | 0,5, porque el motor se apaga |
+
+El sonido lo pone [Soloist](https://developer.spotify.com/documentation/soloist), el motor oficial de
+Spotify, que corre aparte. Sin cuenta no puede sonar, así que lo que ocupa mientras suena no se pudo medir
+aquí: por eso la última columna no es una medición, sino el tope que Windows le hace respetar. Cuando la
+uses, Chincol va anotando cada caso y lo muestra al hacer clic en la cifra de memoria, abajo a la izquierda.
+
+## Instalarla
+
+Se hace una sola vez y toma unos cinco minutos. Los tres pasos aparecen en la misma ventana, con botones
+que abren cada página.
+
+1. **Descarga** `Chincol.exe` desde [la última versión](../../releases/latest) y déjalo en una carpeta donde
+   se vaya a quedar. No tiene instalador ni pide permisos de administrador. La primera vez Windows avisa que
+   no conoce al autor, porque el programa no tiene un certificado pagado: elige **Más información** y después
+   **Ejecutar de todas formas**.
+2. **Conecta tu biblioteca.** Spotify pide que cada persona registre su propia app. En
+   [el panel](https://developer.spotify.com/dashboard) elige *Create app*, ponle cualquier nombre y descripción,
+   pega `http://127.0.0.1:8898/chincol` en *Redirect URI*, marca *Web API* y guarda. Después copia el
+   *Client ID* en Chincol.
+3. **Instala el motor de sonido.** Crea tu [clave de Soloist](https://developer.spotify.com/dashboard/soloist)
+   y pégala. Chincol descarga el motor desde Spotify y revisa su firma digital antes de usarlo.
+4. **Empareja.** Si Windows pregunta por el firewall, permite las redes privadas. Abre Spotify en tu celular
+   en la misma red, toca el icono de dispositivos y elige **Chincol**.
+
+Para tenerla a mano, haz clic derecho en `Chincol.exe` y elige **Anclar a Inicio**. Después puedes
+desinstalar la app oficial, porque Chincol no la necesita.
+
+Si tu Windows 11 tiene encendido el *Control inteligente de aplicaciones*, no deja abrir ningún programa sin
+certificado ni permite excepciones. En ese caso hay que apagarlo en Seguridad de Windows, Control de
+aplicaciones y navegador.
+
+## Usarla
+
+| Tecla | Qué hace |
+|---|---|
+| Escribir cualquier cosa, o Ctrl + F | Buscar |
+| Espacio | Pausar o seguir |
+| Ctrl + → y Ctrl + ← | Canción siguiente y anterior |
+| Ctrl + ↑ y Ctrl + ↓ | Volumen |
+| Ctrl + 1, 2 y 3 | Listas, álbumes y artistas |
+| Flechas, Intro | Moverse por las listas y reproducir |
+| Alt + ← o Retroceso | Volver |
+| F5 | Volver a leer tu biblioteca |
+
+Al cerrar la ventana la música sigue y queda el icono junto al reloj. Clic en el icono para volver, clic
+derecho para pausar, saltar o salir. Las teclas multimedia del teclado funcionan siempre.
+
+Con clic derecho sobre una canción puedes agregarla a la cola, guardarla, ir a su álbum o a su artista y
+abrirla en Spotify. En los ajustes puedes hacer que parta con Windows, igualar el volumen entre canciones y
+elegir colores claros u oscuros.
+
+<p>
+  <img src="docs/capturas/oscuro.png" alt="Tema oscuro con el menú de una canción" width="640">
+  <img src="docs/capturas/angosta.png" alt="La misma ventana, angosta" width="286">
+</p>
+
+## Seguridad
+
+- Entras en la página de Spotify, en tu navegador. Chincol nunca ve tu contraseña.
+- El permiso queda cifrado y ligado a tu cuenta de Windows. La clave de Soloist la guarda el propio motor.
+- El motor solo se ejecuta si la firma digital es válida y es de Spotify AB.
+- Solo habla con servidores de Spotify y siempre cifrado. No tiene telemetría ni manda nada a nadie más.
+- **Ajustes, Desconectar y borrar mis datos** quita todo de tu equipo y comprueba que de verdad se borró.
+
+El detalle, con las amenazas que se revisaron, está en [docs/diseno.md](docs/diseno.md#seguridad).
+
+## Lo que conviene saber
+
+- Spotify hace caducar el permiso de la biblioteca a los 6 meses y cada versión de Soloist a los 90 días. El
+  motor se renueva solo. El permiso se vuelve a pedir con un clic.
+- Las reglas de Spotify permiten esto para uso personal. No publiques la app ni compartas el motor.
+- No tiene letras, edición de listas, ecualizador ni descarga para escuchar sin conexión.
+
+## Quitarla
+
+En los ajustes apaga **Iniciar con Windows** y usa **Desconectar y borrar mis datos**. Después sal desde el
+icono junto al reloj y borra `Chincol.exe` y la carpeta `%LOCALAPPDATA%\Chincol`.
+
+## Desarrollo
+
+El código está en dos partes: `src/nucleo` es lógica pura y se prueba en cualquier sistema, `src/plataforma`
+es todo lo que toca Windows. Hay un Spotify de mentira para probar la app sin cuenta.
+
+```sh
+cargo test --lib                                  # lógica, en cualquier sistema
+cargo build --release                             # la app, en Windows
+
+# Contra el Spotify de mentira
+cargo build --release --features simulacion --bin Chincol --example soloist_simulado
+python herramientas/medir.py --app target/release/Chincol.exe --motor target/release/examples/soloist_simulado.exe
+```
+
+- **Probar** (Actions, a mano) compila en un Windows real, corre las pruebas, usa la app como una persona y mide
+  la memoria. Deja las cifras y las capturas en la rama `medicion`.
+- **Publicar** se lanza al subir una etiqueta como `v1.0.0` y deja el ejecutable en Releases.
