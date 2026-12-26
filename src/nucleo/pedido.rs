@@ -40,6 +40,9 @@ pub enum Veredicto {
 #[derive(Debug, Clone)]
 pub struct Pedido {
     pub pista: Option<String>,
+    /// Nombre de la canción. A veces Spotify la cambia por otra edición con distinta dirección, y sin
+    /// esto parecería que suena algo que no se pidió.
+    pub titulo: String,
     pub contexto: Option<String>,
     /// La canción elegida y las que siguen, tal como estaban en pantalla.
     pub sueltas: Vec<String>,
@@ -57,7 +60,12 @@ impl Pedido {
         } else {
             Via::Directa
         };
-        Self { pista, contexto, sueltas, posicion_ms, via, enviado: None }
+        Self { pista, titulo: String::new(), contexto, sueltas, posicion_ms, via, enviado: None }
+    }
+
+    pub fn con_titulo(mut self, titulo: &str) -> Self {
+        self.titulo = titulo.into();
+        self
     }
 
     pub fn via(&self) -> Via {
@@ -93,12 +101,12 @@ impl Pedido {
     }
 
     /// Compara lo que suena con lo pedido.
-    pub fn revisar(&self, pista_actual: &str, marcha: Marcha, ahora: u64) -> Veredicto {
+    pub fn revisar(&self, pista_actual: &str, titulo_actual: &str, marcha: Marcha, ahora: u64) -> Veredicto {
         let Some(enviado) = self.enviado else { return Veredicto::Esperar };
         let pasado = ahora.saturating_sub(enviado);
         let sonando = matches!(marcha, Marcha::Sonando | Marcha::Cargando) && !pista_actual.is_empty();
         let correcta = match &self.pista {
-            Some(pedida) => pedida == pista_actual,
+            Some(pedida) => pedida == pista_actual || !self.titulo.is_empty() && self.titulo == titulo_actual,
             None => true,
         };
         if marcha == Marcha::Sonando && correcta && (self.pista.is_some() || pasado >= RESPIRO_MS) {
@@ -130,36 +138,44 @@ mod pruebas {
     fn si_suena_la_pedida_termina() {
         let mut p = pedido();
         assert_eq!(p.accion(), Accion::WebApi(Que::Contexto { uri: "lista".into(), desde: Some("c".into()) }));
-        assert_eq!(p.revisar("x", Marcha::Sonando, 0), Veredicto::Esperar, "todavía no se envió");
+        assert_eq!(p.revisar("x", "", Marcha::Sonando, 0), Veredicto::Esperar, "todavía no se envió");
         p.enviado(1000);
-        assert_eq!(p.revisar("vieja", Marcha::Sonando, 1500), Veredicto::Esperar);
-        assert_eq!(p.revisar("c", Marcha::Cargando, 1800), Veredicto::Esperar);
-        assert_eq!(p.revisar("c", Marcha::Sonando, 2000), Veredicto::Logrado);
+        assert_eq!(p.revisar("vieja", "", Marcha::Sonando, 1500), Veredicto::Esperar);
+        assert_eq!(p.revisar("c", "", Marcha::Cargando, 1800), Veredicto::Esperar);
+        assert_eq!(p.revisar("c", "", Marcha::Sonando, 2000), Veredicto::Logrado);
     }
 
     #[test]
     fn si_abre_por_la_primera_prueba_con_las_sueltas_y_despues_directo() {
         let mut p = pedido();
         p.enviado(0);
-        assert_eq!(p.revisar("a", Marcha::Sonando, 3000), Veredicto::Reintentar);
+        assert_eq!(p.revisar("a", "", Marcha::Sonando, 3000), Veredicto::Reintentar);
         assert!(p.siguiente_via());
         assert_eq!(p.accion(), Accion::WebApi(Que::Sueltas(vec!["c".into(), "d".into()])));
         p.enviado(3000);
-        assert_eq!(p.revisar("", Marcha::Detenida, 6000), Veredicto::Esperar);
-        assert_eq!(p.revisar("", Marcha::Detenida, 12_000), Veredicto::Reintentar);
+        assert_eq!(p.revisar("", "", Marcha::Detenida, 6000), Veredicto::Esperar);
+        assert_eq!(p.revisar("", "", Marcha::Detenida, 12_000), Veredicto::Reintentar);
         assert!(p.siguiente_via());
         assert_eq!(p.accion(), Accion::Motor("c".into()));
         p.enviado(12_000);
-        assert_eq!(p.revisar("", Marcha::Detenida, 30_000), Veredicto::Rendirse);
+        assert_eq!(p.revisar("", "", Marcha::Detenida, 30_000), Veredicto::Rendirse);
         assert!(!p.siguiente_via());
+    }
+
+    #[test]
+    fn otra_edicion_de_la_misma_cancion_vale() {
+        let mut p = pedido().con_titulo("Gracias a la vida");
+        p.enviado(0);
+        assert_eq!(p.revisar("otra", "Gracias a la vida", Marcha::Sonando, 3000), Veredicto::Logrado);
+        assert_eq!(p.revisar("otra", "Volver a los 17", Marcha::Sonando, 3000), Veredicto::Reintentar);
     }
 
     #[test]
     fn abrir_una_lista_sin_elegir_cancion() {
         let mut p = Pedido::nuevo(Some("album".into()), None, vec![], 0);
         p.enviado(0);
-        assert_eq!(p.revisar("vieja", Marcha::Sonando, 500), Veredicto::Esperar);
-        assert_eq!(p.revisar("cualquiera", Marcha::Sonando, 2600), Veredicto::Logrado);
+        assert_eq!(p.revisar("vieja", "", Marcha::Sonando, 500), Veredicto::Esperar);
+        assert_eq!(p.revisar("cualquiera", "", Marcha::Sonando, 2600), Veredicto::Logrado);
         assert!(p.siguiente_via());
         assert_eq!(p.accion(), Accion::Motor("album".into()));
     }

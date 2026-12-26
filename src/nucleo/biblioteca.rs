@@ -1,0 +1,366 @@
+//! La columna de la izquierda: playlists, álbumes guardados y artistas seguidos.
+//!
+//! Se guarda una copia en disco para mostrarla al instante. Al abrir la ventana se pide solo la
+//! primera página: si no cambió nada, no se pide el resto.
+
+use super::json::{Escritor, Lector, Resultado, Tipo};
+use super::modelo::{Ficha, Imagenes, Pagina};
+use super::rutas::{self, Peticion};
+use super::uri::Uri;
+
+/// Cuánto se confía en lo ya revisado antes de volver a preguntar.
+const VIGENCIA_MS: u64 = 15 * 60_000;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Seccion {
+    Listas,
+    Albumes,
+    Artistas,
+}
+
+impl Seccion {
+    pub const TODAS: [Self; 3] = [Self::Listas, Self::Albumes, Self::Artistas];
+
+    pub fn nombre(self) -> &'static str {
+        match self {
+            Self::Listas => "Listas",
+            Self::Albumes => "Álbumes",
+            Self::Artistas => "Artistas",
+        }
+    }
+
+    pub fn archivo(self) -> &'static str {
+        match self {
+            Self::Listas => "listas.json",
+            Self::Albumes => "albumes.json",
+            Self::Artistas => "artistas.json",
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct Estante {
+    pub fichas: Vec<Ficha>,
+    /// Lo que va llegando mientras se vuelve a cargar todo.
+    nuevas: Vec<Ficha>,
+    revisado: Option<u64>,
+    en_camino: bool,
+    pub fallo: bool,
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Paso {
+    Pedir(u32, Peticion),
+    /// Terminó y cambió: conviene guardar la copia en disco.
+    Guardar,
+    Nada,
+}
+
+impl Estante {
+    pub fn cargando(&self) -> bool {
+        self.en_camino
+    }
+
+    pub fn a_json(&self) -> String {
+        let fichas: Vec<String> = self
+            .fichas
+            .iter()
+            .map(|f| {
+                Escritor::nuevo()
+                    .texto("u", &f.uri.to_string())
+                    .texto("n", &f.nombre)
+                    .texto("d", &f.detalle)
+                    .texto("f", &f.imagenes.fila)
+                    .texto("g", &f.imagenes.grande)
+                    .numero("t", f.total as i64)
+                    .fin()
+            })
+            .collect();
+        format!("[{}]", fichas.join(","))
+    }
+
+    fn leer(datos: &[u8]) -> Resultado<Vec<Ficha>> {
+        let mut l = Lector::nuevo(datos);
+        let mut fichas = Vec::new();
+        if l.tipo()? != Tipo::Lista {
+            return Ok(fichas);
+        }
+        l.lista(|l| {
+            let mut uri = None;
+            let mut nombre = Box::default();
+            let mut detalle = Box::default();
+            let mut imagenes = Imagenes::default();
+            let mut total = 0;
+            l.objeto(|l, clave| {
+                match clave {
+                    "u" => uri = Uri::leer(&l.texto()?),
+                    "n" => nombre = l.texto()?.into(),
+                    "d" => detalle = l.texto()?.into(),
+                    "f" => imagenes.fila = l.texto()?.into(),
+                    "g" => imagenes.grande = l.texto()?.into(),
+                    "t" => total = l.natural()?,
+                    _ => l.saltar()?,
+                }
+                Ok(())
+            })?;
+            if let Some(uri) = uri {
+                fichas.push(Ficha { uri, nombre, detalle, imagenes, total });
+            }
+            Ok(())
+        })?;
+        Ok(fichas)
+    }
+}
+
+#[derive(Debug)]
+pub struct Biblioteca {
+    estantes: [Estante; 3],
+    pub seccion: Seccion,
+    pub desplazamiento: [i32; 3],
+    pub elegida: Option<usize>,
+}
+
+impl Default for Biblioteca {
+    fn default() -> Self {
+        Self {
+            estantes: Default::default(),
+            seccion: Seccion::Listas,
+            desplazamiento: [0; 3],
+            elegida: None,
+        }
+    }
+}
+
+fn peticion(s: Seccion, desde: u32, marcador: Option<&str>) -> Peticion {
+    match s {
+        Seccion::Listas => rutas::listas(desde),
+        Seccion::Albumes => rutas::albumes(desde),
+        Seccion::Artistas => rutas::artistas(marcador),
+    }
+}
+
+impl Biblioteca {
+    pub fn estante(&self, s: Seccion) -> &Estante {
+        &self.estantes[s as usize]
+    }
+
+    pub fn actual(&self) -> &Estante {
+        self.estante(self.seccion)
+    }
+
+    /// Filas visibles de la sección. La primera de «Listas» es «Canciones que te gustan».
+    pub fn filas(&self) -> usize {
+        self.actual().fichas.len() + usize::from(self.seccion == Seccion::Listas)
+    }
+
+    /// `None` es la fila de «Canciones que te gustan».
+    pub fn ficha(&self, fila: usize) -> Option<&Ficha> {
+        match self.seccion {
+            Seccion::Listas => self.actual().fichas.get(fila.checked_sub(1)?),
+            _ => self.actual().fichas.get(fila),
+        }
+    }
+
+    pub fn cargar_copia(&mut self, s: Seccion, datos: &[u8]) {
+        let e = &mut self.estantes[s as usize];
+        if e.fichas.is_empty() {
+            e.fichas = Estante::leer(datos).unwrap_or_default();
+        }
+    }
+
+    /// Primera petición para poner al día una sección, si hace falta.
+    pub fn actualizar(&mut self, s: Seccion, ahora: u64, forzar: bool) -> Option<Peticion> {
+        let e = &mut self.estantes[s as usize];
+        let vigente = e.revisado.is_some_and(|r| ahora.saturating_sub(r) < VIGENCIA_MS);
+        if e.en_camino || vigente && !forzar {
+            return None;
+        }
+        e.en_camino = true;
+        e.fallo = false;
+        e.nuevas.clear();
+        Some(peticion(s, 0, None))
+    }
+
+    pub fn recibir(&mut self, s: Seccion, desde: u32, pagina: Pagina<Ficha>, ahora: u64) -> Paso {
+        let e = &mut self.estantes[s as usize];
+        let primera = desde == 0;
+        let llegaron = pagina.elementos.len();
+        let igual = primera && pagina.total as usize == e.fichas.len() && e.fichas.starts_with(&pagina.elementos);
+        if igual {
+            e.en_camino = false;
+            e.revisado = Some(ahora);
+            return Paso::Nada;
+        }
+        if primera {
+            e.nuevas.clear();
+        }
+        e.nuevas.extend(pagina.elementos);
+        // Los artistas avanzan con marcador; el resto, con posición. Spotify puede entregar menos
+        // elementos que los pedidos, así que la posición siguiente se calcula con lo recibido.
+        let siguiente = desde + llegaron as u32;
+        let quedan = llegaron > 0
+            && match s {
+                Seccion::Artistas => pagina.siguiente.is_some(),
+                _ => siguiente < pagina.total,
+            };
+        if quedan {
+            // Mientras no había copia, se va mostrando lo que llega.
+            if e.fichas.len() < e.nuevas.len() {
+                e.fichas = e.nuevas.clone();
+            }
+            return Paso::Pedir(siguiente, peticion(s, siguiente, pagina.siguiente.as_deref()));
+        }
+        e.en_camino = false;
+        e.revisado = Some(ahora);
+        e.fichas = std::mem::take(&mut e.nuevas);
+        e.fichas.shrink_to_fit();
+        Paso::Guardar
+    }
+
+    pub fn fallo(&mut self, s: Seccion) {
+        let e = &mut self.estantes[s as usize];
+        e.en_camino = false;
+        e.fallo = true;
+        e.nuevas = Vec::new();
+    }
+
+    /// Lo que calza con la búsqueda en las tres secciones: primero lo que empieza igual.
+    pub fn buscar(&self, texto: &str, maximo: usize) -> Vec<Ficha> {
+        let palabras: Vec<String> = simplificar(texto).split_whitespace().map(Into::into).collect();
+        if palabras.is_empty() {
+            return Vec::new();
+        }
+        let mut halladas: Vec<(u8, &Ficha)> = Vec::new();
+        for ficha in self.estantes.iter().flat_map(|e| &e.fichas) {
+            let nombre = simplificar(&ficha.nombre);
+            let completo = format!("{nombre} {}", simplificar(&ficha.detalle));
+            if palabras.iter().all(|p| empieza_palabra(&completo, p)) {
+                halladas.push((u8::from(!nombre.starts_with(&palabras[0])), ficha));
+            }
+        }
+        halladas.sort_by_key(|(orden, _)| *orden);
+        halladas.into_iter().take(maximo).map(|(_, f)| f.clone()).collect()
+    }
+}
+
+/// Verdadero si alguna palabra de `texto` empieza por `parte`.
+fn empieza_palabra(texto: &str, parte: &str) -> bool {
+    texto.split(|c: char| !c.is_alphanumeric()).any(|palabra| palabra.starts_with(parte))
+}
+
+/// Minúsculas y sin tildes, para que «cancion» encuentre «Canción».
+pub fn simplificar(texto: &str) -> String {
+    texto
+        .chars()
+        .flat_map(char::to_lowercase)
+        .map(|c| match c {
+            'á' | 'à' | 'ä' | 'â' | 'ã' | 'å' => 'a',
+            'é' | 'è' | 'ë' | 'ê' => 'e',
+            'í' | 'ì' | 'ï' | 'î' => 'i',
+            'ó' | 'ò' | 'ö' | 'ô' | 'õ' | 'ø' => 'o',
+            'ú' | 'ù' | 'ü' | 'û' => 'u',
+            'ñ' => 'n',
+            'ç' => 'c',
+            c => c,
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    fn ficha(n: usize, nombre: &str) -> Ficha {
+        Ficha {
+            uri: Uri::leer(&format!("spotify:playlist:{n:022}")).unwrap(),
+            nombre: nombre.into(),
+            detalle: "De Violeta, 12 canciones".into(),
+            imagenes: Imagenes { fila: "https://i.scdn.co/image/f".into(), grande: "https://i.scdn.co/image/g".into() },
+            total: 12,
+        }
+    }
+
+    fn pagina(desde: usize, hasta: usize, total: u32) -> Pagina<Ficha> {
+        Pagina { elementos: (desde..hasta).map(|n| ficha(n, &format!("Lista {n}"))).collect(), total, siguiente: None }
+    }
+
+    #[test]
+    fn carga_todo_la_primera_vez_y_despues_solo_revisa() {
+        let mut b = Biblioteca::default();
+        assert!(b.actualizar(Seccion::Listas, 0, false).unwrap().ruta.ends_with("offset=0"));
+        assert!(b.actualizar(Seccion::Listas, 0, true).is_none(), "ya va en camino");
+        let Paso::Pedir(50, p) = b.recibir(Seccion::Listas, 0, pagina(0, 50, 70), 10) else { panic!() };
+        assert!(p.ruta.ends_with("offset=50"));
+        assert_eq!(b.actual().fichas.len(), 50, "se muestra lo que va llegando");
+        assert_eq!(b.recibir(Seccion::Listas, 50, pagina(50, 70, 70), 20), Paso::Guardar);
+        assert_eq!(b.filas(), 71);
+        assert_eq!(b.ficha(0), None);
+        assert_eq!(b.ficha(1).unwrap().nombre.as_ref(), "Lista 0");
+
+        assert!(b.actualizar(Seccion::Listas, 30, false).is_none(), "recién revisada");
+        assert!(b.actualizar(Seccion::Listas, 20 + VIGENCIA_MS, false).is_some());
+        assert_eq!(b.recibir(Seccion::Listas, 0, pagina(0, 50, 70), 40), Paso::Nada);
+        assert_eq!(b.actual().fichas.len(), 70);
+        assert!(!b.actual().cargando());
+    }
+
+    #[test]
+    fn si_cambio_algo_se_vuelve_a_cargar_sin_vaciar_la_pantalla() {
+        let mut b = Biblioteca::default();
+        b.actualizar(Seccion::Albumes, 0, false);
+        b.recibir(Seccion::Albumes, 0, pagina(0, 20, 20), 0);
+        b.actualizar(Seccion::Albumes, 0, true);
+        // Agregó uno: ahora son 21 y el primero es otro.
+        assert!(matches!(b.recibir(Seccion::Albumes, 0, pagina(100, 120, 21), 1), Paso::Pedir(20, _)));
+        assert_eq!(b.estante(Seccion::Albumes).fichas.len(), 20);
+        assert_eq!(b.recibir(Seccion::Albumes, 20, pagina(0, 1, 21), 2), Paso::Guardar);
+        assert_eq!(b.estante(Seccion::Albumes).fichas.len(), 21);
+    }
+
+    #[test]
+    fn los_artistas_avanzan_con_marcador() {
+        let mut b = Biblioteca::default();
+        b.actualizar(Seccion::Artistas, 0, false);
+        let mut p = pagina(0, 50, 60);
+        p.siguiente = Some("abc".into());
+        let Paso::Pedir(50, sig) = b.recibir(Seccion::Artistas, 0, p, 0) else { panic!() };
+        assert!(sig.ruta.ends_with("&after=abc"));
+        assert_eq!(b.recibir(Seccion::Artistas, 50, pagina(50, 60, 60), 0), Paso::Guardar);
+    }
+
+    #[test]
+    fn una_pagina_vacia_no_deja_pidiendo_sin_fin() {
+        let mut b = Biblioteca::default();
+        b.actualizar(Seccion::Listas, 0, false);
+        assert_eq!(b.recibir(Seccion::Listas, 0, pagina(0, 0, 500), 0), Paso::Guardar);
+        b.actualizar(Seccion::Listas, 0, true);
+        b.fallo(Seccion::Listas);
+        assert!(b.actual().fallo && !b.actual().cargando());
+    }
+
+    #[test]
+    fn la_copia_en_disco_va_y_vuelve() {
+        let mut b = Biblioteca::default();
+        b.actualizar(Seccion::Listas, 0, false);
+        b.recibir(Seccion::Listas, 0, pagina(0, 5, 5), 0);
+        let texto = b.actual().a_json();
+        let mut otra = Biblioteca::default();
+        otra.cargar_copia(Seccion::Listas, texto.as_bytes());
+        assert_eq!(otra.actual().fichas, b.actual().fichas);
+        otra.cargar_copia(Seccion::Albumes, b"{roto");
+        assert!(otra.estante(Seccion::Albumes).fichas.is_empty());
+    }
+
+    #[test]
+    fn busca_sin_tildes_y_por_comienzo_de_palabra() {
+        let mut b = Biblioteca::default();
+        b.actualizar(Seccion::Listas, 0, false);
+        let fichas = vec![ficha(1, "Para la mañana"), ficha(2, "Canción de autor"), ficha(3, "Mañanas de campo")];
+        b.recibir(Seccion::Listas, 0, Pagina { elementos: fichas, total: 3, siguiente: None }, 0);
+        let nombres = |t: &str| b.buscar(t, 5).iter().map(|f| f.nombre.to_string()).collect::<Vec<_>>();
+        assert_eq!(nombres("manana"), ["Mañanas de campo", "Para la mañana"]);
+        assert_eq!(nombres("cancion AUT"), ["Canción de autor"]);
+        assert!(nombres("anana").is_empty(), "no calza a mitad de palabra");
+        assert!(nombres("  ").is_empty());
+    }
+}

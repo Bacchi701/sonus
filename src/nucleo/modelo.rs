@@ -3,7 +3,7 @@
 //! Se guarda lo justo para pintar una fila y poder reproducirla. Un detalle de una respuesta que
 //! cambie de nombre o llegue nulo deja un campo vacío, nunca tumba la lista completa.
 
-use super::json::{Lector, Resultado, Tipo};
+use super::json::{ErrorJson, Lector, Resultado, Tipo};
 use super::tiempo;
 use super::uri::{Clase, Id, Uri};
 
@@ -332,6 +332,11 @@ fn hueco() -> Pista {
 /// `/me/playlists`, `/artists/{id}/albums`.
 pub fn fichas(datos: &[u8]) -> Resultado<Pagina<Ficha>> {
     completo(datos, |l| pagina(l, ficha))
+}
+
+/// `/albums/{id}`, `/artists/{id}`, `/playlists/{id}`: solo lo que va en el encabezado.
+pub fn una_ficha(datos: &[u8]) -> Resultado<Ficha> {
+    completo(datos, ficha)?.ok_or(ErrorJson::FinInesperado)
 }
 
 /// `/me/albums`: cada álbum viene envuelto con la fecha en que se guardó.

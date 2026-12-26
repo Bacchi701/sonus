@@ -1,0 +1,146 @@
+//! Preguntas a la Web API y cómo se entiende cada respuesta.
+
+use super::biblioteca::Seccion;
+use super::json::Resultado;
+use super::modelo::{self, Dispositivo, Ficha, Pagina, Pista, Resultados};
+use super::uri::Uri;
+
+/// Grupos de resultados del buscador, con el nombre que les da Spotify.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Grupo {
+    Pistas,
+    Artistas,
+    Albumes,
+    Listas,
+}
+
+impl Grupo {
+    pub const TODOS: [Self; 4] = [Self::Pistas, Self::Artistas, Self::Albumes, Self::Listas];
+
+    pub fn tipo(self) -> &'static str {
+        match self {
+            Self::Pistas => "track",
+            Self::Artistas => "artist",
+            Self::Albumes => "album",
+            Self::Listas => "playlist",
+        }
+    }
+
+    pub fn nombre(self) -> &'static str {
+        match self {
+            Self::Pistas => "Canciones",
+            Self::Artistas => "Artistas",
+            Self::Albumes => "Álbumes",
+            Self::Listas => "Playlists",
+        }
+    }
+}
+
+/// Para qué se hizo una petición. `vuelta` identifica la pantalla que la pidió: si al llegar la
+/// respuesta ya se está en otra, se descarta.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Asunto {
+    Perfil,
+    Estante(Seccion, u32),
+    Encabezado { vuelta: u32 },
+    Pistas { vuelta: u32, desde: u32 },
+    PistasDeAlbum { vuelta: u32, desde: u32 },
+    Catalogo { vuelta: u32 },
+    Busqueda { vuelta: u32, grupo: Option<Grupo> },
+    Cola { vuelta: u32 },
+    Guardada(Uri),
+    Guardar(Uri, bool),
+    Dispositivos,
+    Reproducir,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Datos {
+    Texto(String),
+    Ficha(Box<Ficha>),
+    Fichas(Pagina<Ficha>),
+    Pistas(Pagina<Pista>),
+    Resultados(Box<Resultados>),
+    Cola(Vec<Pista>),
+    Dispositivos(Vec<Dispositivo>),
+    Guardada(bool),
+    Hecho,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FallaApi {
+    SinInternet,
+    /// El permiso venció o fue retirado: hay que volver a entrar.
+    SinPermiso,
+    /// Demasiadas peticiones. Segundos que pide esperar.
+    Espera(u32),
+    NoExiste,
+    Rechazada(u16, String),
+    Ilegible,
+}
+
+impl FallaApi {
+    pub fn mensaje(&self) -> String {
+        match self {
+            Self::SinInternet => "Sin conexión con Spotify. Revisa tu internet.".into(),
+            Self::SinPermiso => "Tu permiso de Spotify venció. Vuelve a entrar para ver tu biblioteca.".into(),
+            Self::Espera(s) if *s < 90 => format!("Spotify pide esperar {s} segundos."),
+            Self::Espera(s) if *s < 5400 => format!("Spotify pide esperar {} minutos.", s.div_ceil(60)),
+            Self::Espera(s) => format!("Se alcanzó el límite de Spotify. Vuelve en {} horas.", s.div_ceil(3600)),
+            Self::NoExiste => "Spotify no entrega esta lista a otras apps. Ábrela en Spotify.".into(),
+            Self::Rechazada(estado, motivo) if motivo.is_empty() => format!("Spotify respondió con un error {estado}."),
+            Self::Rechazada(estado, motivo) => format!("Spotify respondió con un error {estado}: {motivo}"),
+            Self::Ilegible => "Spotify respondió algo que no se entiende.".into(),
+        }
+    }
+}
+
+pub type Respuesta = Result<Datos, FallaApi>;
+
+pub fn interpretar(asunto: &Asunto, estado: u16, cuerpo: &[u8], reintentar: Option<u32>) -> Respuesta {
+    match estado {
+        200..=299 => leer(asunto, cuerpo).map_err(|_| FallaApi::Ilegible),
+        401 => Err(FallaApi::SinPermiso),
+        404 => Err(FallaApi::NoExiste),
+        429 => Err(FallaApi::Espera(reintentar.unwrap_or(30).clamp(1, 7 * 86_400))),
+        _ => Err(FallaApi::Rechazada(estado, modelo::falla(cuerpo).mensaje)),
+    }
+}
+
+fn leer(asunto: &Asunto, cuerpo: &[u8]) -> Resultado<Datos> {
+    Ok(match asunto {
+        Asunto::Perfil => Datos::Texto(modelo::perfil(cuerpo)?),
+        Asunto::Estante(Seccion::Albumes, _) => Datos::Fichas(modelo::albumes_guardados(cuerpo)?),
+        Asunto::Estante(Seccion::Artistas, _) => Datos::Fichas(modelo::artistas_seguidos(cuerpo)?),
+        Asunto::Estante(Seccion::Listas, _) | Asunto::Catalogo { .. } => Datos::Fichas(modelo::fichas(cuerpo)?),
+        Asunto::Encabezado { .. } => Datos::Ficha(Box::new(modelo::una_ficha(cuerpo)?)),
+        Asunto::Pistas { .. } => Datos::Pistas(modelo::pistas_envueltas(cuerpo)?),
+        Asunto::PistasDeAlbum { .. } => Datos::Pistas(modelo::pistas_de_album(cuerpo)?),
+        Asunto::Busqueda { .. } => Datos::Resultados(Box::new(modelo::resultados(cuerpo)?)),
+        Asunto::Cola { .. } => Datos::Cola(modelo::cola(cuerpo)?),
+        Asunto::Dispositivos => Datos::Dispositivos(modelo::dispositivos(cuerpo)?),
+        Asunto::Guardada(_) => Datos::Guardada(modelo::guardadas(cuerpo)?.first() == Some(&true)),
+        // Estas responden vacío, o con un cuerpo que no importa.
+        Asunto::Guardar(..) | Asunto::Reproducir => Datos::Hecho,
+    })
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    #[test]
+    fn cada_estado_tiene_su_mensaje() {
+        let a = Asunto::Estante(Seccion::Listas, 0);
+        assert_eq!(interpretar(&a, 401, b"", None), Err(FallaApi::SinPermiso));
+        assert_eq!(interpretar(&a, 429, b"", Some(3600)), Err(FallaApi::Espera(3600)));
+        assert_eq!(interpretar(&a, 200, b"<html>", None), Err(FallaApi::Ilegible));
+        assert!(matches!(interpretar(&a, 200, br#"{"items":[],"total":0}"#, None), Ok(Datos::Fichas(_))));
+        assert_eq!(interpretar(&Asunto::Reproducir, 204, b"", None), Ok(Datos::Hecho));
+        let e = interpretar(&a, 403, br#"{"error":{"status":403,"message":"Insufficient client scope"}}"#, None);
+        assert_eq!(e.unwrap_err().mensaje(), "Spotify respondió con un error 403: Insufficient client scope");
+        assert_eq!(FallaApi::Espera(45).mensaje(), "Spotify pide esperar 45 segundos.");
+        assert_eq!(FallaApi::Espera(600).mensaje(), "Spotify pide esperar 10 minutos.");
+        assert_eq!(FallaApi::Espera(80_000).mensaje(), "Se alcanzó el límite de Spotify. Vuelve en 23 horas.");
+    }
+}

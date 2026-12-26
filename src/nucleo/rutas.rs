@@ -2,7 +2,7 @@
 
 use super::codificar::{formulario, porcentaje};
 use super::json::Escritor;
-use super::uri::{Id, Uri};
+use super::uri::{Clase, Id, Uri};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Metodo {
@@ -85,6 +85,19 @@ pub fn albumes_de_artista(id: Id, desde: u32) -> Peticion {
     get(format!(
         "/v1/artists/{id}/albums?include_groups=album,single&limit={POR_PAGINA_CATALOGO}&offset={desde}"
     ))
+}
+
+/// Nombre, autor e imagen de algo que se abre sin pasar por la biblioteca. `None` si no aplica.
+pub fn encabezado(uri: &Uri) -> Option<Peticion> {
+    let id = uri.id.como_texto();
+    Some(get(match uri.clase {
+        Clase::Album => format!("/v1/albums/{id}"),
+        Clase::Artista => format!("/v1/artists/{id}"),
+        Clase::Lista => {
+            format!("/v1/playlists/{id}?fields=uri,name,images,owner(display_name),items(total),tracks(total)")
+        }
+        _ => return None,
+    }))
 }
 
 /// `tipos` usa los nombres de Spotify: `track,artist,album,playlist`.
