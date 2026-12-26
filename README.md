@@ -14,14 +14,15 @@ Es la columna Memoria del Administrador de tareas, en MB, medida en un Windows r
 
 | Situación | Meta en total | De eso, la app | Medido: la app | Lo más que puede llegar a sumar todo |
 |---|---:|---:|---:|---:|
-| Ventana abierta, con música | 75 | 15 | **1,9** (6,7 recién usada) | 65 |
-| En la bandeja, con música | 66 | 6 | **1,7** | 60 |
+| Ventana abierta, con música | 75 | 15 | **2,0** (6,7 recién usada) | 66 |
+| En la bandeja, con música | 66 | 6 | **1,7** | 62 |
 | En pausa más de 10 minutos | 6 | 6 | **0,5** | 0,5, porque el motor se apaga |
 
 El sonido lo pone [Soloist](https://developer.spotify.com/documentation/soloist), el motor oficial de
 Spotify, que corre aparte. Sin cuenta no puede sonar, así que lo que ocupa mientras suena no se pudo medir
-aquí: por eso la última columna no es una medición, sino el tope que Windows le hace respetar. Cuando la
-uses, Chincol va anotando cada caso y lo muestra al hacer clic en la cifra de memoria, abajo a la izquierda.
+aquí: por eso la última columna no es una medición, sino el máximo posible con el tope que Windows le hace
+respetar al motor. Cuando la uses, Chincol va anotando cada caso y lo muestra al hacer clic en la cifra de
+memoria, abajo a la izquierda.
 
 ## Instalarla
 

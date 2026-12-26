@@ -24,14 +24,14 @@ los procesos: la app, el motor y cualquier proceso que el motor abra.
 ### Lo que se midió
 
 La app en un Windows Server 2025 real, con música simulada, 340 canciones guardadas y el recorrido completo
-hecho antes de medir. Cada cifra es la mayor de varias muestras, en MB.
+hecho antes de medir. Cada cifra es la mayor de todas las veces que se midió, en MB.
 
 | Momento | Memoria | Contando lo compartido con otros programas | Todo lo que pidió, esté o no en la RAM |
 |---|---:|---:|---:|
 | Ventana recién usada | 6,7 | 26,5 | 7,8 |
-| **Ventana abierta, con música** | **1,9** | 5,6 | 7,3 |
+| **Ventana abierta, con música** | **2,0** | 5,6 | 7,4 |
 | **En la bandeja, con música** | **1,7** | 3,4 | 5,9 |
-| Iniciada con Windows, en la bandeja | 0,1 | 0,2 | 1,8 |
+| Iniciada con Windows, en la bandeja | 0,1 | 0,2 | 1,9 |
 | **En pausa más de 10 minutos** | **0,5** | 1,1 | 5,1 |
 
 La última columna es la más exigente, porque no se puede bajar devolviendo memoria a Windows, y también
@@ -39,8 +39,10 @@ queda dentro de la meta.
 
 El motor de verdad, encendido y sin cuenta, ocupa 0,3 MB en reposo. Mientras suena no se puede medir sin una
 cuenta Premium, así que la meta no se deja al azar: Windows le hace respetar un tope de 56 MB. Se probó con un
-motor que quería usar 150 MB y no pasó de 55,7. En el peor caso el total queda en 65 MB con la ventana abierta
-y en 60 MB en la bandeja.
+motor que quería usar 150 MB y no pasó de 55,9.
+
+Lo más que puede sumar todo sale de juntar los peores momentos de cada parte: 56 MB del motor, 3,2 MB de los dos
+procesos que lo acompañan y la app recién usada. Son 66 MB con la ventana abierta y 62 MB en la bandeja.
 
 ## Caminos evaluados
 
@@ -138,8 +140,9 @@ pantalla, y cortaría la música sin razón.
 | Que borrar no borre | «Desconectar y borrar mis datos» espera a que el motor suelte sus archivos, borra y comprueba. Si algo queda, lo dice |
 
 Sin telemetría, sin permisos de administrador y con una sola dependencia externa en tiempo de ejecución
-además de las definiciones de Windows: el lector de JPEG. El registro de errores nunca incluye permisos,
-claves ni lo que suena.
+además de las definiciones de Windows: el lector de JPEG. El registro de errores de la app nunca incluye
+permisos, claves ni lo que suena. El que escribe el motor sí nombra las canciones: queda solo en tu equipo y
+empieza de cero cada vez que el motor se enciende.
 
 Lo que ninguna app puede evitar es que un programa malicioso que ya corre con tu cuenta de Windows haga lo
 mismo que puedes hacer tú.
