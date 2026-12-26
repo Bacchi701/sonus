@@ -131,10 +131,12 @@ impl Obra<'_> {
             "Spotify pide que cada persona registre su propia app para leer su biblioteca. Nadie más podrá usarla.",
             r,
         );
-        y = self
-            .instruccion("1. Abre el panel de Spotify y crea una app con cualquier nombre.", Rect { y, ..r });
         y = self.instruccion(
-            &format!("2. En «Redirect URIs» agrega {RETORNO_LOCAL} y en «APIs» marca Web API."),
+            "1. Abre el panel de Spotify, elige «Create app» y ponle cualquier nombre y descripción.",
+            Rect { y, ..r },
+        );
+        y = self.instruccion(
+            &format!("2. En «Redirect URI» pega {RETORNO_LOCAL} y más abajo marca «Web API»."),
             Rect { y, ..r },
         );
         y = self.botones(
@@ -145,7 +147,7 @@ impl Obra<'_> {
                 ("Copiar la dirección", Boton::Normal, BotonAsistente::CopiarRetorno),
             ],
         ) + self.p(16);
-        y = self.instruccion("3. Copia el Client ID de esa app y pégalo aquí.", Rect { y, ..r });
+        y = self.instruccion("3. Guarda, copia el Client ID de tu app y pégalo aquí.", Rect { y, ..r });
         y = self.campo(Rect { y, ..r }, limite, Cual::IdCliente, "Client ID", false) + self.p(14);
         self.botones(
             Rect { y, ..r },
