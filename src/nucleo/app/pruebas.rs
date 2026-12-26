@@ -400,6 +400,7 @@ fn buscar_y_volver() {
 
     // Abre algo desde los resultados, vuelve, y los resultados siguen ahí sin pedirlos de nuevo.
     b.hacer(|a, r| a.abrir_ficha(&ficha(1, "Antología"), r));
+    assert!(b.otros.contains(&Efecto::EscribirCampo("".into())), "el buscador no queda con texto ajeno");
     b.api.clear();
     b.hacer(|a, r| a.accionar(Accion::Atras, r));
     assert_eq!(b.app.panel.destino, Destino::Busqueda);

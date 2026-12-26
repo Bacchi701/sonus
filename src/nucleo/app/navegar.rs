@@ -38,6 +38,11 @@ impl App {
             nuevo.encabezado = e;
         }
         let anterior = std::mem::replace(&mut self.panel, Panel::nuevo(Destino::Consumo, 0));
+        if anterior.destino == Destino::Busqueda {
+            // Al volver atrás se escribe de nuevo.
+            self.busqueda_en = None;
+            self.efecto(Efecto::EscribirCampo(String::new()));
+        }
         if anterior.destino != Destino::Asistente {
             self.historial.push(anterior);
             if self.historial.len() > HISTORIAL_MAXIMO {
