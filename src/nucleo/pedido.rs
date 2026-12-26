@@ -3,6 +3,8 @@
 //! Soloist es nuevo y a veces abre una lista por la primera canción en vez de la pedida, o no logra
 //! cargar «Canciones que te gustan». Un pedido vigila qué empieza a sonar y, si no es lo pedido,
 //! prueba de otra manera: primero la lista, después las canciones sueltas, y al final solo esa.
+//!
+//! Lo que ya suena en otro dispositivo se trae tal como va, y solo si no resulta se vuelve a pedir.
 
 use super::rutas::{Desde, Que};
 use super::soloist::Marcha;
@@ -16,6 +18,8 @@ pub const SUELTAS_MAXIMO: usize = 100;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Via {
+    /// Pasar a este equipo lo que suena en otro.
+    Traer,
     Lista,
     Sueltas,
     Directa,
@@ -23,6 +27,7 @@ pub enum Via {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Accion {
+    Traer,
     /// Pedirlo por la Web API.
     WebApi(Que),
     /// Pedirle al motor solo esta canción.
@@ -60,23 +65,34 @@ impl Pedido {
         sueltas: Vec<String>,
         posicion_ms: u32,
     ) -> Self {
-        let via = if contexto.is_some() {
-            Via::Lista
-        } else if sueltas.len() > 1 {
-            Via::Sueltas
-        } else {
-            Via::Directa
-        };
-        Self {
+        let mut p = Self {
             pista,
             titulo: String::new(),
             contexto,
             posicion_en_lista: None,
             sueltas,
             posicion_ms,
-            via,
+            via: Via::Directa,
             enviado: None,
+        };
+        p.via = p.primera_via();
+        p
+    }
+
+    fn primera_via(&self) -> Via {
+        if self.contexto.is_some() {
+            Via::Lista
+        } else if self.sueltas.len() > 1 {
+            Via::Sueltas
+        } else {
+            Via::Directa
         }
+    }
+
+    /// Antes de empezar nada, prueba con traer lo que suena en el otro dispositivo.
+    pub fn trayendo(mut self) -> Self {
+        self.via = Via::Traer;
+        self
     }
 
     pub fn con_titulo(mut self, titulo: &str) -> Self {
@@ -91,6 +107,7 @@ impl Pedido {
     /// Qué hay que hacer ahora para cumplirlo.
     pub fn accion(&self) -> Accion {
         match (self.via, &self.contexto, &self.pista) {
+            (Via::Traer, _, _) => Accion::Traer,
             (Via::Lista, Some(uri), pista) => {
                 let desde = match (pista, self.posicion_en_lista) {
                     (Some(pista), _) => Desde::Pista(pista.clone()),
@@ -111,10 +128,21 @@ impl Pedido {
         self.enviado = Some(ahora);
     }
 
+    /// Se olvida lo intentado: el motor se reinició.
+    pub fn volver_a_empezar(&mut self) {
+        self.enviado = None;
+        self.via = self.primera_via();
+    }
+
+    pub fn se_envio(&self) -> bool {
+        self.enviado.is_some()
+    }
+
     /// Pasa a la manera siguiente. Falso si no quedan.
     pub fn siguiente_via(&mut self) -> bool {
         self.enviado = None;
         self.via = match self.via {
+            Via::Traer => self.primera_via(),
             Via::Lista if !self.sueltas.is_empty() => Via::Sueltas,
             Via::Lista | Via::Sueltas => Via::Directa,
             Via::Directa => return false,
@@ -123,16 +151,22 @@ impl Pedido {
         true
     }
 
-    /// Compara lo que suena con lo pedido.
+    /// Compara lo que suena en este equipo con lo pedido.
     pub fn revisar(&self, pista_actual: &str, titulo_actual: &str, marcha: Marcha, ahora: u64) -> Veredicto {
         let Some(enviado) = self.enviado else { return Veredicto::Esperar };
         let pasado = ahora.saturating_sub(enviado);
-        let sonando = matches!(marcha, Marcha::Sonando | Marcha::Cargando) && !pista_actual.is_empty();
+        let sonando = marcha.corre() && !pista_actual.is_empty();
         let correcta = match &self.pista {
+            // Mientras viaja, el otro dispositivo pudo pasar a la siguiente.
+            _ if self.via == Via::Traer => true,
             Some(pedida) => pedida == pista_actual || !self.titulo.is_empty() && self.titulo == titulo_actual,
             None => true,
         };
         if marcha == Marcha::Sonando && correcta && (self.pista.is_some() || pasado >= RESPIRO_MS) {
+            return Veredicto::Logrado;
+        }
+        if sonando && correcta && pasado >= PLAZO_MS {
+            // Es la pedida y le cuesta cargar. Volver a pedirla sería empezar de cero.
             return Veredicto::Logrado;
         }
         let equivocada = sonando && !correcta && pasado >= RESPIRO_MS;
@@ -186,6 +220,30 @@ mod pruebas {
         p.enviado(12_000);
         assert_eq!(p.revisar("", "", Marcha::Detenida, 30_000), Veredicto::Rendirse);
         assert!(!p.siguiente_via());
+    }
+
+    #[test]
+    fn si_la_pedida_tarda_en_cargar_se_la_espera() {
+        let mut p = pedido();
+        p.enviado(0);
+        assert_eq!(p.revisar("c", "", Marcha::Cargando, PLAZO_MS - 1), Veredicto::Esperar);
+        assert_eq!(p.revisar("c", "", Marcha::Cargando, PLAZO_MS), Veredicto::Logrado);
+        assert_eq!(p.revisar("a", "", Marcha::Cargando, PLAZO_MS), Veredicto::Reintentar);
+    }
+
+    #[test]
+    fn traer_acepta_la_cancion_que_venga_y_si_no_llega_la_pide() {
+        let mut p = pedido().trayendo();
+        assert_eq!(p.accion(), Accion::Traer);
+        p.enviado(0);
+        assert_eq!(p.revisar("c", "", Marcha::Pausada, 3000), Veredicto::Esperar, "sigue en el otro");
+        assert_eq!(p.revisar("d", "", Marcha::Sonando, 3500), Veredicto::Logrado);
+        assert_eq!(p.revisar("c", "", Marcha::Pausada, PLAZO_MS), Veredicto::Reintentar);
+        assert!(p.siguiente_via() && !p.se_envio());
+        assert_eq!(p.via(), Via::Lista);
+        let mut sola = Pedido::nuevo(None, Some("c".into()), vec!["c".into()], 0).trayendo();
+        assert!(sola.siguiente_via());
+        assert_eq!(sola.accion(), Accion::Motor("c".into()));
     }
 
     #[test]

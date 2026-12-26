@@ -150,7 +150,7 @@ impl App {
         let Some(accion) = accion else { return };
         match accion {
             Accion::Dial => {
-                if self.rep.pista.duracion_ms > 0 && !self.esperando() {
+                if self.rep.pista.duracion_ms > 0 && !self.esperando() && !self.rep.en_otra_parte() {
                     let ms = d.escala_dial(self.rep.pista.duracion_ms).ms_de(x);
                     self.arrastre = Some(Arrastre::Dial(ms));
                     self.ensuciar(Sucio::BANDA);
@@ -580,11 +580,17 @@ impl App {
             marcada,
         };
         let hay_pista = !self.a_la_vista().vacia();
-        let sonando = self.rep.en_marcha() || self.esperando();
+        let alternar = if self.rep.en_marcha() || self.esperando() {
+            "Pausar"
+        } else if self.rep.en_otra_parte() {
+            "Reproducir aquí"
+        } else {
+            "Reproducir"
+        };
         vec![
             opcion(Comando::AbrirVentana, "Abrir Chincol", true, false),
             Opcion::Separador,
-            opcion(Comando::Alternar, if sonando { "Pausar" } else { "Reproducir" }, hay_pista, false),
+            opcion(Comando::Alternar, alternar, hay_pista, false),
             opcion(Comando::Siguiente, "Siguiente", hay_pista, false),
             opcion(Comando::Anterior, "Anterior", hay_pista, false),
             Opcion::Separador,

@@ -4,7 +4,7 @@
 //! número, para no confundir un aviso atrasado del motor anterior con uno del actual.
 
 use std::fs::{self, File};
-use std::io::{self, BufRead, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::net::{Ipv4Addr, Shutdown, SocketAddrV4, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -19,7 +19,7 @@ use super::cripto::azar;
 use super::proceso::{Orden as Lanzar, Proceso, Salientes, Trabajo, lanzar};
 use super::{archivos, instalador, memoria};
 use crate::nucleo::app::{AvisoMotor, NOMBRE, PedidoMotor};
-use crate::nucleo::soloist::{Orden, Suceso, leer_suceso};
+use crate::nucleo::soloist::{Orden, Registro, Suceso, leer_registro, leer_suceso};
 use crate::nucleo::websocket::{
     Mensaje, Receptor, revisar_saludo, saludo, trama_cierre, trama_pong, trama_texto,
 };
@@ -32,6 +32,7 @@ const VENCIDO: u32 = 10;
 const PLAZO_ARRANQUE: Duration = Duration::from_secs(15);
 /// Lo que puede ocupar en el disco con música ya escuchada.
 const CACHE_MB: &str = "500";
+const REGISTRO: &str = "motor.log";
 /// Programa de consola sin consola a la vista.
 pub const SIN_CONSOLA: u32 = CREATE_NO_WINDOW;
 
@@ -52,6 +53,18 @@ pub fn programa() -> PathBuf {
 pub fn tiene_clave() -> bool {
     let ruta = carpeta("datos").join("credentials").join("api_key");
     fs::metadata(ruta).is_ok_and(|m| m.is_file() && m.len() > 0)
+}
+
+/// Lo último que anotó el motor. Mientras suena escribe una línea cada diez segundos, así que el registro
+/// puede ser largo.
+fn ultimo_registro(registro: &Path) -> Option<Registro> {
+    const FINAL: u64 = 16 * 1024;
+    let mut registro = File::open(registro).ok()?;
+    let largo = registro.metadata().ok()?.len();
+    registro.seek(SeekFrom::Start(largo.saturating_sub(FINAL))).ok()?;
+    let mut texto = Vec::new();
+    registro.take(FINAL).read_to_end(&mut texto).ok()?;
+    leer_registro(&String::from_utf8_lossy(&texto))
 }
 
 /// Una tarea en marcha: el motor sonando, la instalación o el guardado de la clave.
@@ -111,6 +124,11 @@ impl Motor {
     pub fn atender(&mut self, pedido: PedidoMotor) {
         match pedido {
             PedidoMotor::Enviar(orden) => self.enviar(&orden),
+            PedidoMotor::LeerRegistro => {
+                if let Some(r) = ultimo_registro(&carpeta(REGISTRO)) {
+                    buzon::dejar(Aviso::Motor(self.numero, AvisoMotor::Registro(r)));
+                }
+            }
             PedidoMotor::Apagar => self.apagar(),
             PedidoMotor::Instalar => self.empezar(instalar),
             PedidoMotor::GuardarClave(clave) => self.empezar(move |c, _| guardar_clave(c, &clave)),
@@ -229,7 +247,7 @@ fn funcionar(c: &Control, volumen: u8, igualar: bool, avisar: Avisar) -> AvisoMo
         trabajo: &c.trabajo,
         con_entrada: false,
         con_salida: false,
-        registro: File::create(carpeta("motor.log")).ok(),
+        registro: File::create(carpeta(REGISTRO)).ok(),
         banderas: SIN_CONSOLA,
     };
     let proceso = match c.lanzar(orden) {
@@ -409,5 +427,26 @@ mod pruebas {
         // Y el nombre de la dirección llega entero al pedido.
         let pedido = saludo(SocketAddrV4::new(varias[0], 5000), &azar());
         assert!(pedido.contains(&format!("Host: {}:5000\r\n", varias[0])));
+    }
+
+    #[test]
+    fn lee_el_final_de_un_registro_largo() {
+        let ruta = std::env::temp_dir().join(format!("chincol-registro-{}.log", std::process::id()));
+        // Lo escribe el motor mientras la app lo lee.
+        let mut registro = File::create(&ruta).unwrap();
+        assert_eq!(ultimo_registro(&ruta), None);
+        registro.write_all("2026-12-26 12:00:00.000: waiting for login — connect…\n".as_bytes()).unwrap();
+        assert_eq!(ultimo_registro(&ruta), Some(Registro::SinCuenta));
+        registro.write_all(b"logged in as alguien\n").unwrap();
+        for _ in 0..2000 {
+            registro.write_all("playing spotify:track:x \"Canción\" [1:00 / 3:00]\n".as_bytes()).unwrap();
+        }
+        let suena = Registro::Suena { uri: "spotify:track:x".into(), posicion_ms: 60_000 };
+        assert_eq!(ultimo_registro(&ruta), Some(suena));
+        registro.write_all(b"logged out\nlogin failed: make sure the API key is valid\n").unwrap();
+        assert_eq!(ultimo_registro(&ruta), Some(Registro::Rechazo));
+        drop(registro);
+        fs::remove_file(&ruta).unwrap();
+        assert_eq!(ultimo_registro(&ruta), None);
     }
 }

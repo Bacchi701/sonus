@@ -6,13 +6,15 @@ use crate::nucleo::api::Datos;
 use crate::nucleo::listas::pruebas::{pagina, pista};
 use crate::nucleo::modelo::{Dispositivo, Ficha, Imagenes, Pagina, Resultados};
 use crate::nucleo::panel::Fila;
-use crate::nucleo::soloist::{Ancla, Foto, Marcha, Repetir};
+use crate::nucleo::soloist::{Ancla, Foto, Repetir};
 use crate::nucleo::uri::ME_GUSTA;
 
 const EPOCA: i64 = 1_798_300_000_000;
 const MEDIDAS: Medidas = Medidas { an: 980, al: 700, escala: 1.0 };
 const LISTA: &str = "spotify:playlist:3cEYpjA9oz9GiPac4AsH4n";
 const ID: &str = "0123456789abcdef0123456789abcdef";
+/// Lo primero que se hace cuando el motor parece pegado.
+const SOSPECHA: [PedidoMotor; 2] = [PedidoMotor::Enviar(Orden::VerEstado), PedidoMotor::LeerRegistro];
 
 struct Banco {
     app: App,
@@ -81,13 +83,38 @@ impl Banco {
     }
 
     fn conectar(&mut self) {
-        self.suceso(Suceso::Sesion { conectado: false, activo: false });
+        self.suceso(Suceso::Sesion { conectado: false, activo: Some(false) });
         self.avanzar(400);
-        self.suceso(Suceso::Sesion { conectado: true, activo: false });
+        self.suceso(Suceso::Sesion { conectado: true, activo: Some(false) });
     }
 
     /// El motor informa que suena una canción.
     fn suena(&mut self, uri: &str, contexto: &str, posicion_ms: u32) {
+        self.suena_en(uri, contexto, posicion_ms, true);
+    }
+
+    /// El motor informa de lo que suena en el celular, que también es de la cuenta.
+    fn celular(&mut self, uri: &str, contexto: &str, posicion_ms: u32) {
+        self.suena_en(uri, contexto, posicion_ms, false);
+    }
+
+    fn marcha(&mut self, m: Marcha) {
+        self.suceso(Suceso::Marcha(m));
+    }
+
+    /// Lo último que anotó el motor en su registro mientras sonaba.
+    fn registro(&mut self, uri: &str, posicion_ms: u32) {
+        let suena = Registro::Suena { uri: uri.into(), posicion_ms };
+        self.hacer(|a, r| a.aviso_motor(AvisoMotor::Registro(suena), r));
+    }
+
+    /// Órdenes que recibió el motor desde la última vez.
+    fn ordenes(&mut self) -> Vec<Orden> {
+        let enviar = |p| if let PedidoMotor::Enviar(o) = p { Some(o) } else { None };
+        std::mem::take(&mut self.motor).into_iter().filter_map(enviar).collect()
+    }
+
+    fn suena_en(&mut self, uri: &str, contexto: &str, posicion_ms: u32, aqui: bool) {
         let foto = Foto {
             marcha: Marcha::Sonando,
             pista: Entidad {
@@ -98,8 +125,8 @@ impl Banco {
             },
             contexto: Entidad { uri: contexto.into(), nombre: "Mi lista".into(), ..Default::default() },
             ancla: Ancla { posicion_ms, momento_ms: self.reloj().epoca, velocidad: 1.0 },
-            volumen: Some(50),
-            activo: true,
+            volumen: Some(if aqui { 50 } else { 90 }),
+            activo: Some(aqui),
             opciones: self.app.rep.opciones,
             ..Default::default()
         };
@@ -178,12 +205,15 @@ fn preparar_la_app_desde_cero() {
     assert_eq!(b.app.texto_de(Cual::Clave), "", "la app no se queda con la clave");
     assert!(matches!(b.motor[2], PedidoMotor::Encender { .. }));
 
-    b.suceso(Suceso::Sesion { conectado: false, activo: false });
+    b.suceso(Suceso::Sesion { conectado: false, activo: Some(false) });
     assert_eq!(b.app.motor, EstadoMotor::SinEmparejar);
     // Buscar el celular puede tomar un buen rato: el motor no se apaga mientras tanto.
-    b.avanzar(30 * 60_000);
+    b.avanzar(20 * 60_000);
+    b.despertares = 0;
+    b.avanzar(10 * 60_000);
     assert_eq!(b.app.motor, EstadoMotor::SinEmparejar);
-    b.suceso(Suceso::Sesion { conectado: true, activo: true });
+    assert!(b.despertares < 300, "ni da vueltas esperando: {}", b.despertares);
+    b.suceso(Suceso::Sesion { conectado: true, activo: Some(true) });
     assert!(!b.app.en_asistente() && b.app.ajustes.emparejado);
     assert_eq!(b.app.panel.destino, Destino::MeGusta);
 }
@@ -338,10 +368,97 @@ fn un_motor_pegado_se_reinicia() {
     b.suena(&uri(7), LISTA, 190_000);
     b.motor.clear();
     b.avanzar(21_000);
-    assert_eq!(b.motor, [PedidoMotor::Enviar(Orden::VerEstado)], "primero pregunta");
-    b.avanzar(11_000);
+    assert_eq!(b.motor, SOSPECHA, "primero pregunta");
+    b.avanzar(14_000);
     assert!(b.motor.contains(&PedidoMotor::Apagar));
     assert!(matches!(b.motor.last(), Some(PedidoMotor::Encender { .. })));
+}
+
+/// Un equipo que estuvo detenido un rato, o una hora corregida, dejan la aguja adelantada.
+#[test]
+fn si_la_musica_avanza_no_se_reinicia_el_motor() {
+    let mut b = Banco::listo();
+    b.suena(&uri(7), LISTA, 0);
+    b.hacer(|a, r| a.cerrar_ventana(r));
+    b.avanzar(210_000);
+    b.motor.clear();
+    b.registro(&uri(7), 140_000);
+    b.avanzar(8_000);
+    b.registro(&uri(7), 140_000);
+    assert!(b.app.rep.posicion(b.ms) == 200_000, "todavía no se sabe");
+    b.avanzar(4_000);
+    b.registro(&uri(7), 150_000);
+    b.motor.clear();
+    b.despertares = 0;
+    b.avanzar(30_000);
+    assert_eq!(b.app.rep.posicion(b.ms), 180_000);
+    assert!(b.motor.is_empty() && b.despertares <= 1, "ya no hay nada que vigilar: {:?}", b.motor);
+}
+
+#[test]
+fn un_motor_pegado_retoma_donde_se_quedo() {
+    let mut b = Banco::listo();
+    b.suena(&uri(7), LISTA, 0);
+    b.avanzar(211_000);
+    for _ in 0..3 {
+        b.registro(&uri(7), 61_000);
+        b.registro(&uri(8), 5_000);
+        b.avanzar(4_000);
+    }
+    b.avanzar(3_000);
+    assert!(matches!(b.motor.last(), Some(PedidoMotor::Encender { .. })));
+    b.conectar();
+    b.dispositivo();
+    assert!(b.reproducciones()[0].contains(r#""position_ms":61000"#), "{:?}", b.reproducciones());
+}
+
+#[test]
+fn al_suspender_el_equipo_se_pausa_y_despues_sigue_donde_iba() {
+    let mut b = Banco::listo();
+    b.suena(&uri(7), LISTA, 60_000);
+    b.hacer(|a, r| a.cerrar_ventana(r));
+    b.avanzar(30_000);
+    b.motor.clear();
+    b.hacer(|a, r| a.suspender(r));
+    assert_eq!(b.ordenes(), [Orden::Pausar]);
+    // El reloj sigue corriendo, y el motor contesta recién al volver.
+    b.ms += 8 * 3_600_000;
+    b.hacer(|a, r| a.despertar(r));
+    b.marcha(Marcha::Pausada);
+    b.avanzar(1_000);
+    assert_eq!(b.app.rep.posicion(b.ms), 90_000);
+    assert_eq!(b.app.motor, EstadoMotor::Apagado, "la pausa fue larga");
+    assert!(!b.motor.iter().any(|p| matches!(p, PedidoMotor::Encender { .. })), "nada parte solo");
+    b.hacer(|a, r| a.comando(Comando::Alternar, r));
+    b.conectar();
+    b.dispositivo();
+    assert!(b.reproducciones()[0].contains(r#""position_ms":90000"#), "{:?}", b.reproducciones());
+}
+
+#[test]
+fn al_suspender_el_equipo_no_se_toca_lo_del_celular() {
+    let mut b = Banco::listo();
+    b.celular(&uri(7), LISTA, 60_000);
+    b.motor.clear();
+    b.hacer(|a, r| a.suspender(r));
+    assert_eq!(b.motor, []);
+    b.ms += 3_600_000;
+    b.hacer(|a, r| a.despertar(r));
+    assert_eq!(b.ordenes(), [Orden::VerEstado]);
+}
+
+#[test]
+fn al_volver_de_una_suspension_se_espera_de_nuevo_a_internet() {
+    let mut b = Banco::listo();
+    b.suena(&uri(7), LISTA, 60_000);
+    b.suceso(Suceso::Sesion { conectado: false, activo: Some(false) });
+    b.hacer(|a, r| a.aviso_motor(AvisoMotor::Registro(Registro::Rechazo), r));
+    assert_eq!(b.app.motor, EstadoMotor::SinConexion);
+    b.ms += 3_600_000;
+    b.hacer(|a, r| a.despertar(r));
+    b.avanzar(1_000);
+    b.hacer(|a, r| a.aviso_motor(AvisoMotor::Registro(Registro::Rechazo), r));
+    assert_eq!(b.app.motor, EstadoMotor::SinConexion, "la hora que durmió no cuenta como intentos");
 }
 
 #[test]
@@ -605,4 +722,313 @@ fn el_nombre_de_un_boton_aparece_al_detenerse() {
     b.avanzar(700);
     b.hacer(|a, _| a.salio_puntero());
     assert!(!b.app.rotulo);
+}
+
+// ---- Con música en el celular -------------------------------------------------------------------
+
+/// Cualquiera de estas se la llevaría el celular.
+fn molesta(o: &Orden) -> bool {
+    !matches!(o, Orden::VerEstado)
+}
+
+#[test]
+fn lo_que_suena_en_el_celular_se_ve_y_no_se_interrumpe() {
+    let mut b = Banco::listo();
+    b.celular(&uri(7), LISTA, 60_000);
+    assert!(b.app.leyenda().starts_with("En otro dispositivo: "));
+    let textos = format!("{:?}", b.app.menu_bandeja());
+    assert!(textos.contains("Reproducir aquí") && !textos.contains("Pausar"));
+    assert_eq!(b.app.situacion(b.reloj()), None, "esta memoria no es la de reproducir");
+    b.despertares = 0;
+    b.avanzar(10_000);
+    assert!(b.despertares >= 9, "la aguja acompaña al celular");
+
+    // Lo que antes era una orden para el motor ahora sería meterse con el celular.
+    b.hacer(|a, r| a.comando(Comando::Detener, r));
+    b.hacer(|a, r| a.accionar(Accion::Silencio, r));
+    let d = b.app.distribucion().unwrap();
+    b.hacer(|a, r| a.pulsar(Some(Accion::Dial), d.dial.x, d.dial.y + 5, r));
+    b.hacer(|a, r| a.soltar(r));
+    assert!(b.app.rep.posicion(b.ms) >= 70_000);
+
+    // En la bandeja el motor se apaga igual a los 10 minutos, aunque el celular siga cambiando de canción.
+    b.hacer(|a, r| a.cerrar_ventana(r));
+    for n in 0..4 {
+        b.avanzar(140_000);
+        b.celular(&uri(n), LISTA, 0);
+    }
+    assert_eq!(b.app.motor, EstadoMotor::Listo);
+    b.despertares = 0;
+    b.avanzar(20_000);
+    assert_eq!(b.app.motor, EstadoMotor::Apagado, "no se espera a que el celular se detenga");
+    assert!(b.despertares < 5);
+    assert_eq!(b.app.situacion(b.reloj()), Some(Situacion::Pausa));
+    assert!(!b.ordenes().iter().any(molesta));
+}
+
+#[test]
+fn traer_la_musica_del_celular() {
+    let mut b = Banco::listo();
+    b.celular(&uri(7), LISTA, 60_000);
+    b.api.clear();
+    b.motor.clear();
+    b.hacer(|a, r| a.accionar(Accion::Alternar, r));
+    assert_eq!(b.ordenes(), [Orden::Activar], "la música pasa sin cortarse ni volver a empezar");
+    assert!(b.app.esperando());
+    // Así lo cuenta el motor de verdad: el aviso de que ahora suena aquí llega al final.
+    b.avanzar(3000);
+    b.marcha(Marcha::Detenida);
+    b.marcha(Marcha::Cargando);
+    b.marcha(Marcha::Sonando);
+    b.celular(&uri(7), LISTA, 64_000);
+    assert!(b.app.esperando() && b.ordenes().is_empty());
+    b.suceso(Suceso::Dispositivo { activo: true });
+    assert!(!b.app.esperando() && b.app.rep.en_marcha());
+    assert_eq!(b.ordenes(), [Orden::VerEstado]);
+    b.suena(&uri(7), LISTA, 64_500);
+    assert!(b.api.is_empty(), "no hubo que pedirle nada a la Web API");
+    assert_eq!(b.app.rep.volumen, 50, "ahora sí es el de aquí");
+
+    // Si justo lo pausaron allá, llega en pausa y hay que echarlo a andar.
+    b.celular(&uri(8), LISTA, 0);
+    b.motor.clear();
+    b.hacer(|a, r| a.comando(Comando::Siguiente, r));
+    b.marcha(Marcha::Pausada);
+    b.suceso(Suceso::Dispositivo { activo: true });
+    assert_eq!(b.ordenes(), [Orden::Activar, Orden::VerEstado, Orden::Seguir]);
+}
+
+#[test]
+fn si_la_musica_del_celular_no_llega_se_pide_aqui() {
+    let mut b = Banco::listo();
+    b.celular(&uri(7), LISTA, 60_000);
+    b.hacer(|a, r| a.accionar(Accion::Alternar, r));
+    b.avanzar(9_100);
+    b.dispositivo();
+    assert_eq!(
+        b.reproducciones(),
+        [format!(r#"{{"context_uri":"{LISTA}","offset":{{"uri":"{}"}},"position_ms":60000}}"#, uri(7))]
+    );
+}
+
+#[test]
+fn una_cancion_suelta_no_empieza_en_el_celular() {
+    let mut b = Banco::listo();
+    b.app.sesion = Sesion::SinEntrar;
+    b.celular(&uri(7), LISTA, 0);
+    b.motor.clear();
+    b.hacer(|a, r| a.reproducir_lista(Uri::leer(LISTA).unwrap(), None, false, r));
+    assert_eq!(b.ordenes(), [Orden::Activar]);
+    b.avanzar(700);
+    b.suceso(Suceso::Dispositivo { activo: true });
+    assert_eq!(b.ordenes(), [Orden::VerEstado, Orden::Abrir(LISTA.into())]);
+    b.avanzar(5000);
+    assert!(b.ordenes().is_empty(), "se pide una sola vez");
+
+    // Si el motor nunca avisa que ahora suena aquí, se le pide igual.
+    b.celular(&uri(8), LISTA, 0);
+    b.hacer(|a, r| a.reproducir_lista(Uri::leer(LISTA).unwrap(), None, false, r));
+    b.avanzar(2600);
+    assert_eq!(b.ordenes(), [Orden::Activar, Orden::Abrir(LISTA.into())]);
+}
+
+#[test]
+fn el_volumen_espera_a_que_la_cuenta_pase_aqui() {
+    let mut b = Banco::listo();
+    b.celular(&uri(7), LISTA, 0);
+    let antes = b.app.rep.volumen;
+    b.hacer(|a, _| a.mover_volumen(-2));
+    let nuevo = b.app.rep.volumen;
+    assert!(nuevo < antes && b.ordenes().is_empty());
+    b.suena(&uri(7), LISTA, 0);
+    assert_eq!(b.ordenes(), [Orden::Volumen(nuevo)]);
+    assert_eq!((b.app.rep.volumen, b.app.ajustes.volumen), (nuevo, nuevo));
+}
+
+// ---- Cuando algo falla --------------------------------------------------------------------------
+
+#[test]
+fn sin_internet_sigue_intentando_y_retoma_donde_iba() {
+    let mut b = Banco::listo();
+    b.suena(&uri(7), LISTA, 0);
+    b.hacer(|a, r| a.cerrar_ventana(r));
+    b.avanzar(50_000);
+    b.motor.clear();
+    b.api.clear();
+    b.suceso(Suceso::Sesion { conectado: false, activo: Some(false) });
+    assert!(b.app.esperando() && b.motor.is_empty(), "suele volver solo: todavía no se reinicia");
+    b.avanzar(4_100);
+    assert_eq!(b.motor, [PedidoMotor::LeerRegistro]);
+    let mut esperas = Vec::new();
+    for _ in 0..4 {
+        b.motor.clear();
+        b.hacer(|a, r| a.aviso_motor(AvisoMotor::Registro(Registro::Rechazo), r));
+        assert_eq!((&b.app.motor, &b.motor[..]), (&EstadoMotor::SinConexion, &[PedidoMotor::Apagar][..]));
+        assert!(b.app.leyenda().starts_with("Sin conexión: "));
+        assert_eq!(b.app.posicion(b.ms), 50_000, "la aguja no vuelve al principio mientras tanto");
+        let desde = b.ms;
+        while b.app.motor == EstadoMotor::SinConexion {
+            b.avanzar(500);
+        }
+        esperas.push((b.ms - desde) / 1000);
+        assert!(matches!(b.motor.last(), Some(PedidoMotor::Encender { .. })));
+        b.suceso(Suceso::Sesion { conectado: false, activo: Some(false) });
+    }
+    assert_eq!(esperas, [5, 10, 20, 40]);
+    b.suceso(Suceso::Sesion { conectado: true, activo: Some(false) });
+    b.dispositivo();
+    assert!(b.reproducciones()[0].contains(r#""position_ms":50000"#), "{:?}", b.reproducciones());
+    assert!(b.app.ajustes.emparejado && b.app.anuncio.is_none());
+}
+
+#[test]
+fn si_el_motor_vuelve_solo_no_se_reinicia() {
+    let mut b = Banco::listo();
+    b.suena(&uri(7), LISTA, 30_000);
+    b.motor.clear();
+    b.suceso(Suceso::Sesion { conectado: false, activo: None });
+    b.avanzar(2000);
+    b.suceso(Suceso::Sesion { conectado: true, activo: Some(false) });
+    assert_eq!(b.app.motor, EstadoMotor::Listo);
+    b.dispositivo();
+    b.suena(&uri(7), LISTA, 30_000);
+    assert!(!b.app.esperando());
+    assert!(!b.motor.contains(&PedidoMotor::Apagar));
+}
+
+#[test]
+fn sin_internet_por_mucho_rato_se_detiene_y_lo_dice() {
+    for con_ventana in [true, false] {
+        let mut b = Banco::listo();
+        b.suena(&uri(7), LISTA, 0);
+        if !con_ventana {
+            b.hacer(|a, r| a.cerrar_ventana(r));
+        }
+        // Sin registro que leer, cada intento se da por perdido a los 25 segundos.
+        b.suceso(Suceso::Sesion { conectado: false, activo: Some(false) });
+        b.avanzar(12 * 60_000);
+        assert!(matches!(&b.app.motor, EstadoMotor::Falla(m) if m.contains("internet")));
+        assert!(!b.app.esperando(), "volver a sonar solo, horas después, sería un susto");
+        assert!(b.app.ajustes.emparejado);
+        if !con_ventana {
+            b.avanzar(60_000);
+            assert_eq!(b.app.proximo(b.reloj()), None);
+        }
+        b.motor.clear();
+        b.hacer(|a, r| a.comando(Comando::Alternar, r));
+        assert!(matches!(b.motor[..], [PedidoMotor::Encender { .. }]), "se puede insistir a mano");
+    }
+}
+
+#[test]
+fn en_la_bandeja_sin_nadie_esperando_no_se_insiste() {
+    let mut b = Banco::listo();
+    b.suceso(Suceso::Sesion { conectado: false, activo: Some(false) });
+    b.hacer(|a, r| a.aviso_motor(AvisoMotor::Registro(Registro::Rechazo), r));
+    assert_eq!(b.app.motor, EstadoMotor::SinConexion, "con la ventana abierta sí");
+    b.hacer(|a, r| a.cerrar_ventana(r));
+    assert_eq!(b.app.motor, EstadoMotor::Apagado);
+    b.motor.clear();
+    b.avanzar(3_600_000);
+    assert!(b.motor.is_empty());
+    b.hacer(|a, r| a.abrir_ventana(MEDIDAS, r));
+    assert!(matches!(b.motor[..], [PedidoMotor::Encender { .. }]));
+}
+
+#[test]
+fn si_se_perdio_el_emparejamiento_lo_dice() {
+    let mut b = Banco::listo();
+    b.hacer(|a, r| a.aviso_motor(AvisoMotor::Cayo, r));
+    b.hacer(|a, r| a.accionar(Accion::Alternar, r));
+    b.hacer(|a, r| a.encender(r));
+    b.suceso(Suceso::Sesion { conectado: false, activo: Some(false) });
+    for espera in [4_000, 4_000, 4_000] {
+        assert!(b.app.ajustes.emparejado, "puede que solo esté tardando");
+        b.avanzar(espera);
+        assert_eq!(b.motor.last(), Some(&PedidoMotor::LeerRegistro));
+        b.hacer(|a, r| a.aviso_motor(AvisoMotor::Registro(Registro::SinCuenta), r));
+    }
+    assert_eq!(b.app.motor, EstadoMotor::SinEmparejar);
+    assert!(!b.app.ajustes.emparejado && b.app.anuncio.is_some());
+}
+
+#[test]
+fn una_clave_que_spotify_no_acepta_se_explica() {
+    let ajustes = Ajustes { con_biblioteca: false, motor_fecha: EPOCA / 1000, ..Default::default() };
+    let mut b = Banco::con(ajustes, true, false);
+    b.hacer(|a, r| a.abrir_ventana(MEDIDAS, r));
+    b.suceso(Suceso::Sesion { conectado: false, activo: Some(false) });
+    b.avanzar(4_100);
+    b.hacer(|a, r| a.aviso_motor(AvisoMotor::Registro(Registro::SinCuenta), r));
+    assert_eq!(b.app.motor, EstadoMotor::SinEmparejar, "lo normal mientras nadie lo elige");
+    b.motor.clear();
+    b.hacer(|a, r| a.aviso_motor(AvisoMotor::Registro(Registro::Rechazo), r));
+    assert!(matches!(&b.app.motor, EstadoMotor::Falla(m) if m.contains("clave")));
+    assert_eq!(b.motor, [PedidoMotor::Apagar]);
+    b.hacer(|a, r| a.accionar(Accion::Asistente(BotonAsistente::Reintentar), r));
+    assert!(matches!(b.motor.last(), Some(PedidoMotor::Encender { .. })));
+}
+
+#[test]
+fn cambiar_la_clave_no_obliga_a_emparejar_si_no_hace_falta() {
+    let mut b = Banco::listo();
+    b.hacer(|a, r| a.ajustar(Ajuste::Clave, r));
+    assert!(b.app.en_asistente() && !b.app.ajustes.emparejado);
+    b.hacer(|a, r| a.escribio(Cual::Clave, "otra-clave-larga", r));
+    b.hacer(|a, r| a.accionar(Accion::Asistente(BotonAsistente::Instalar), r));
+    b.hacer(|a, r| a.aviso_motor(AvisoMotor::ClaveGuardada, r));
+    b.conectar();
+    assert!(!b.app.en_asistente() && b.app.ajustes.emparejado);
+}
+
+#[test]
+fn una_cancion_que_nunca_carga_se_salta() {
+    let mut b = Banco::listo();
+    b.suena(&uri(7), LISTA, 0);
+    for vuelta in 0..2 {
+        b.motor.clear();
+        b.api.clear();
+        b.marcha(Marcha::Cargando);
+        b.avanzar(26_000);
+        assert_eq!(b.motor, SOSPECHA);
+        b.registro(&uri(7), 195_000);
+        b.avanzar(14_000);
+        b.motor.retain(|p| *p != PedidoMotor::LeerRegistro);
+        b.motor.remove(0);
+        if vuelta == 0 {
+            assert!(matches!(b.motor[..], [PedidoMotor::Apagar, PedidoMotor::Encender { .. }]));
+            b.conectar();
+            b.dispositivo();
+            let desde_cero = !b.reproducciones()[0].contains("position_ms");
+            assert!(desde_cero, "esa línea era de la vuelta anterior: {:?}", b.reproducciones());
+            b.suena(&uri(7), LISTA, 0);
+        }
+    }
+    assert_eq!(b.motor, [PedidoMotor::Enviar(Orden::Siguiente)], "la segunda vez no se insiste");
+    assert!(b.app.anuncio.as_ref().unwrap().texto.contains("Spotify no entregó"));
+    b.suena(&uri(8), LISTA, 0);
+    b.motor.clear();
+    b.avanzar(60_000);
+    assert!(b.motor.is_empty());
+}
+
+#[test]
+fn un_motor_pegado_que_contesta_igual_se_reinicia() {
+    let mut b = Banco::listo();
+    b.suena(&uri(7), LISTA, 0);
+    let partio = b.reloj().epoca;
+    b.motor.clear();
+    b.avanzar(211_000);
+    assert_eq!(b.motor, SOSPECHA);
+    // Responde que sigue sonando lo mismo desde el mismo momento.
+    let foto = Foto {
+        marcha: Marcha::Sonando,
+        pista: b.app.rep.pista.clone(),
+        ancla: Ancla { posicion_ms: 0, momento_ms: partio, velocidad: 1.0 },
+        activo: Some(true),
+        ..Default::default()
+    };
+    b.suceso(Suceso::Foto(Box::new(foto)));
+    b.avanzar(14_000);
+    assert!(b.motor.contains(&PedidoMotor::Apagar));
 }

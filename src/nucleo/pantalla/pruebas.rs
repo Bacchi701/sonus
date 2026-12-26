@@ -23,7 +23,7 @@ fn preparada(m: Medidas) -> App {
 }
 
 fn sonando(app: &mut App) {
-    app.aviso_motor(AvisoMotor::Suceso(Suceso::Sesion { conectado: true, activo: true }), RELOJ);
+    app.aviso_motor(AvisoMotor::Suceso(Suceso::Sesion { conectado: true, activo: Some(true) }), RELOJ);
     let foto = Foto {
         marcha: Marcha::Sonando,
         pista: Entidad {
@@ -33,7 +33,7 @@ fn sonando(app: &mut App) {
             ..Default::default()
         },
         ancla: Ancla { posicion_ms: 84_000, momento_ms: RELOJ.epoca, velocidad: 1.0 },
-        activo: true,
+        activo: Some(true),
         volumen: Some(60),
         ..Default::default()
     };

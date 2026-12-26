@@ -38,8 +38,9 @@ pasos 2 a 4, con botones que abren cada página.
    *Client ID* en Chincol.
 3. **Instala el motor de sonido.** Crea tu [clave de Soloist](https://developer.spotify.com/dashboard/soloist)
    y pégala. Chincol descarga el motor desde Spotify y revisa su firma digital antes de usarlo.
-4. **Empareja.** Si Windows pregunta por el firewall, permite las redes privadas. Abre Spotify en tu celular
-   en la misma red, toca el icono de dispositivos y elige **Chincol**.
+4. **Empareja.** Si Windows pregunta por el firewall, permite las redes privadas. Abre la app oficial de Spotify
+   en este computador, o en tu celular conectado a la misma red, pon cualquier canción, toca el icono de
+   dispositivos y elige **Chincol**. Si desde una no conecta, prueba desde la otra.
 
 Para tenerla a mano, haz clic derecho en `Chincol.exe` y elige **Anclar a Inicio**. Después puedes
 desinstalar la app oficial, porque Chincol no la necesita.
@@ -62,16 +63,30 @@ aplicaciones y navegador.
 | F5 | Volver a leer tu biblioteca |
 
 Al cerrar la ventana la música sigue y queda el icono junto al reloj. Clic en el icono para volver, clic
-derecho para pausar, saltar o salir. Las teclas multimedia del teclado funcionan siempre.
+derecho para pausar, saltar o salir. Las teclas multimedia del teclado funcionan siempre. Si suspendes el equipo,
+la música se pausa y te espera en el mismo punto.
 
 Con clic derecho sobre una canción puedes agregarla a la cola, guardarla, ir a su álbum o a su artista y
 abrirla en Spotify. En los ajustes puedes hacer que parta con Windows, igualar el volumen entre canciones y
 elegir colores claros u oscuros.
 
+Spotify suena en un solo lugar a la vez. Si pones música en el celular, Chincol muestra lo que suena allá y no lo
+interrumpe. Cuando pulses reproducir, la música pasa a este equipo y sigue en el mismo segundo.
+
 <p>
   <img src="docs/capturas/oscuro.png" alt="Tema oscuro con el menú de una canción" width="552">
   <img src="docs/capturas/angosta.png" alt="La misma ventana, angosta" width="271">
 </p>
+
+## Si algo no resulta
+
+| Qué pasa | Qué hacer |
+|---|---|
+| La página de Spotify da un error en vez de pedirte permiso | El *Client ID* quedó mal copiado, o la *Redirect URI* no es idéntica a la del paso 2 |
+| Chincol no aparece entre los dispositivos | Revisa que el celular esté en la misma red, que el firewall permita las redes privadas y que no haya una VPN encendida |
+| «Spotify no aceptó la conexión» al emparejar | La clave de Soloist tiene que ser de la misma cuenta Premium. Pulsa **Cambiar la clave** |
+| «Sin conexión con Spotify, reintentando» | Nada: Chincol insiste solo durante 10 minutos y sigue donde iba |
+| Se salta una canción | Spotify no la entregó en dos intentos. Chincol lo dice y sigue con la próxima |
 
 ## Seguridad
 
@@ -87,6 +102,7 @@ El detalle, con las amenazas que se revisaron, está en [docs/diseno.md](docs/di
 
 - Spotify hace caducar el permiso de la biblioteca a los 6 meses y cada versión de Soloist a los 90 días. El
   motor se renueva solo. El permiso se vuelve a pedir con un clic.
+- La calidad del sonido la decide Soloist y no se puede elegir. Chincol muestra la que está sonando.
 - Las reglas de Spotify permiten esto para uso personal. No publiques la app ni compartas el motor.
 - No tiene letras, edición de listas, ecualizador ni descarga para escuchar sin conexión.
 

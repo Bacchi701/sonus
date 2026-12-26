@@ -4,9 +4,9 @@ use super::*;
 use crate::nucleo::api::{Datos, Respuesta};
 use crate::nucleo::modelo::{Ficha, Pista};
 use crate::nucleo::pedido::{Accion as PorHacer, SUELTAS_MAXIMO, Veredicto, Via};
-use crate::nucleo::reproduccion::Cambios;
+use crate::nucleo::reproduccion::{Cambios, Retorno};
 use crate::nucleo::rutas;
-use crate::nucleo::soloist::{Marcha, Referencia, Repetir};
+use crate::nucleo::soloist::{Referencia, Repetir};
 use crate::nucleo::uri::{Clase, ME_GUSTA};
 
 /// Caídas seguidas que se toleran antes de dejar de insistir.
@@ -14,7 +14,18 @@ const CAIDAS_MAXIMO: usize = 3;
 const VENTANA_CAIDAS_MS: u64 = 10 * 60_000;
 /// Tiempo que se le da al motor para entrar con la cuenta ya emparejada.
 const ENTRADA_MS: u64 = 25_000;
-const SOSPECHA_MS: u64 = 10_000;
+/// Cada cuánto se mira su registro cuando algo no va bien. Recién encendido, el de la vez anterior ya no está.
+const REGISTRO_MS: u64 = 4_000;
+/// Antes de decir que se perdió el emparejamiento, por si solo está tardando.
+const SIN_CUENTA_MS: u64 = 12_000;
+/// Cuánto se insiste en entrar a Spotify, y la mayor espera entre dos intentos.
+const INSISTIR_MS: u64 = 10 * 60_000;
+const REINTENTO_MS: u64 = 60_000;
+/// Espera a que la cuenta pase a este equipo.
+const ACTIVAR_MS: u64 = 2_500;
+/// Plazo para que un motor que parece pegado demuestre lo contrario. Mientras suena anota su avance cada
+/// diez segundos, así que alcanza para ver una línea nueva.
+const SOSPECHA_MS: u64 = 13_000;
 /// Canciones que se encolan cuando no se pudo abrir la lista completa.
 const ENCOLAR_MAXIMO: usize = 20;
 /// Pasos de volumen que distingue Soloist.
@@ -57,17 +68,29 @@ fn anticipar(p: &Pista, album: &str, caratula: &str) -> Entidad {
     }
 }
 
+/// El motor parece pegado.
+#[derive(Debug)]
+pub(super) struct Sospecha {
+    desde: u64,
+    /// Por dónde iba la canción en su registro la primera vez que se miró.
+    iba: Option<u32>,
+}
+
 impl App {
     pub fn motor_encendido(&self) -> bool {
         matches!(self.motor, EstadoMotor::Arrancando | EstadoMotor::SinEmparejar | EstadoMotor::Listo)
     }
 
     pub(super) fn encender(&mut self, reloj: Reloj) {
-        if self.falta_motor() || !matches!(self.motor, EstadoMotor::Apagado | EstadoMotor::Falla(_)) {
+        let apagado =
+            matches!(self.motor, EstadoMotor::Apagado | EstadoMotor::SinConexion | EstadoMotor::Falla(_));
+        if self.falta_motor() || !apagado {
             return;
         }
         self.motor = EstadoMotor::Arrancando;
         self.arranque = reloj.mono;
+        self.reintentar_en = None;
+        self.registro_en = Some(reloj.mono + REGISTRO_MS);
         self.rep.reiniciar_cuenta(reloj.mono);
         let (volumen, igualar) = (self.ajustes.volumen, self.ajustes.igualar_volumen);
         self.efecto(Efecto::Motor(PedidoMotor::Encender { volumen, igualar }));
@@ -75,6 +98,10 @@ impl App {
     }
 
     pub(super) fn apagar_motor(&mut self, reloj: Reloj) {
+        if self.motor == EstadoMotor::SinConexion {
+            self.cancelar_pedido();
+            self.no_insistir();
+        }
         if !self.motor_encendido() {
             return;
         }
@@ -90,6 +117,9 @@ impl App {
         self.motor = EstadoMotor::Apagado;
         self.dispositivo = None;
         self.sospecha = None;
+        self.registro_en = None;
+        self.volumen_pendiente = None;
+        self.repetir_pedido();
         self.efecto(Efecto::Bandeja);
         self.ensuciar(Sucio::TODO);
     }
@@ -98,8 +128,31 @@ impl App {
         self.pedido = None;
         self.anticipo = None;
         self.opciones_pedidas = None;
-        self.dispositivo_en = None;
+        self.despachar_en = None;
+        self.dejar_de_insistir();
         self.ensuciar(Sucio::TODO);
+    }
+
+    /// El pedido queda como nuevo, para cuando el motor vuelva.
+    fn repetir_pedido(&mut self) {
+        self.activando = false;
+        self.despachar_en = None;
+        if let Some(p) = &mut self.pedido {
+            p.volver_a_empezar();
+        }
+    }
+
+    /// Sin nadie mirando ni esperando música, no hay para qué seguir intentando entrar a Spotify.
+    pub(super) fn dejar_de_insistir(&mut self) {
+        if self.motor == EstadoMotor::SinConexion && self.pedido.is_none() && self.medidas.is_none() {
+            self.no_insistir();
+        }
+    }
+
+    fn no_insistir(&mut self) {
+        self.motor = EstadoMotor::Apagado;
+        self.reintentar_en = None;
+        self.sin_entrar = None;
     }
 
     pub(super) fn anotar_retorno(&mut self, reloj: Reloj) {
@@ -122,12 +175,11 @@ impl App {
     // ---- Controles --------------------------------------------------------------------------
 
     pub(super) fn alternar(&mut self, reloj: Reloj) {
-        if self.pedido.is_some() {
+        if self.esperando() || self.rep.en_marcha() {
             // Volver a pulsar mientras carga es arrepentirse.
-            self.cancelar_pedido();
-            self.ordenar(Orden::Pausar);
-        } else if self.rep.en_marcha() {
-            self.ordenar(Orden::Pausar);
+            self.detener();
+        } else if self.rep.en_otra_parte() {
+            self.traer(reloj);
         } else if self.con_cancion() {
             self.ordenar(Orden::Seguir);
         } else {
@@ -135,19 +187,36 @@ impl App {
         }
     }
 
+    /// Deja de sonar aquí, o de intentarlo. Lo que suena en otro dispositivo sigue como está.
     pub(super) fn detener(&mut self) {
+        let en_camino = self.pedido.as_ref().is_some_and(|p| p.se_envio());
+        let hay_que_parar = en_camino || self.rep.en_marcha();
         self.cancelar_pedido();
-        if self.rep.en_marcha() {
+        if hay_que_parar {
             self.ordenar(Orden::Pausar);
         }
+        self.efecto(Efecto::Bandeja);
     }
 
     pub(super) fn saltar(&mut self, orden: Orden, reloj: Reloj) {
         if self.con_cancion() {
             self.ordenar(orden);
-        } else if !self.esperando() {
+        } else if self.esperando() {
+            // Ya viene algo en camino.
+        } else if self.rep.en_otra_parte() {
+            // Saltar allá sería meterse con el otro dispositivo: primero se trae la música.
+            self.traer(reloj);
+        } else {
             // Sin motor no hay lista que recorrer: primero se retoma donde quedó.
             self.retomar(reloj);
+        }
+    }
+
+    /// Sigue aquí con lo que suena en otro dispositivo.
+    fn traer(&mut self, reloj: Reloj) {
+        if let Some(r) = self.rep.retorno(reloj.mono) {
+            let pedido = continuar(&r).trayendo();
+            self.reproducir(pedido, Some(r.pista), Some(r.opciones), reloj);
         }
     }
 
@@ -158,14 +227,7 @@ impl App {
             self.anunciar("Elige algo de tu biblioteca para empezar.", reloj);
             return;
         };
-        let uri = r.pista.uri.clone();
-        let contexto = contexto_reproducible(&r.contexto.uri);
-        // Al final de la canción no queda nada que retomar.
-        let casi_termina = r.pista.duracion_ms > 0 && r.posicion_ms + 3000 >= r.pista.duracion_ms;
-        let posicion = if casi_termina { 0 } else { r.posicion_ms };
-        let pedido =
-            Pedido::nuevo(contexto, Some(uri.clone()), vec![uri], posicion).con_titulo(&r.pista.nombre);
-        self.reproducir(pedido, Some(r.pista), Some(r.opciones), reloj);
+        self.reproducir(continuar(&r), Some(r.pista), Some(r.opciones), reloj);
     }
 
     pub(super) fn cambiar_aleatorio(&mut self) {
@@ -194,7 +256,12 @@ impl App {
         }
         self.rep.volumen = volumen;
         self.ajustes.volumen = volumen;
-        self.ordenar(Orden::Volumen(volumen));
+        if self.rep.activo {
+            self.ordenar(Orden::Volumen(volumen));
+        } else if self.motor_encendido() {
+            // Ahora se le cambiaría el volumen al celular.
+            self.volumen_pendiente = Some(volumen);
+        }
         self.ensuciar(Sucio::BANDA);
     }
 
@@ -215,7 +282,7 @@ impl App {
         if self.con_cancion() && self.pedido.is_none() {
             self.ordenar(Orden::Ir(ms));
             self.rep.adelantar_posicion(ms, reloj.mono);
-        } else if !self.rep.pista.vacia() && self.pedido.is_none() {
+        } else if !self.rep.pista.vacia() && self.pedido.is_none() && !self.rep.en_otra_parte() {
             // Con el motor apagado la aguja queda puesta para cuando se retome.
             self.rep.adelantar_posicion(ms, reloj.mono);
         }
@@ -241,7 +308,8 @@ impl App {
         self.opciones_pedidas = opciones;
         self.dispositivo_confirmado = false;
         self.intentos_dispositivo = 0;
-        self.dispositivo_en = None;
+        self.activando = false;
+        self.despachar_en = None;
         self.efecto(Efecto::Bandeja);
         self.ensuciar(Sucio::TODO);
         if self.motor == EstadoMotor::Listo {
@@ -312,6 +380,11 @@ impl App {
     fn despachar(&mut self, reloj: Reloj) {
         while let Some(pedido) = &mut self.pedido {
             match pedido.accion() {
+                PorHacer::Traer => {
+                    pedido.enviado(reloj.mono);
+                    self.ordenar(Orden::Activar);
+                    return;
+                }
                 PorHacer::WebApi(que) if self.sesion == Sesion::Lista => {
                     if let Some(id) = &self.dispositivo {
                         let peticion = rutas::reproducir(id, &que, pedido.posicion_ms);
@@ -323,8 +396,14 @@ impl App {
                     return;
                 }
                 PorHacer::Motor(uri) if !uri.is_empty() => {
-                    pedido.enviado(reloj.mono);
-                    self.ordenar(Orden::Abrir(uri));
+                    if self.rep.activo || self.activando {
+                        pedido.enviado(reloj.mono);
+                        self.ordenar(Orden::Abrir(uri));
+                    } else {
+                        self.activando = true;
+                        self.despachar_en = Some(reloj.mono + ACTIVAR_MS);
+                        self.ordenar(Orden::Activar);
+                    }
                     return;
                 }
                 _ => {
@@ -359,7 +438,11 @@ impl App {
     }
 
     pub(super) fn revisar_pedido(&mut self, reloj: Reloj) {
-        if self.dispositivo_en.take_if(|t| *t <= reloj.mono).is_some() && self.motor == EstadoMotor::Listo {
+        let toca = self.despachar_en.take_if(|t| *t <= reloj.mono).is_some();
+        if self.motor != EstadoMotor::Listo {
+            return;
+        }
+        if toca {
             self.despachar(reloj);
         }
         let Some(pedido) = &self.pedido else { return };
@@ -394,7 +477,8 @@ impl App {
     }
 
     pub(super) fn dispositivos(&mut self, respuesta: Respuesta, reloj: Reloj) {
-        if self.pedido.is_none() {
+        // Si el motor se está reiniciando, se vuelve a preguntar cuando esté listo.
+        if self.pedido.is_none() || self.motor != EstadoMotor::Listo {
             return;
         }
         let hallado = match respuesta {
@@ -408,7 +492,7 @@ impl App {
         } else if self.intentos_dispositivo < 2 {
             // Recién encendido, el motor puede tardar un poco en aparecer en la lista de Spotify.
             self.intentos_dispositivo += 1;
-            self.dispositivo_en = Some(reloj.mono + 1200 * self.intentos_dispositivo as u64);
+            self.despachar_en = Some(reloj.mono + 1200 * self.intentos_dispositivo as u64);
         } else {
             self.por_el_motor(reloj);
         }
@@ -464,6 +548,7 @@ impl App {
                 self.encender(reloj);
             }
             AvisoMotor::Suceso(suceso) => self.suceso(suceso, reloj),
+            AvisoMotor::Registro(registro) => self.segun_registro(registro, reloj),
             AvisoMotor::Cayo => self.motor_cayo(reloj),
             AvisoMotor::Vencido => {
                 let recien = self.instalado.is_some_and(|t| reloj.mono.saturating_sub(t) < 5 * 60_000);
@@ -533,11 +618,16 @@ impl App {
             return;
         }
         let es_sesion = matches!(suceso, Suceso::Sesion { .. });
+        let es_foto = matches!(suceso, Suceso::Foto(_));
+        let (sonaba, era_activo) = (self.rep.en_marcha(), self.rep.activo);
         let cambios = self.rep.aplicar(suceso, reloj);
-        if self.rep.conectado && self.motor != EstadoMotor::Listo {
+        if es_sesion && !self.rep.conectado {
+            self.fuera_de_la_cuenta(sonaba, reloj);
+        } else if self.rep.conectado && self.motor != EstadoMotor::Listo {
             self.motor_listo(reloj);
-        } else if es_sesion && !self.rep.conectado && !self.entrando(reloj) {
-            self.sin_emparejar(reloj);
+        }
+        if self.rep.activo && !era_activo {
+            self.cuenta_aqui(es_foto, reloj);
         }
         if cambios.tiene(Cambios::VOLUMEN) {
             self.ajustes.volumen = self.rep.volumen;
@@ -566,11 +656,98 @@ impl App {
         self.revisar_pedido(reloj);
     }
 
-    /// Con la cuenta ya emparejada, el motor avisa primero que está fuera y un momento después entra.
-    fn entrando(&self, reloj: Reloj) -> bool {
-        self.ajustes.emparejado
-            && self.motor == EstadoMotor::Arrancando
-            && reloj.mono.saturating_sub(self.arranque) < ENTRADA_MS
+    /// La cuenta acaba de pasar a este equipo.
+    fn cuenta_aqui(&mut self, con_foto: bool, reloj: Reloj) {
+        if let Some(volumen) = self.volumen_pendiente.take() {
+            self.rep.volumen = volumen;
+            self.ajustes.volumen = volumen;
+            self.ordenar(Orden::Volumen(volumen));
+        }
+        if !con_foto {
+            // Lo último que contó el motor puede ser todavía del otro dispositivo.
+            self.ordenar(Orden::VerEstado);
+        }
+        match self.pedido.as_ref().map(|p| (p.via(), p.se_envio())) {
+            Some((Via::Traer, true)) if !self.rep.en_marcha() => self.ordenar(Orden::Seguir),
+            Some((Via::Directa, false)) if self.activando => {
+                self.despachar_en = None;
+                self.despachar(reloj);
+            }
+            _ => {}
+        }
+    }
+
+    /// El motor avisa que está fuera de la cuenta. Con la cuenta emparejada es pasajero: recién encendido
+    /// entra un momento después, y si perdió la conexión suele volver solo.
+    fn fuera_de_la_cuenta(&mut self, sonaba: bool, reloj: Reloj) {
+        if !self.ajustes.emparejado {
+            self.motor = EstadoMotor::SinEmparejar;
+        } else if self.motor == EstadoMotor::Listo {
+            self.motor = EstadoMotor::Arrancando;
+            self.arranque = reloj.mono;
+            self.registro_en = Some(reloj.mono + REGISTRO_MS);
+            self.repetir_pedido();
+            if sonaba && self.pedido.is_none() {
+                self.retomar(reloj);
+            }
+        }
+        self.ensuciar(Sucio::TODO);
+    }
+
+    /// Lo que se leyó en el registro del motor mientras no entra, o mientras parece pegado.
+    fn segun_registro(&mut self, registro: Registro, reloj: Reloj) {
+        let esperado = reloj.mono.saturating_sub(self.arranque);
+        match (registro, &self.motor) {
+            (Registro::Suena { uri, posicion_ms }, EstadoMotor::Listo) if uri == self.rep.pista.uri => {
+                self.escuchar_avance(posicion_ms, reloj)
+            }
+            (Registro::SinCuenta, EstadoMotor::Arrancando) if esperado >= SIN_CUENTA_MS => {
+                self.sin_emparejar(reloj)
+            }
+            (Registro::Rechazo, EstadoMotor::Arrancando) => self.sin_conexion(reloj),
+            // Lo eligieron desde otra app y Spotify no lo dejó entrar. Ya no vuelve a intentarlo solo.
+            (Registro::Rechazo, EstadoMotor::SinEmparejar) => {
+                self.efecto(Efecto::Motor(PedidoMotor::Apagar));
+                self.soltar_motor(reloj);
+                self.motor = EstadoMotor::Falla(
+                    "Spotify no aceptó la conexión. Revisa que la clave de Soloist sea de esta misma cuenta Premium."
+                        .into(),
+                );
+            }
+            _ => {}
+        }
+    }
+
+    /// Si la canción avanza, el motor no está pegado: la que iba adelantada era la aguja. Pasa cuando el
+    /// equipo estuvo detenido un rato o cuando Windows corrigió la hora.
+    fn escuchar_avance(&mut self, posicion_ms: u32, reloj: Reloj) {
+        let sonando = self.rep.marcha() == Marcha::Sonando;
+        let Some(sospecha) = &mut self.sospecha else { return };
+        let iba = *sospecha.iba.get_or_insert(posicion_ms);
+        if sonando && iba != posicion_ms {
+            self.sospecha = None;
+            self.rep.adelantar_posicion(posicion_ms, reloj.mono);
+            self.ensuciar(Sucio::BANDA);
+        }
+    }
+
+    /// El motor no logra entrar, casi siempre porque no hay internet. Se apaga y se intenta de nuevo, cada
+    /// vez con más calma, mientras alguien esté mirando o esperando música.
+    fn sin_conexion(&mut self, reloj: Reloj) {
+        let (desde, intentos) = self.sin_entrar.take().unwrap_or((reloj.mono, 0));
+        self.anotar_retorno(reloj);
+        self.efecto(Efecto::Motor(PedidoMotor::Apagar));
+        self.soltar_motor(reloj);
+        if reloj.mono.saturating_sub(desde) >= INSISTIR_MS {
+            let motivo = "No se pudo entrar a Spotify. Revisa tu internet. Si está bien, cambia la clave de Soloist en los ajustes.";
+            self.motor = EstadoMotor::Falla(motivo.into());
+            self.cancelar_pedido();
+            self.anunciar(motivo, reloj);
+        } else if self.pedido.is_some() || self.medidas.is_some() {
+            self.motor = EstadoMotor::SinConexion;
+            self.sin_entrar = Some((desde, intentos + 1));
+            self.reintentar_en = Some(reloj.mono + (5_000 << intentos.min(4)).min(REINTENTO_MS));
+        }
     }
 
     fn sin_emparejar(&mut self, reloj: Reloj) {
@@ -585,6 +762,8 @@ impl App {
 
     fn motor_listo(&mut self, reloj: Reloj) {
         self.motor = EstadoMotor::Listo;
+        self.registro_en = None;
+        self.sin_entrar = None;
         if !std::mem::replace(&mut self.ajustes.emparejado, true) {
             self.efecto(Efecto::GuardarAjustes);
         }
@@ -594,47 +773,117 @@ impl App {
         self.ensuciar(Sucio::TODO);
     }
 
+    /// Cuándo hay que volver a mirar cómo va el motor.
+    pub(super) fn proximo_control(&self, ahora: u64) -> Option<u64> {
+        if !self.motor_encendido() {
+            return None;
+        }
+        let control = match &self.sospecha {
+            Some(s) => s.desde + SOSPECHA_MS,
+            None => ahora + self.rep.proximo_control(ahora),
+        };
+        Some(if self.entrando() { control.min(self.arranque + ENTRADA_MS) } else { control })
+    }
+
+    /// Encendido y a punto de entrar a la cuenta, que ya está emparejada.
+    fn entrando(&self) -> bool {
+        self.motor == EstadoMotor::Arrancando && self.ajustes.emparejado
+    }
+
     /// Detecta un motor pegado y apaga el que lleva demasiado en pausa.
     pub(super) fn vigilar_motor(&mut self, reloj: Reloj) {
         let ahora = reloj.mono;
         if !self.motor_encendido() {
             return;
         }
-        if self.motor == EstadoMotor::Arrancando
-            && ahora.saturating_sub(self.arranque) >= ENTRADA_MS
-            && self.ajustes.emparejado
-        {
-            self.sin_emparejar(reloj);
+        if self.entrando() && ahora.saturating_sub(self.arranque) >= ENTRADA_MS {
+            self.sin_conexion(reloj);
             return;
         }
+        let mirar = self.motor != EstadoMotor::Listo || self.sospecha.is_some();
+        if self.registro_en.take_if(|t| *t <= ahora).is_some() && mirar {
+            self.leer_registro(ahora);
+        }
         if self.rep.atascada(ahora) {
-            match self.sospecha {
+            match &self.sospecha {
                 None => {
-                    self.sospecha = Some(ahora);
+                    self.sospecha = Some(Sospecha { desde: ahora, iba: None });
                     self.ordenar(Orden::VerEstado);
+                    self.leer_registro(ahora);
                 }
-                Some(desde) if ahora.saturating_sub(desde) >= SOSPECHA_MS => {
-                    self.anotar_retorno(reloj);
-                    self.efecto(Efecto::Motor(PedidoMotor::Apagar));
-                    self.soltar_motor(reloj);
-                    self.reintentar_motor(true, false, reloj);
-                }
+                Some(s) if ahora.saturating_sub(s.desde) >= SOSPECHA_MS => self.desatascar(reloj),
                 Some(_) => {}
             }
             return;
         }
         self.sospecha = None;
-        let emparejando = self.motor == EstadoMotor::SinEmparejar && self.medidas.is_some();
-        if self.rep.pausa_larga(ahora) && self.pedido.is_none() && !emparejando {
-            self.apagar_motor(reloj);
-            self.adelgazar(1500, false, reloj);
-            self.medir_en = Some(ahora + 20_000);
-            // Este es el mejor momento para renovar el motor: nadie lo está usando.
-            if reloj.epoca / 1000 - self.ajustes.motor_fecha > MOTOR_VIEJO_S {
-                self.motor = EstadoMotor::Instalando { hecho: 0, total: 0 };
-                self.efecto(Efecto::Motor(PedidoMotor::Instalar));
+        if self.rep.pausa_larga(ahora) && self.pedido.is_none() {
+            if self.motor == EstadoMotor::SinEmparejar && self.medidas.is_some() {
+                // La persona sigue en eso, con la pantalla de emparejar abierta.
+                self.rep.reiniciar_cuenta(ahora);
+            } else {
+                self.descansar(reloj);
             }
         }
+    }
+
+    fn leer_registro(&mut self, ahora: u64) {
+        self.registro_en = Some(ahora + REGISTRO_MS);
+        self.efecto(Efecto::Motor(PedidoMotor::LeerRegistro));
+    }
+
+    /// El equipo se va a suspender: la música queda en pausa, y así no parte sola cuando vuelva.
+    pub fn suspender(&mut self, reloj: Reloj) {
+        let sonaba = self.rep.en_marcha();
+        self.detener();
+        if sonaba {
+            // El motor puede contestar recién al volver, con la aguja ya pasada del final.
+            self.suceso(Suceso::Marcha(Marcha::Pausada), reloj);
+        }
+    }
+
+    /// El equipo volvió. Internet suele tardar unos segundos más, así que se insiste como la primera vez.
+    pub fn despertar(&mut self, reloj: Reloj) {
+        if let Some(intentos) = &mut self.sin_entrar {
+            *intentos = (reloj.mono, 0);
+        }
+        self.ordenar(Orden::VerEstado);
+    }
+
+    /// Apaga el motor después de una pausa larga.
+    fn descansar(&mut self, reloj: Reloj) {
+        self.apagar_motor(reloj);
+        self.adelgazar(1500, false, reloj);
+        self.medir_en = Some(reloj.mono + 20_000);
+        // Este es el mejor momento para renovar el motor: nadie lo está usando.
+        if reloj.epoca / 1000 - self.ajustes.motor_fecha > MOTOR_VIEJO_S {
+            self.motor = EstadoMotor::Instalando { hecho: 0, total: 0 };
+            self.efecto(Efecto::Motor(PedidoMotor::Instalar));
+        }
+    }
+
+    /// El motor no avanza. Primero se reinicia; si se pega otra vez en la misma canción, no es el motor.
+    fn desatascar(&mut self, reloj: Reloj) {
+        let (uri, nombre) = (self.rep.pista.uri.clone(), self.rep.pista.nombre.clone());
+        if !uri.is_empty() && self.pegada == uri {
+            self.pegada = String::new();
+            self.sospecha = None;
+            self.rep.reiniciar_cuenta(reloj.mono);
+            self.ordenar(Orden::Siguiente);
+            self.anunciar(format!("Spotify no entregó «{nombre}». Sigue la próxima."), reloj);
+            return;
+        }
+        self.pegada = uri;
+        if let Some(ms) = self.sospecha.as_ref().and_then(|s| s.iba)
+            && self.rep.marcha() == Marcha::Sonando
+        {
+            // Se quedó ahí, y no donde va la aguja.
+            self.rep.adelantar_posicion(ms, reloj.mono);
+        }
+        self.anotar_retorno(reloj);
+        self.efecto(Efecto::Motor(PedidoMotor::Apagar));
+        self.soltar_motor(reloj);
+        self.reintentar_motor(true, false, reloj);
     }
 
     // ---- Canciones que te gustan --------------------------------------------------------------
@@ -672,6 +921,16 @@ impl App {
             reloj,
         );
     }
+}
+
+/// Pedido para seguir donde quedó la música.
+fn continuar(r: &Retorno) -> Pedido {
+    let uri = r.pista.uri.clone();
+    let contexto = contexto_reproducible(&r.contexto.uri);
+    // Al final de la canción no queda nada que retomar.
+    let casi_termina = r.pista.duracion_ms > 0 && r.posicion_ms + 3000 >= r.pista.duracion_ms;
+    let posicion = if casi_termina { 0 } else { r.posicion_ms };
+    Pedido::nuevo(contexto, Some(uri.clone()), vec![uri], posicion).con_titulo(&r.pista.nombre)
 }
 
 fn direcciones(pistas: &[Pista]) -> Vec<String> {

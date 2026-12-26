@@ -62,8 +62,10 @@ impl Obra<'_> {
             }
             EstadoMotor::Instalando { .. } if self.app.esperando() => Some("Preparando el motor…".into()),
             EstadoMotor::Arrancando if self.app.esperando() => Some("Encendiendo el motor…".into()),
+            EstadoMotor::SinConexion => Some("Sin conexión con Spotify, reintentando…".into()),
             EstadoMotor::Falla(_) => Some("El motor está detenido".into()),
             _ if self.app.esperando() => Some("Cargando…".into()),
+            _ if self.app.rep.en_otra_parte() => Some("Suena en otro dispositivo".into()),
             _ => None,
         }
     }
@@ -127,7 +129,13 @@ impl Obra<'_> {
         self.redondo(d.alternar, 20, fondo);
         self.icono(if sonando { Icono::Pausa } else { Icono::Reproducir }, d.alternar, 22, BANDA);
         self.zona(d.alternar, Accion::Alternar);
-        let nombre = if sonando { "Pausar (Espacio)" } else { "Reproducir (Espacio)" };
+        let nombre = if sonando {
+            "Pausar (Espacio)"
+        } else if self.app.rep.en_otra_parte() {
+            "Reproducir aquí (Espacio)"
+        } else {
+            "Reproducir (Espacio)"
+        };
         self.nombrar(d.alternar, Accion::Alternar, nombre);
 
         let o = self.app.rep.opciones;
@@ -218,10 +226,9 @@ impl Obra<'_> {
         let duracion = self.app.a_la_vista().duracion_ms;
         // Sin canción se muestra la escala apagada, como una radio sin sintonizar.
         let dial: Dial = d.escala_dial(if vacia || duracion == 0 { 240_000 } else { duracion });
-        let ahora = match (self.app.arrastre, self.app.esperando()) {
-            (Some(Arrastre::Dial(ms)), _) => ms,
-            (_, true) => 0,
-            _ => self.app.rep.posicion(self.reloj.mono),
+        let ahora = match self.app.arrastre {
+            Some(Arrastre::Dial(ms)) => ms,
+            _ => self.app.posicion(self.reloj.mono),
         };
         let r = d.dial;
         let base = r.y + self.p(44);
@@ -265,6 +272,9 @@ impl Obra<'_> {
             self.redondo(globo, 6, BANDA_TEXTO);
             self.texto(globo, &tiempo::duracion(ms), Fuente::Dial, BANDA, Lado::Centro);
         }
-        self.zona(r.margen(-self.p(6), 0), Accion::Dial);
+        // La aguja de otro dispositivo se mira y no se toca.
+        if !self.app.rep.en_otra_parte() {
+            self.zona(r.margen(-self.p(6), 0), Accion::Dial);
+        }
     }
 }

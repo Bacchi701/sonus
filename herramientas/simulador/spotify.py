@@ -24,7 +24,7 @@ from urllib.request import urlopen
 
 from catalogo import ME_GUSTA, Catalogo, caratula, id_de, imagenes, uri
 
-DISPOSITIVO = "f3a1" * 10
+DISPOSITIVO, CELULAR = "f3a1" * 10, "ce11" * 10
 C = Catalogo()
 CANDADO = threading.RLock()
 
@@ -176,20 +176,29 @@ def referencia(direccion, nombre):
 
 
 class Motor:
-    """Lo que Soloist haría con el audio, sin audio."""
+    """Lo que Soloist haría con el audio, sin audio.
+
+    La música es de la cuenta, no del motor. Si suena en el celular, el motor cuenta lo que pasa allá, y
+    una orden cualquiera le llegaría al celular.
+    """
 
     def __init__(self):
-        self.emparejado = True
+        self.emparejado = self.con_internet = True
         self.demora = 0.25
         self.conexion = None
         self.nombre = ""
+        self.celular = self.dentro = False
         self.olvidar()
         threading.Thread(target=self.vigilar, daemon=True).start()
 
     def olvidar(self):
-        self.lista, self.indice, self.contexto, self.cola = [], 0, "", []
-        self.sonando, self.posicion, self.desde = False, 0, ahora()
-        self.volumen, self.aleatorio, self.repetir, self.activo = 40, False, "off", False
+        """Lo que se pierde si se cierra el motor."""
+        if not self.celular:
+            self.lista, self.indice, self.contexto, self.cola = [], 0, "", []
+            self.sonando, self.posicion, self.desde = False, 0, ahora()
+            self.aleatorio, self.repetir = False, "off"
+        self.volumen, self.activo, self.molestias = 40, False, []
+        self.avance = 0
 
     # -- Conexión --
 
@@ -199,12 +208,35 @@ class Motor:
             self.conexion, self.nombre = conexion, saludo["nombre"]
             self.volumen = saludo["volumen"]
             self.sesion(False)
+            if not self.emparejado:
+                return self.anotar(f"waiting for login — connect to '{self.nombre}' from your Spotify app")
+            self.anotar("restoring session")
         time.sleep(self.demora)
-        if self.emparejado:
+        with CANDADO:
+            self.entrar()
+
+    def entrar(self):
+        if self.con_internet:
+            self.anotar("logged in as bruno")
             self.sesion(True)
+            self.foto()
+        else:
+            self.anotar("login failed: make sure the API key is valid")
 
     def sesion(self, dentro):
+        self.dentro = dentro
         self.decir(type="auth_state", logged_in=dentro, is_active=self.activo, device_name=self.nombre)
+
+    def cortar(self):
+        """Se cae internet. El motor intenta entrar de nuevo, no puede y se queda afuera hasta reiniciarlo."""
+        self.con_internet = self.activo = self.sonando = False
+        self.anotar("logged out")
+        self.sesion(False)
+        self.entrar()
+
+    def anotar(self, texto):
+        """Una línea para el registro del motor, que no pasa por el WebSocket."""
+        self.decir(type="registro", texto=time.strftime("%Y-%m-%d %H:%M:%S.000: ") + texto)
 
     def decir(self, **mensaje):
         if self.conexion:
@@ -259,7 +291,7 @@ class Motor:
         return referencia(self.contexto, "Canciones que te gustan")
 
     def estado(self):
-        return "playing" if self.sonando else "paused" if self.lista else "stopped"
+        return "playing" if self.sonando else "paused" if self.lista else "idle"
 
     def foto(self):
         self.decir(
@@ -282,13 +314,51 @@ class Motor:
         self.posicion = self.donde() if posicion is None else posicion
         self.sonando, self.desde = si, ahora()
 
+    # -- Celular --
+
+    def al_celular(self):
+        """Pone a sonar el celular, con lo que había aquí o con las canciones que te gustan."""
+        self.celular = True
+        self.ubicar(False)
+        if not self.lista:
+            self.contexto, self.lista = ME_GUSTA, pistas_de(ME_GUSTA)
+        self.decir(type="track_changed", item=self.entidad())
+        self.sonar(True)
+        self.avisar_marcha()
+
+    def ubicar(self, aqui):
+        if self.activo != aqui:
+            self.activo = aqui
+            self.anotar("became active device" if aqui else "no longer active device")
+            self.decir(type="device_changed", is_active=aqui, device_name=self.nombre)
+
+    def traer(self):
+        """La cuenta pasa a este equipo, en el orden en que Soloist lo cuenta: quién suena lo dice al final."""
+        with CANDADO:
+            if self.activo or not self.sonando:
+                self.celular = False
+                return self.ubicar(True)
+            self.celular = False
+            self.sonar(False)
+            self.decir(type="playback_changed", status="idle")
+        time.sleep(self.demora)
+        for _ in range(2):
+            self.decir(type="playback_changed", status="buffering")
+        time.sleep(self.demora * 2)
+        with CANDADO:
+            self.sonar(True)
+            self.avisar_marcha()
+        time.sleep(0.14)
+        with CANDADO:
+            self.ubicar(True)
+
     # -- Órdenes --
 
     def abrir(self, contexto, lista, indice, posicion):
         with CANDADO:
-            self.activo, self.contexto = True, contexto
+            self.celular, self.contexto = False, contexto
             self.lista, self.indice = lista, indice
-            self.decir(type="device_changed", is_active=True, device_name=self.nombre)
+            self.ubicar(True)
             self.decir(type="context_changed", context=self.j_contexto())
             self.empezar(posicion)
 
@@ -304,9 +374,21 @@ class Motor:
                 self.sonar(True)
                 self.avisar_marcha()
 
+    def anotar_avance(self):
+        """La línea que Soloist escribe al empezar, al pausar y cada diez segundos mientras suena."""
+        self.avance = ahora()
+        p = C.pistas[self.actual().split(":")[-1]]
+        reloj = lambda ms: f"{ms // 60_000}:{ms // 1000 % 60:02}"
+        autores = ", ".join(C.artistas[a]["name"] for a in p["artistas"])
+        que = "playing" if self.sonando else "paused"
+        self.anotar(f'{que} {p["uri"]} "{p["name"]}" by "{autores}" [{reloj(self.donde())} / {reloj(p["ms"])}]')
+
     def avisar_marcha(self):
+        if self.activo and self.lista:
+            self.anotar_avance()
         self.decir(type="playback_changed", status=self.estado())
         self.decir(type="position_sync", position=self.ancla())
+        self.foto()
 
     def saltar(self, paso, solo=False):
         if self.cola and paso > 0:
@@ -330,6 +412,8 @@ class Motor:
             with CANDADO:
                 if self.sonando and self.donde() >= self.ms():
                     self.saltar(1, solo=True)
+                elif self.sonando and self.activo and ahora() - self.avance >= 10_000:
+                    self.anotar_avance()
 
     def orden(self, m):
         with CANDADO:
@@ -337,10 +421,15 @@ class Motor:
 
     def _orden(self, m):
         nombre = m.get("command")
-        if not self.emparejado:
+        if not self.dentro:
             return self.decir(type="error", message="command requires authentication")
         if nombre == "get_state":
             return self.foto()
+        if nombre == "activate":
+            self.decir(type="command_result", command=nombre)
+            return threading.Thread(target=self.traer, daemon=True).start()
+        if self.celular:
+            self.molestias.append(nombre)
         if nombre == "play" and "uri" in m:
             pistas = pistas_de(m["uri"])
             es_lista = m["uri"].split(":")[1] != "track"
@@ -452,9 +541,10 @@ def api(metodo, ruta, q, cuerpo):
             return 200, {"currently_playing": None, "queue": [j_pista(u.split(":")[-1]) for u in siguen][:20]}
         case ("GET", "me", "player", "devices"):
             uno = {"id": DISPOSITIVO, "is_active": M.activo, "is_restricted": False, "name": M.nombre, "type": "Computer"}
-            return 200, {"devices": [uno] if M.conexion else []}
+            otro = {"id": CELULAR, "is_active": M.celular, "is_restricted": False, "name": "Celular", "type": "Smartphone"}
+            return 200, {"devices": [otro] + [uno] * (M.dentro and M.conexion is not None)}
         case ("PUT", "me", "player", "play"):
-            if q.get("device_id") != DISPOSITIVO or not M.conexion:
+            if q.get("device_id") != DISPOSITIVO or not M.conexion or not M.dentro:
                 return 404, {"error": {"status": 404, "message": "Device not found", "reason": "DEVICE_NOT_FOUND"}}
             pedido = json.loads(cuerpo or "{}")
             contexto = pedido.get("context_uri", "")
@@ -499,8 +589,15 @@ def control(ruta, q):
         case ["demora"]:
             Pruebas.demora = float(q["s"])
         case ["emparejar"]:
-            M.emparejado = q.get("si", "1") == "1"
-            M.sesion(M.emparejado)
+            M.emparejado = True
+            M.entrar()
+        case ["internet"]:
+            if q["si"] == "1":
+                M.con_internet = True
+            else:
+                M.cortar()
+        case ["celular"]:
+            M.al_celular()
         case ["motor"]:
             return {
                 "pista": C.pistas[M.actual().split(":")[-1]]["name"] if M.lista else "",
@@ -513,6 +610,8 @@ def control(ruta, q):
                 "aleatorio": M.aleatorio,
                 "repetir": M.repetir,
                 "conectado": M.conexion is not None,
+                "aqui": M.activo,
+                "molestias": M.molestias,
             }
         case ["orden"]:
             M.orden({k: int(v) if v.isdigit() else v for k, v in q.items()})
@@ -546,7 +645,8 @@ class Servidor(BaseHTTPRequestHandler):
         ruta = "/" + ruta.rstrip("/")
         q = {k: v[0] for k, v in parse_qs(partes.query, keep_blank_values=True).items()}
         if servidor == "control":
-            return self.objeto(200, control("/control" + ruta, q))
+            with CANDADO:
+                return self.objeto(200, control("/control" + ruta, q))
         with CANDADO:
             Pruebas.pedidos.append(f"{self.command} {servidor}{ruta}?{unquote(partes.query)} {cuerpo}".strip())
         if servidor == "accounts.spotify.com":

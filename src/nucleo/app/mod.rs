@@ -21,7 +21,7 @@ use super::panel::{Ajuste, Contenido, Destino, Panel};
 use super::pedido::Pedido;
 use super::reproduccion::{Reloj, Reproduccion};
 use super::rutas::Peticion;
-use super::soloist::{Entidad, Opciones, Orden, Suceso};
+use super::soloist::{Entidad, Marcha, Opciones, Orden, Registro, Suceso};
 use super::uri::Uri;
 
 /// Dirección a la que vuelve el navegador después de dar permiso. Hay que registrarla tal cual.
@@ -41,9 +41,14 @@ const ESPERA_BORRAR_MS: u64 = 8000;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EstadoMotor {
     SinInstalar,
-    Instalando { hecho: u32, total: u32 },
+    Instalando {
+        hecho: u32,
+        total: u32,
+    },
     Apagado,
     Arrancando,
+    /// No logró entrar a Spotify. Está apagado y se vuelve a intentar en un momento.
+    SinConexion,
     SinEmparejar,
     Listo,
     Falla(String),
@@ -70,9 +75,14 @@ pub enum Cual {
 pub enum PedidoMotor {
     Instalar,
     GuardarClave(String),
-    Encender { volumen: u8, igualar: bool },
+    Encender {
+        volumen: u8,
+        igualar: bool,
+    },
     Apagar,
     Enviar(Orden),
+    /// Mirar en su registro por qué no entra a la cuenta, o si la canción avanza de verdad.
+    LeerRegistro,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -86,6 +96,7 @@ pub enum AvisoMotor {
     },
     ClaveGuardada,
     Suceso(Suceso),
+    Registro(Registro),
     /// Terminó sin que se lo pidieran.
     Cayo,
     /// Esta versión ya no sirve.
@@ -166,6 +177,7 @@ pub enum BotonAsistente {
     CrearClave,
     Instalar,
     CambiarClave,
+    Reintentar,
     Terminar,
 }
 
@@ -293,7 +305,17 @@ pub struct App {
     /// El dispositivo se buscó para el pedido actual, así que un 404 no es culpa suya.
     dispositivo_confirmado: bool,
     intentos_dispositivo: u8,
-    dispositivo_en: Option<u64>,
+    /// Ya se pidió que la cuenta pase a este equipo para el pedido actual.
+    activando: bool,
+    despachar_en: Option<u64>,
+    /// Volumen elegido mientras la cuenta sonaba en otro lado.
+    volumen_pendiente: Option<u8>,
+    /// Última canción por la que hubo que reiniciar el motor.
+    pegada: String,
+    registro_en: Option<u64>,
+    /// Desde cuándo no se logra entrar a Spotify, y cuántas veces se ha intentado.
+    sin_entrar: Option<(u64, u32)>,
+    reintentar_en: Option<u64>,
     arranque: u64,
     instalado: Option<u64>,
     rueda_volumen: f32,
@@ -307,7 +329,7 @@ pub struct App {
     objetivo: Option<Objetivo>,
     vuelta: u32,
     caidas: Vec<u64>,
-    sospecha: Option<u64>,
+    sospecha: Option<sonido::Sospecha>,
     busqueda_en: Option<u64>,
     cargar_en: Option<u64>,
     medir_en: Option<u64>,
@@ -357,7 +379,13 @@ impl App {
             dispositivo: None,
             dispositivo_confirmado: false,
             intentos_dispositivo: 0,
-            dispositivo_en: None,
+            activando: false,
+            despachar_en: None,
+            volumen_pendiente: None,
+            pegada: String::new(),
+            registro_en: None,
+            sin_entrar: None,
+            reintentar_en: None,
             arranque: 0,
             instalado: None,
             rueda_volumen: 0.0,
@@ -437,6 +465,11 @@ impl App {
         self.anticipo.as_ref().unwrap_or(&self.rep.pista)
     }
 
+    /// Dónde va la canción a la vista. Si todavía no empieza, desde dónde lo hará.
+    pub fn posicion(&self, ahora: u64) -> u32 {
+        self.pedido.as_ref().map_or_else(|| self.rep.posicion(ahora), |p| p.posicion_ms)
+    }
+
     /// Hay una canción pedida que todavía no empieza.
     pub fn esperando(&self) -> bool {
         self.pedido.is_some()
@@ -448,7 +481,15 @@ impl App {
         if pista.vacia() {
             return NOMBRE.into();
         }
-        let marcha = if self.rep.en_marcha() || self.esperando() { "" } else { "En pausa: " };
+        let marcha = if self.motor == EstadoMotor::SinConexion {
+            "Sin conexión: "
+        } else if self.rep.en_marcha() || self.esperando() {
+            ""
+        } else if self.rep.en_otra_parte() {
+            "En otro dispositivo: "
+        } else {
+            "En pausa: "
+        };
         format!("{marcha}{}\n{}", pista.nombre, pista.autores_en_linea())
     }
 
@@ -484,9 +525,7 @@ impl App {
         self.poner_al_dia(self.biblioteca.seccion, false, reloj);
         self.revisar_guardada();
         // El motor parte junto con la ventana para que la primera canción no tarde.
-        if !self.falta_motor() && self.motor == EstadoMotor::Apagado {
-            self.encender(reloj);
-        }
+        self.encender(reloj);
         self.medir_en = Some(reloj.mono + 3000);
         self.adelgazar(8000, true, reloj);
         self.ensuciar(Sucio::TODO);
@@ -529,6 +568,7 @@ impl App {
         self.cargar_en = None;
         self.texto_id = String::new();
         self.texto_clave = String::new();
+        self.dejar_de_insistir();
         self.anotar_retorno(reloj);
         self.efecto(Efecto::GuardarAjustes);
         self.adelgazar(4000, true, reloj);
@@ -553,20 +593,17 @@ impl App {
             self.cargar_en,
             self.medir_en,
             self.adelgazar_en,
-            self.dispositivo_en,
+            self.despachar_en,
+            self.registro_en,
+            self.reintentar_en,
             self.rotulo_en,
             self.borrar_hasta,
         ];
         plazos.extend(fijos.into_iter().flatten());
         plazos.extend(self.anuncio.as_ref().map(|a| a.hasta));
         plazos.extend(self.pedido.as_ref().and_then(|p| p.proxima_revision(ahora)).map(|ms| ahora + ms));
-        if self.motor_encendido() {
-            plazos.push(match self.sospecha {
-                Some(desde) => desde + 10_000,
-                None => ahora + self.rep.proximo_control(ahora),
-            });
-        }
-        if self.se_ve() && self.avanza() {
+        plazos.extend(self.proximo_control(ahora));
+        if self.se_ve() && self.rep.avanza() {
             // Justo después de cambiar de segundo.
             plazos.push(ahora + 1005 - (self.rep.posicion(ahora) % 1000) as u64);
         }
@@ -575,10 +612,6 @@ impl App {
 
     fn se_ve(&self) -> bool {
         self.medidas.is_some() && !self.oculta
-    }
-
-    fn avanza(&self) -> bool {
-        self.rep.marcha() == super::soloist::Marcha::Sonando
     }
 
     pub fn tic(&mut self, reloj: Reloj) {
@@ -608,8 +641,11 @@ impl App {
             self.anuncio = None;
             self.ensuciar(Sucio::TODO);
         }
-        if self.se_ve() && self.avanza() {
+        if self.se_ve() && self.rep.avanza() {
             self.ensuciar(Sucio::DIAL);
+        }
+        if vencio(&mut self.reintentar_en) {
+            self.encender(reloj);
         }
         self.revisar_pedido(reloj);
         self.vigilar_motor(reloj);
@@ -617,7 +653,7 @@ impl App {
 
     /// Situación de la tabla en la que se está ahora, si es una de las tres.
     pub fn situacion(&self, reloj: Reloj) -> Option<Situacion> {
-        if self.avanza() && self.motor == EstadoMotor::Listo {
+        if self.rep.marcha() == Marcha::Sonando && self.motor == EstadoMotor::Listo {
             return Some(if self.medidas.is_some() { Situacion::Ventana } else { Situacion::Bandeja });
         }
         let apagado = !self.motor_encendido() && !self.rep.pista.vacia();
@@ -700,16 +736,21 @@ impl App {
                 self.efecto(Efecto::Navegar("https://developer.spotify.com/dashboard/soloist".into()))
             }
             BotonAsistente::Instalar => self.instalar(reloj),
-            BotonAsistente::CambiarClave => {
-                self.apagar_motor(reloj);
-                self.tiene_clave = false;
-            }
+            BotonAsistente::CambiarClave => self.cambiar_clave(reloj),
+            BotonAsistente::Reintentar => self.encender(reloj),
             BotonAsistente::Terminar => {
                 let destino = Destino::leer(&self.ajustes.destino);
                 self.mostrar(Panel::nuevo(destino, 0), reloj);
             }
         }
         self.ensuciar(Sucio::TODO);
+    }
+
+    /// Con otra clave puede hacer falta emparejar de nuevo. Si no, el motor entra solo y no se nota.
+    fn cambiar_clave(&mut self, reloj: Reloj) {
+        self.apagar_motor(reloj);
+        self.tiene_clave = false;
+        self.ajustes.emparejado = false;
     }
 
     fn entrar(&mut self, reloj: Reloj) {
@@ -799,8 +840,7 @@ impl App {
                     self.ajustes.con_biblioteca = true;
                     self.sesion = Sesion::SinEntrar;
                 } else {
-                    self.apagar_motor(reloj);
-                    self.tiene_clave = false;
+                    self.cambiar_clave(reloj);
                 }
                 self.mostrar(Panel::nuevo(Destino::Asistente, 0), reloj);
             }

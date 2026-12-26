@@ -99,6 +99,11 @@ fn atender(mut app: TcpStream, puente: u16, presentacion: &str) -> io::Result<()
     let hacia_la_app = salida.clone();
     thread::spawn(move || {
         for linea in del_simulador.lines().map_while(Result::ok) {
+            // Lo que el de verdad escribe en su registro.
+            if let Some(texto) = linea.strip_prefix(r#"{"type": "registro", "texto": ""#) {
+                println!("{}", texto.trim_end_matches("\"}"));
+                continue;
+            }
             if hacia_la_app.lock().unwrap().write_all(&trama(1, linea.as_bytes())).is_err() {
                 break;
             }

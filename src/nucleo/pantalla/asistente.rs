@@ -199,36 +199,36 @@ impl Obra<'_> {
     }
 
     fn paso_emparejar(&mut self, r: Rect, limite: Rect) -> i32 {
-        let mut y = self.instruccion(
-            "1. Si Windows pregunta por el firewall, permite las redes privadas. Así tu celular encuentra a Chincol.",
-            r,
-        );
+        let mut y =
+            self.instruccion("1. Si Windows pregunta por el firewall, permite las redes privadas.", r);
         y = self.instruccion(
-            "2. Abre Spotify en tu celular, conectado a la misma red que este equipo, y pon cualquier canción.",
+            "2. Abre la app oficial de Spotify en este computador, o en tu celular conectado a la misma red, y pon cualquier canción.",
             Rect { y, ..r },
         );
         y = self.instruccion(
-            "3. Toca el icono de dispositivos y elige Chincol. La música pasará a este equipo.",
+            "3. En el icono de dispositivos elige Chincol. La música pasará a este equipo y no tendrás que hacerlo más.",
             Rect { y, ..r },
         );
         y += self.p(6);
+        let fallo = matches!(self.app.motor, EstadoMotor::Falla(_));
         let estado = match &self.app.motor {
             EstadoMotor::Falla(motivo) => motivo.clone(),
-            EstadoMotor::SinEmparejar => "Esperando a tu celular…".into(),
+            EstadoMotor::SinEmparejar => "Esperando a que lo elijas…".into(),
+            EstadoMotor::SinConexion => "Sin conexión con Spotify, reintentando…".into(),
             EstadoMotor::Listo => "Listo.".into(),
             _ => "Encendiendo el motor…".into(),
         };
         y = self.parrafo(&estado, Rect { y, ..r }, Fuente::CuerpoFuerte, self.t.acento) + self.p(18);
         y = self.parrafo(
-            "¿No aparece? Revisa que no haya una VPN encendida, prueba desde la app oficial del computador o cambia la clave.",
+            "¿No aparece o no conecta? Prueba desde la otra app, la del celular o la del computador, y revisa que no haya una VPN encendida.",
             Rect { y, ..r },
             Fuente::Menuda,
             self.t.suave,
         ) + self.p(12);
-        self.botones(
-            Rect { y, ..r },
-            limite,
-            &[("Cambiar la clave", Boton::Normal, BotonAsistente::CambiarClave)],
-        )
+        let botones = [
+            ("Intentar de nuevo", Boton::Principal, BotonAsistente::Reintentar),
+            ("Cambiar la clave", Boton::Normal, BotonAsistente::CambiarClave),
+        ];
+        self.botones(Rect { y, ..r }, limite, if fallo { &botones } else { &botones[1..] })
     }
 }

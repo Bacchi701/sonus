@@ -23,6 +23,11 @@ impl Marcha {
             _ => Self::Detenida,
         }
     }
+
+    /// Suena o está por sonar.
+    pub fn corre(self) -> bool {
+        matches!(self, Self::Sonando | Self::Cargando)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -132,14 +137,15 @@ pub struct Foto {
     pub contexto: Entidad,
     pub ancla: Ancla,
     pub volumen: Option<u8>,
-    pub activo: bool,
+    /// La cuenta suena en este equipo. No todos los mensajes lo dicen.
+    pub activo: Option<bool>,
     pub opciones: Opciones,
     pub calidad: Calidad,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Suceso {
-    Sesion { conectado: bool, activo: bool },
+    Sesion { conectado: bool, activo: Option<bool> },
     Foto(Box<Foto>),
     Pista(Box<Entidad>),
     Marcha(Marcha),
@@ -170,7 +176,7 @@ pub fn leer_suceso(texto: &str) -> Resultado<Suceso> {
             "context" => foto.contexto = entidad(l)?,
             "position" => foto.ancla = ancla(l)?,
             "volume" => foto.volumen = l.numero()?.map(|n| n.clamp(0.0, 100.0) as u8),
-            "is_active" => foto.activo = l.logico()?,
+            "is_active" => foto.activo = Some(l.logico()?),
             "logged_in" => conectado = l.logico()?,
             "options" => foto.opciones = opciones(l)?,
             "audio_quality" => foto.calidad = calidad(l)?,
@@ -187,7 +193,7 @@ pub fn leer_suceso(texto: &str) -> Resultado<Suceso> {
         "track_changed" => Suceso::Pista(Box::new(foto.pista)),
         "playback_changed" => Suceso::Marcha(foto.marcha),
         "volume_changed" => foto.volumen.map_or(Suceso::Otro, Suceso::Volumen),
-        "device_changed" => Suceso::Dispositivo { activo: foto.activo },
+        "device_changed" => foto.activo.map_or(Suceso::Otro, |activo| Suceso::Dispositivo { activo }),
         "context_changed" => Suceso::Contexto(Box::new(foto.contexto)),
         "options_changed" => Suceso::Opciones(foto.opciones),
         "position_sync" => Suceso::Posicion(foto.ancla),
@@ -353,10 +359,53 @@ fn calidad(l: &mut Lector) -> Resultado<Calidad> {
     })
 }
 
+/// Lo último que cuenta el registro del motor y que por el WebSocket no se sabe.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Registro {
+    /// No guarda ninguna cuenta: espera que lo elijan desde una app de Spotify.
+    SinCuenta,
+    /// Intentó entrar y no pudo, porque no hay internet o porque Spotify no aceptó la clave.
+    Rechazo,
+    /// Por dónde iba la canción. Lo anota cada diez segundos mientras suena de verdad.
+    Suena { uri: String, posicion_ms: u32 },
+}
+
+pub fn leer_registro(registro: &str) -> Option<Registro> {
+    let mut hallado = None;
+    for linea in registro.lines() {
+        let minusculas = linea.to_ascii_lowercase();
+        // Primero, porque el título de una canción puede decir cualquier cosa.
+        if let Some(suena) = leer_avance(linea) {
+            hallado = Some(suena);
+        } else if minusculas.contains("login failed") {
+            hallado = Some(Registro::Rechazo);
+        } else if minusculas.contains("logged in as") || minusculas.contains("restoring session") {
+            hallado = None;
+        } else if minusculas.contains("waiting for login") {
+            // Después de un rechazo vuelve a esperar, pero lo que hay que contar es el rechazo.
+            hallado = hallado.filter(|h| *h == Registro::Rechazo).or(Some(Registro::SinCuenta));
+        }
+    }
+    hallado
+}
+
+/// Lee `playing <uri> "<título>" by "<artista>" [m:ss / m:ss]`.
+fn leer_avance(linea: &str) -> Option<Registro> {
+    let uri = linea.split_once("playing spotify:")?.1.split_whitespace().next()?;
+    let (posicion, _) = linea.rsplit_once('[')?.1.split_once(" / ")?;
+    let segundos = posicion
+        .split(':')
+        .try_fold(0u32, |total, parte| total.checked_mul(60)?.checked_add(parte.parse().ok()?))?;
+    Some(Registro::Suena { uri: format!("spotify:{uri}"), posicion_ms: segundos.checked_mul(1000)? })
+}
+
 /// Lo que se le puede pedir a Soloist.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Orden {
     VerEstado,
+    /// Pasa a ser el dispositivo donde suena la cuenta. Sin esto, lo que se pida puede empezar en el
+    /// celular.
+    Activar,
     Seguir,
     Abrir(String),
     Pausar,
@@ -376,6 +425,7 @@ impl Orden {
         let interruptor = |nombre: &str, valor: bool| orden(nombre).logico("enabled", valor).fin();
         vec![match self {
             Self::VerEstado => orden("get_state").fin(),
+            Self::Activar => orden("activate").fin(),
             Self::Seguir => orden("play").fin(),
             Self::Abrir(uri) => orden("play").texto("uri", uri).fin(),
             Self::Pausar => orden("pause").fin(),
@@ -437,7 +487,7 @@ mod pruebas {
         assert_eq!(f.contexto.uri, "spotify:playlist:37i9dQZF1DXcBWIGoYBM5M");
         assert_eq!(f.ancla, Ancla { posicion_ms: 45_000, momento_ms: 1_747_654_321_000, velocidad: 1.0 });
         assert_eq!(f.volumen, Some(65));
-        assert!(f.activo);
+        assert_eq!(f.activo, Some(true));
         assert_eq!(f.opciones, Opciones { aleatorio: true, repetir: Repetir::Lista });
         assert_eq!(f.calidad, Calidad::SinPerdida(24));
     }
@@ -449,7 +499,7 @@ mod pruebas {
             leer_suceso(
                 r#"{"type":"auth_state","logged_in":false,"is_active":false,"device_name":"Prueba-CI"}"#
             ),
-            Ok(Suceso::Sesion { conectado: false, activo: false })
+            Ok(Suceso::Sesion { conectado: false, activo: Some(false) })
         );
         assert_eq!(
             leer_suceso(r#"{"type":"error","message":"command requires authentication"}"#),
@@ -467,6 +517,8 @@ mod pruebas {
                 r#"{"type":"device_changed","is_active":true,"device_name":"x"}"#,
                 Suceso::Dispositivo { activo: true },
             ),
+            (r#"{"type":"device_changed","device_name":"x"}"#, Suceso::Otro),
+            (r#"{"type":"auth_state","logged_in":true}"#, Suceso::Sesion { conectado: true, activo: None }),
             (r#"{"type":"queue_changed","previous":[],"upcoming":[]}"#, Suceso::ColaCambio),
             (r#"{"type":"command_result","command":"pause"}"#, Suceso::Hecho),
             (r#"{"type":"algo_nuevo","x":[1,{"y":2}]}"#, Suceso::Otro),
@@ -502,9 +554,59 @@ mod pruebas {
         assert_eq!(p.autores_en_linea(), "Un programa");
     }
 
+    /// Líneas reales de Soloist 2.x, algunas con más detalle porque se pidió.
+    #[test]
+    fn el_registro_dice_por_que_no_entra() {
+        let esperando =
+            r#"2026-12-26 10:00:00.120: waiting for login — connect to "Chincol" from your Spotify app"#;
+        let restaura = "2026-12-26 10:00:00.120: restoring session";
+        let falla = "2026-12-26 10:00:01.480: login failed: make sure the API key is valid";
+        let entra = "2026-12-26 10:00:01.480: logged in as abc";
+        let leer = |lineas: &[&str]| leer_registro(&lineas.join("\r\n"));
+        assert_eq!(leer(&[]), None);
+        assert_eq!(leer(&["ready, device_name=Chincol", esperando]), Some(Registro::SinCuenta));
+        assert_eq!(
+            leer(&["I  Restoring session from store", "I  No session to restore", esperando]),
+            Some(Registro::SinCuenta)
+        );
+        assert_eq!(leer(&[restaura]), None, "todavía está entrando");
+        assert_eq!(leer(&[restaura, falla]), Some(Registro::Rechazo));
+        assert_eq!(leer(&[esperando, falla, esperando]), Some(Registro::Rechazo));
+        assert_eq!(leer(&[esperando, falla, entra]), None);
+        assert_eq!(leer(&[restaura, entra, falla]), Some(Registro::Rechazo), "perdió la sesión después");
+        let suena = r#"2026-12-26 10:00:11.480: playing spotify:track:x "Uno" by "Dos" [0:09 / 3:20]"#;
+        assert_eq!(leer(&[restaura, entra, suena, falla]), Some(Registro::Rechazo));
+        assert_eq!(leer(&[restaura, entra, suena, esperando]), Some(Registro::SinCuenta));
+    }
+
+    #[test]
+    fn el_registro_dice_por_donde_va_la_cancion() {
+        let leer = |linea: &str| leer_registro(&format!("logged in as abc\n{linea}\n"));
+        let suena = |uri: &str, ms| Some(Registro::Suena { uri: uri.into(), posicion_ms: ms });
+        assert_eq!(
+            leer(r#"2026-12-26 10:00:01.480: playing spotify:track:Ab1 "Uno" by "Dos" [1:05 / 3:20]"#),
+            suena("spotify:track:Ab1", 65_000)
+        );
+        assert_eq!(
+            leer(r#"playing spotify:episode:Cd2 "Login failed [2 / 3]" by "Ñandú" [1:02:03 / 2:00:00]"#),
+            suena("spotify:episode:Cd2", 3_723_000),
+            "el título no confunde"
+        );
+        let dos = "playing spotify:track:a \"A\" by \"B\" [0:10 / 3:20]\nplaying spotify:track:a \"A\" by \"B\" [0:20 / 3:20]";
+        assert_eq!(leer(dos), suena("spotify:track:a", 20_000), "vale la última");
+        for rara in [
+            "playing spotify:track:a",
+            "playing spotify:track:a [uno / dos]",
+            "playing spotify:track:a [1:05]",
+        ] {
+            assert_eq!(leer(rara), None, "{rara}");
+        }
+    }
+
     #[test]
     fn ordenes_segun_la_referencia() {
         let texto = |o: Orden| o.mensajes().join("|");
+        assert_eq!(texto(Orden::Activar), r#"{"type":"command","command":"activate"}"#);
         assert_eq!(texto(Orden::Seguir), r#"{"type":"command","command":"play"}"#);
         assert_eq!(texto(Orden::Ir(30_000)), r#"{"type":"command","command":"seek","position_ms":30000}"#);
         assert_eq!(texto(Orden::Volumen(250)), r#"{"type":"command","command":"set_volume","volume":100}"#);

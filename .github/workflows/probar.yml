@@ -5,6 +5,10 @@ name: Probar
 on:
   workflow_dispatch:
     inputs:
+      medir:
+        description: Usar la app, medir la RAM y guardar el ejecutable. Sin esto solo compila y revisa
+        type: boolean
+        default: true
       pausa:
         description: Esperar los 10 minutos en pausa para medir el tercer caso
         type: boolean
@@ -41,6 +45,7 @@ jobs:
         run: cargo build --release --locked --target $env:OBJETIVO --bin Chincol
 
       - name: Compilar la versión de pruebas
+        if: inputs.medir
         run: cargo build --release --locked --target $env:OBJETIVO --target-dir target/simulacion --features simulacion --bin Chincol --example soloist_simulado
 
       - name: Pruebas automáticas
@@ -51,6 +56,7 @@ jobs:
         run: ./herramientas/revisar-exe.ps1 "target/$env:OBJETIVO/release/Chincol.exe"
 
       - name: Usar la app y medirla
+        if: inputs.medir
         shell: pwsh
         run: |
           try { Set-DisplayResolution -Width 1600 -Height 900 -Force } catch { "resolución: $_" }
@@ -59,7 +65,8 @@ jobs:
             -addext 'subjectAltName=IP:127.0.0.1' -keyout clave.pem -out cert.pem 2>$null
           Import-Certificate -FilePath cert.pem -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
           $r = "target\simulacion\$env:OBJETIVO\release"
-          $pasos = if ('${{ inputs.real }}' -eq 'true') { 'recorrido,inicio,lastre,borrar,real' } else { 'recorrido,inicio,lastre,borrar' }
+          $pasos = 'recorrido,inicio,celular,cortes,lastre,borrar'
+          if ('${{ inputs.real }}' -eq 'true') { $pasos += ',real' }
           $pausa = if ('${{ inputs.pausa }}' -eq 'true') { '--pausa' } else { @() }
           python -X utf8 herramientas/medir.py --app "$r\Chincol.exe" --motor "$r\examples\soloist_simulado.exe" `
             --publicada "target\$env:OBJETIVO\release\Chincol.exe" `
@@ -69,7 +76,7 @@ jobs:
           exit $codigo
 
       - name: Ejecutable
-        if: always()
+        if: always() && inputs.medir
         shell: pwsh
         run: |
           $exe = "target\$env:OBJETIVO\release\Chincol.exe"
@@ -78,7 +85,7 @@ jobs:
           Copy-Item $exe medicion\Chincol.exe
 
       - uses: actions/upload-artifact@v7
-        if: always()
+        if: always() && inputs.medir
         with:
           name: medicion
           retention-days: 7
@@ -91,7 +98,7 @@ jobs:
     # Deja en la rama `medicion` las cifras, las capturas y el ejecutable. Va aparte porque es lo único que
     # necesita permiso para escribir en el repositorio.
     needs: probar
-    if: always() && needs.probar.result != 'cancelled'
+    if: always() && inputs.medir && needs.probar.result != 'cancelled'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

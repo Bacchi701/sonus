@@ -40,6 +40,7 @@ ps.GetProcessMemoryInfo.argtypes = [w.HANDLE, ctypes.c_void_p, w.DWORD]
 VENTANA, OCULTA = "Chincol.Ventana", "Chincol.Oculta"
 WM_CLOSE, WM_KEYDOWN, WM_CHAR, WM_MOUSEMOVE, WM_BANDEJA = 0x10, 0x100, 0x102, 0x200, 0x8002
 WM_CONTEXTMENU, WM_CANCELMODE = 0x7B, 0x1F
+WM_POWERBROADCAST, SUSPENDER, VOLVER = 0x218, 4, 18
 ABAJO, ARRIBA, DOBLE, RUEDA = 0x201, 0x202, 0x203, 0x20A
 RETORNO, ESCAPE = 0x0D, 0x1B
 
@@ -401,6 +402,64 @@ def con_windows():
     comprobar(True, f"la tecla retoma la canción ({m['pista']}, {m['posicion']} ms)")
     asentar(30)
     medir("iniciada en la bandeja, con música")
+    # Suspender el equipo, tal como lo avisa Windows a todos los programas.
+    oculta = u.FindWindowW(OCULTA, None)
+    u.SendMessageW(oculta, WM_POWERBROADCAST, SUSPENDER, 0)
+    esperar(lambda: control("motor")["estado"] == "paused", 2, "que se pause")
+    antes = control("motor")["posicion"]
+    u.SendMessageW(oculta, WM_POWERBROADCAST, VOLVER, 0)
+    time.sleep(1.5)
+    m = control("motor")
+    comprobar(m["estado"] == "paused" and m["posicion"] == antes, "al suspender se pausa, y al volver no parte sola")
+    tecla_multimedia()
+    esperar(lambda: control("motor")["estado"] == "playing", 5, "que siga la música")
+    m = control("motor")
+    comprobar(antes <= m["posicion"] < antes + 3000, f"sigue en el mismo punto ({antes} ms, ahora {m['posicion']} ms)")
+    cerrar()
+
+
+def con_celular():
+    """La cuenta suena en el celular: Chincol lo muestra, no se mete, y la trae cuando se lo piden."""
+    abrir()
+    esperar(lambda: control("motor")["conectado"], 30, "el motor")
+    time.sleep(1)
+    control("celular")
+    time.sleep(1.5)
+    foto("18-en-el-celular")
+    u.keybd_event(0xB2, 0, 0, 0)
+    u.keybd_event(0xB2, 0, 2, 0)
+    rueda(500, 60, -2)
+    time.sleep(1)
+    m = control("motor")
+    bien = m["estado"] == "playing" and not m["aqui"] and not m["molestias"]
+    comprobar(bien, f"lo que suena en el celular sigue igual (órdenes: {m['molestias']})")
+    antes = m["posicion"]
+    clic(203, 108, 0.1)
+    esperar(lambda: control("motor")["aqui"], 8, "que la música pase del celular")
+    time.sleep(1)
+    m = control("motor")
+    seguido = antes < m["posicion"] < antes + 8000
+    comprobar(m["estado"] == "playing" and seguido, f"la música pasa del celular sin volver a empezar ({m['posicion']} ms)")
+    foto("19-traida")
+    cerrar()
+
+
+def con_cortes():
+    """Se corta internet con música: la app lo dice, vuelve a intentarlo sola y sigue donde iba."""
+    abrir()
+    esperar(lambda: control("motor")["conectado"], 30, "el motor")
+    clic(203, 108, 0.1)
+    esperar(lambda: control("motor")["posicion"] > 6000, 20, "que suene un poco")
+    antes = control("motor")
+    control("internet?si=0")
+    esperar(lambda: not control("motor")["conectado"], 12, "que se apague el motor")
+    time.sleep(0.6)
+    foto("20-sin-internet")
+    control("internet?si=1")
+    esperar(lambda: control("motor")["estado"] == "playing", 25, "que vuelva la música")
+    m = control("motor")
+    bien = m["uri"] == antes["uri"] and abs(m["posicion"] - antes["posicion"]) < 5000
+    comprobar(bien, f"al volver internet sigue donde iba ({antes['posicion']} ms, ahora {m['posicion']} ms)")
     cerrar()
 
 
@@ -422,9 +481,9 @@ def borrar():
     clic(203, 108, 2.5)
     clic(314, 761, 1)
     clic(780, 712)
-    foto("18-confirmar")
+    foto("21-confirmar")
     clic(780, 712, 3)
-    foto("19-borrado")
+    foto("22-borrado")
     datos = CAPTURAS.parent / "datos"
     quedan = sorted(str(r.relative_to(datos)) for r in datos.rglob("*") if r.is_file())
     comprobar(quedan == ["ajustes.json"], f"al desconectar se borra todo (quedan {quedan})")
@@ -486,17 +545,17 @@ def de_verdad():
     ENTORNO = {c: v for c, v in antes.items() if not c.startswith("CHINCOL_")} | {"LOCALAPPDATA": str(perfil)}
     abrir(exe=A.publicada)
     time.sleep(1)
-    foto("20-instalar")
+    foto("23-instalar")
     escribir("clave-falsa-solo-para-probar")
     time.sleep(1.5)
-    foto("21-descargando")
+    foto("24-descargando")
     inicio = time.time()
     motor = lambda: [id_ for id_, _, exe, _ in procesos() if exe.lower() == "soloist.exe"]
     esperar(lambda: len(motor()) >= 2, 120, "el motor de verdad")
     print(f"motor instalado y encendido en {time.time() - inicio:.0f} s", flush=True)
     time.sleep(12)
-    foto("22-esperando")
-    ImageGrab.grab().save(CAPTURAS / "23-escritorio.png")
+    foto("25-esperando")
+    ImageGrab.grab().save(CAPTURAS / "26-escritorio.png")
     m = medir("motor real encendido, sin cuenta")
     comprobar(not ventanas_de(motor()), "el motor no abre ninguna ventana")
     comprobar(m["motor"] < 15, f"el motor en reposo ocupa {m['motor']} MB")
@@ -511,6 +570,8 @@ def de_verdad():
 PASOS = {
     "recorrido": recorrido,
     "inicio": con_windows,
+    "celular": con_celular,
+    "cortes": con_cortes,
     "lastre": con_lastre,
     "borrar": borrar,
     "real": de_verdad,
@@ -528,7 +589,7 @@ def main():
     p.add_argument("--tls", nargs=2, default=[])
     p.add_argument("--pausa", action="store_true")
     p.add_argument("--rapido", action="store_true")
-    p.add_argument("--pasos", default="recorrido,inicio,lastre,borrar")
+    p.add_argument("--pasos", default="recorrido,inicio,celular,cortes,lastre,borrar")
     A = p.parse_args()
     import ssl
 

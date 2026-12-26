@@ -439,6 +439,15 @@ unsafe extern "system" fn procesar(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRE
         WM_SETTINGCHANGE => {
             con(|a| a.acomodar());
         }
+        WM_POWERBROADCAST => {
+            match w as u32 {
+                PBT_APMSUSPEND => con(|a| a.app.suspender(reloj())),
+                PBT_APMRESUMEAUTOMATIC => con(|a| a.app.despertar(reloj())),
+                _ => return 1,
+            };
+            atender();
+            return 1;
+        }
         WM_ENDSESSION if w != 0 => {
             con(|a| {
                 a.app.despedida(reloj());

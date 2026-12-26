@@ -92,6 +92,35 @@ en una canción concreta.
 6. **El motor tiene un tope que Windows hace respetar.** Al llegar, Windows saca lo que lleva más tiempo sin
    usarse y la música no se entera.
 
+## Cuando algo no sale como se espera
+
+**La cuenta suena en otro dispositivo.** Soloist refleja lo que pasa en toda la cuenta: si suena el celular, dice
+«sonando» y aparte avisa que este equipo no es el activo. En ese estado cualquier orden le llegaría al celular,
+así que la app no manda ninguna, muestra «Suena en otro dispositivo» y lo cuenta como pausa: a los 10 minutos el
+motor se cierra igual. Al pulsar reproducir le pide a Soloist que tome la cuenta, y la música pasa tal como va.
+El volumen que se elija mientras tanto queda guardado hasta ese momento.
+
+**No se puede entrar a Spotify.** El WebSocket de Soloist solo dice que está fuera de la cuenta. El motivo queda en su
+registro, que la app lee cada 4 segundos hasta que entra:
+
+- Si no pudo conectarse, Soloist no lo vuelve a intentar. La app lo reinicia a los 5, 10, 20, 40 y 60 segundos, y
+  después cada minuto. A los 10 minutos se detiene y lo dice. En la bandeja y sin música pendiente no insiste.
+- Si ya no tiene ninguna cuenta guardada, pide emparejar otra vez.
+- Si lo rechazan mientras se empareja, casi siempre es porque la clave es de otra cuenta, y lo dice.
+
+**La canción pedida no es la que suena.** Soloist a veces abre una lista por la primera canción, o no logra abrir
+«Canciones que te gustan». La app vigila qué empieza a sonar y prueba de tres maneras: la lista, las canciones
+sueltas y solo esa canción.
+
+**El motor se pega.** Si una canción no carga en 25 segundos, o debió terminar hace 10, la app le pregunta al motor
+cómo va y mira su registro, donde anota el avance cada 10 segundos. Si avanza, lo que estaba corrido era la aguja y
+solo la corrige. Si no, lo reinicia y retoma donde se quedó. Si se pega de nuevo en la misma canción, la salta.
+
+**El equipo se suspende.** Windows lo avisa un par de segundos antes: la música se pausa, para que no parta sola al
+abrir el computador, y el tiempo dormido no mueve la aguja. En los portátiles con suspensión moderna Windows solo
+avisa a quien se lo pide. La app no lo pide, porque ahí el aviso podría llegar también cuando solo se apaga la
+pantalla, y cortaría la música sin razón.
+
 ## Seguridad
 
 | Qué podría pasar | Qué lo impide |
