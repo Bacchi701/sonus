@@ -93,7 +93,7 @@ impl Distribucion {
         let mut d = if ancha { Self::banda_ancha(m, an) } else { Self::banda_angosta(m, an) };
         d.ancha = ancha;
 
-        let y = if ancha { 190 } else { 180 };
+        let y = if ancha { 198 } else { 180 };
         d.banda = Rect::nuevo(0, 0, m.an, m.p(y));
         let alto = (al - y).max(0);
         let hasta_abajo = |r: Rect| Rect { al: (m.al - r.y).max(0), ..r };
@@ -168,12 +168,12 @@ impl Distribucion {
 
     fn banda_ancha(m: Medidas, an: i32) -> Self {
         let borde = 20;
-        let caratula = 104;
+        let caratula = 112;
         let x = borde + caratula + 18;
         let lateral = 190;
         let derecha = an - borde;
         let textos = derecha - lateral - 16 - x;
-        let y = 86;
+        let y = 90;
         Self {
             caratula: m.r(borde, 16, caratula, caratula),
             titulo: m.r(x, 11, textos, 32),
@@ -189,9 +189,9 @@ impl Distribucion {
             spotify: m.r(derecha - 36 + 6, 14, 36, 36),
             altavoz: m.r(derecha - 176, y, 36, 36),
             volumen: m.r(derecha - 136, y, 136, 36),
-            dial: m.r(borde + 58, 130, an - 2 * (borde + 58), 54),
-            transcurrido: m.r(borde, 155, 50, 22),
-            total: m.r(derecha - 50, 155, 50, 22),
+            dial: m.r(borde + 58, 138, an - 2 * (borde + 58), 54),
+            transcurrido: m.r(borde, 163, 50, 22),
+            total: m.r(derecha - 50, 163, 50, 22),
             ..Self::vacia(m)
         }
     }
@@ -294,7 +294,8 @@ mod pruebas {
             }
             assert_eq!(fondo, d.m.an, "{:?}", d.m);
             if d.biblioteca.is_some() {
-                assert!(d.estante.al >= d.m.p(145), "{:?} {:?}", d.m, d.estante);
+                // Dos filas y media: la que asoma avisa que hay más.
+                assert!(d.estante.al >= d.m.p(140), "{:?} {:?}", d.m, d.estante);
                 assert!(d.estante.abajo() <= d.pie.y + 1);
             }
         }

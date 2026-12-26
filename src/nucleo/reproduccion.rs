@@ -55,6 +55,8 @@ pub struct Reproduccion {
     pub volumen: u8,
     pub opciones: Opciones,
     pub calidad: Calidad,
+    /// La canción a la vista es la última que sonó, pero el motor no la tiene cargada.
+    recordada: bool,
     marcha: Marcha,
     posicion_ms: u32,
     posicion_mono: u64,
@@ -74,6 +76,11 @@ impl Reproduccion {
     /// Hay música sonando o a punto de sonar.
     pub fn en_marcha(&self) -> bool {
         matches!(self.marcha, Marcha::Sonando | Marcha::Cargando)
+    }
+
+    /// El motor tiene la canción a la vista y puede seguirla.
+    pub fn cargada(&self) -> bool {
+        self.activo && !self.recordada && !self.pista.vacia()
     }
 
     fn fijar_posicion(&mut self, posicion_ms: u32, mono: u64, velocidad: f32) {
@@ -113,8 +120,11 @@ impl Reproduccion {
         true
     }
 
+    /// Una pista vacía significa que el motor no tiene nada: recién encendido, o al terminar todo. Se
+    /// deja a la vista la última, lista para retomarla.
     fn cambiar_pista(&mut self, pista: Entidad, ahora: u64) -> bool {
-        if pista == self.pista {
+        self.recordada = pista.vacia();
+        if self.recordada || pista == self.pista {
             return false;
         }
         if pista.uri != self.pista.uri {
@@ -151,6 +161,9 @@ impl Reproduccion {
                     cambios = cambios | Cambios::VOLUMEN.si(v != self.volumen);
                     self.volumen = v;
                 }
+                if self.recordada {
+                    return cambios;
+                }
                 let distintas = foto.opciones != self.opciones || foto.calidad != self.calidad;
                 cambios = cambios | Cambios::OPCIONES.si(distintas);
                 self.opciones = foto.opciones;
@@ -171,6 +184,9 @@ impl Reproduccion {
                 self.activo = activo;
                 Cambios::SESION.si(cambio)
             }
+            // Sin canción cargada, lo demás tampoco dice nada y taparía lo que se recuerda.
+            Suceso::Contexto(c) if self.recordada && c.vacia() => Cambios::default(),
+            Suceso::Opciones(_) | Suceso::Posicion(_) if self.recordada => Cambios::default(),
             Suceso::Contexto(c) => {
                 self.contexto = Referencia { uri: c.uri, nombre: c.nombre };
                 Cambios::PISTA
@@ -194,6 +210,7 @@ impl Reproduccion {
         self.cambiar_marcha(Marcha::Detenida, ahora);
         self.conectado = false;
         self.activo = false;
+        self.recordada = true;
     }
 
     /// El motor recién parte: la cuenta para apagarlo empieza ahora.
@@ -244,6 +261,7 @@ impl Reproduccion {
         self.pista = retorno.pista.clone();
         self.contexto = retorno.contexto.clone();
         self.opciones = retorno.opciones;
+        self.recordada = true;
         self.fijar_posicion(retorno.posicion_ms, ahora, 0.0);
     }
 }
@@ -452,6 +470,38 @@ mod pruebas {
         nueva.recordar(&leido, 100);
         assert_eq!(nueva.posicion(9000), 12_100);
         assert!(!nueva.en_marcha());
+    }
+
+    #[test]
+    fn un_motor_recien_encendido_no_borra_lo_recordado() {
+        let mut r = Reproduccion::nueva(40, 0);
+        let recordado = Retorno {
+            pista: pista("a", 200_000),
+            contexto: Referencia { uri: "spotify:playlist:p".into(), nombre: "Mi lista".into() },
+            posicion_ms: 90_000,
+            opciones: Opciones { aleatorio: true, repetir: Repetir::Lista },
+        };
+        r.recordar(&recordado, 0);
+        let vacia = Foto { marcha: Marcha::Detenida, volumen: Some(25), ..Default::default() };
+        r.aplicar(Suceso::Foto(Box::new(vacia)), reloj(1000));
+        r.aplicar(Suceso::Contexto(Box::default()), reloj(1000));
+        r.aplicar(Suceso::Opciones(Opciones::default()), reloj(1000));
+        r.aplicar(Suceso::Posicion(Ancla::default()), reloj(1000));
+        assert_eq!(r.retorno(2000), Some(recordado));
+        assert_eq!(r.volumen, 25);
+        assert!(r.conectado && !r.cargada(), "para seguir hay que volver a pedirla");
+    }
+
+    #[test]
+    fn al_terminar_la_lista_queda_la_ultima_a_la_vista() {
+        let mut r = sonando();
+        assert!(r.cargada());
+        r.aplicar(Suceso::Pista(Box::default()), reloj(191_000));
+        r.aplicar(Suceso::Marcha(Marcha::Detenida), reloj(191_000));
+        assert_eq!(r.pista.uri, "a");
+        assert!(!r.cargada() && !r.en_marcha());
+        r.aplicar(Suceso::Pista(Box::new(pista("b", 100_000))), reloj(200_000));
+        assert!(r.cargada());
     }
 
     #[test]

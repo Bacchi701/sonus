@@ -114,6 +114,11 @@ impl App {
         }
     }
 
+    /// El motor tiene una canción cargada y acepta órdenes sobre ella.
+    fn con_cancion(&self) -> bool {
+        self.motor == EstadoMotor::Listo && self.rep.cargada()
+    }
+
     // ---- Controles --------------------------------------------------------------------------
 
     pub(super) fn alternar(&mut self, reloj: Reloj) {
@@ -123,7 +128,7 @@ impl App {
             self.ordenar(Orden::Pausar);
         } else if self.rep.en_marcha() {
             self.ordenar(Orden::Pausar);
-        } else if self.motor == EstadoMotor::Listo && self.rep.activo && !self.rep.pista.vacia() {
+        } else if self.con_cancion() {
             self.ordenar(Orden::Seguir);
         } else {
             self.retomar(reloj);
@@ -138,7 +143,7 @@ impl App {
     }
 
     pub(super) fn saltar(&mut self, orden: Orden, reloj: Reloj) {
-        if self.motor == EstadoMotor::Listo && self.rep.activo {
+        if self.con_cancion() {
             self.ordenar(orden);
         } else if !self.esperando() {
             // Sin motor no hay lista que recorrer: primero se retoma donde quedó.
@@ -165,7 +170,7 @@ impl App {
 
     pub(super) fn cambiar_aleatorio(&mut self) {
         let nuevo = !self.rep.opciones.aleatorio;
-        if self.motor == EstadoMotor::Listo && self.rep.activo {
+        if self.con_cancion() {
             self.ordenar(Orden::Aleatorio(nuevo));
         } else {
             self.rep.opciones.aleatorio = nuevo;
@@ -175,7 +180,7 @@ impl App {
 
     pub(super) fn cambiar_repetir(&mut self) {
         let nuevo: Repetir = self.rep.opciones.repetir.siguiente();
-        if self.motor == EstadoMotor::Listo && self.rep.activo {
+        if self.con_cancion() {
             self.ordenar(Orden::Repetir(nuevo));
         } else {
             self.rep.opciones.repetir = nuevo;
@@ -207,7 +212,7 @@ impl App {
     }
 
     pub(super) fn ir_a(&mut self, ms: u32, reloj: Reloj) {
-        if self.motor == EstadoMotor::Listo && self.rep.activo && self.pedido.is_none() {
+        if self.con_cancion() && self.pedido.is_none() {
             self.ordenar(Orden::Ir(ms));
             self.rep.adelantar_posicion(ms, reloj.mono);
         } else if !self.rep.pista.vacia() && self.pedido.is_none() {
