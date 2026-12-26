@@ -201,16 +201,22 @@ impl Obra<'_> {
         self.zona(boton, Accion::Ajustes);
         self.nombrar(boton, Accion::Ajustes, "Ajustes");
 
+        let zona =
+            Rect::nuevo(r.x + self.p(14), r.y + self.p(1), boton.x - r.x - self.p(18), r.al - self.p(1));
         let ahora = self.app.ajustes.consumo.ahora;
         let texto = if ahora.app == 0 {
             "Midiendo memoria…".to_string()
         } else if ahora.motor == 0 {
             format!("{} en memoria", tiempo::megas(ahora.app))
         } else {
-            format!("{} en memoria, {} la app", tiempo::megas(ahora.total()), tiempo::megas(ahora.app))
+            let (total, app) = (tiempo::megas(ahora.total()), tiempo::megas(ahora.app));
+            let completo = format!("{total} en memoria, {app} la app");
+            if self.ancho(&completo, Fuente::Menuda) <= zona.an {
+                completo
+            } else {
+                format!("{total}, {app} la app")
+            }
         };
-        let zona =
-            Rect::nuevo(r.x + self.p(14), r.y + self.p(1), boton.x - r.x - self.p(18), r.al - self.p(1));
         let encima = self.encima(Accion::Consumo) || self.app.panel.destino == Destino::Consumo;
         let color = if encima { self.t.texto } else { self.t.suave };
         self.texto(zona, &texto, Fuente::Menuda, color, Lado::Izquierda);

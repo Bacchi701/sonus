@@ -3,6 +3,7 @@
 use super::*;
 use crate::nucleo::ajustes::Ajustes;
 use crate::nucleo::app::{AvisoMotor, BotonAsistente, EstadoMotor};
+use crate::nucleo::consumo::Medicion;
 use crate::nucleo::distribucion::Columna;
 use crate::nucleo::escena::MedidorSimple;
 use crate::nucleo::soloist::{Ancla, Entidad, Foto, Marcha, Suceso};
@@ -153,6 +154,26 @@ fn los_botones_de_la_lista_no_quedan_cortados() {
             let r = e.zonas.iter().find(|z| z.accion == accion).expect("falta un botón").r;
             assert!(r.an >= m.p(36) && r.al == m.p(36), "{accion:?} cortado en {m:?}: {r:?}");
         }
+    }
+}
+
+#[test]
+fn la_cifra_de_memoria_se_lee_completa() {
+    for m in tamanos() {
+        let mut app = preparada(m);
+        app.ajustes.consumo.ahora = Medicion { app: 14 << 20, motor: 56 << 20, cuando: 0 };
+        let e = ver(&app);
+        let (r, texto, fuente) = e
+            .trazadas
+            .iter()
+            .find_map(|t| match t {
+                Trazada::Texto { r, texto, fuente, .. } if texto.ends_with("la app") => {
+                    Some((r, texto, *fuente))
+                }
+                _ => None,
+            })
+            .expect("no está la cifra");
+        assert!(MedidorSimple(m.escala).ancho(texto, fuente) <= r.an, "«{texto}» cortado en {m:?}");
     }
 }
 

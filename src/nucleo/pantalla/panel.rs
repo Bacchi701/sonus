@@ -371,7 +371,7 @@ impl Obra<'_> {
         if tope > 40 {
             self.texto(rotulo, &format!("máximo {tope}"), Fuente::Menuda, self.t.suave, Lado::Centro);
         } else {
-            let al_lado = Rect::nuevo(x + self.p(8), base - self.p(20), self.p(120), self.p(18));
+            let al_lado = Rect::nuevo(x + self.p(7), base - self.p(28), self.p(120), self.p(18));
             self.texto(al_lado, &format!("máximo {tope}"), Fuente::Menuda, self.t.suave, Lado::Izquierda);
         }
         self.texto(self.linea(r, 72, 20), &leyenda, Fuente::Menuda, self.t.suave, Lado::Izquierda);
