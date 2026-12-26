@@ -5,6 +5,7 @@ edition = "2024"
 rust-version = "1.90"
 description = "Reproductor ligero de Spotify para Windows, de uso personal"
 publish = false
+build = "build.rs"
 
 [lib]
 name = "chincol"

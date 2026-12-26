@@ -1,0 +1,81 @@
+# Compila Chincol en un Windows real, corre todas las pruebas, lo usa con un Spotify de mentira y mide
+# la RAM. Se lanza a mano: en un repositorio privado los minutos de Windows cuentan doble.
+name: Probar
+
+on:
+  workflow_dispatch:
+    inputs:
+      pausa:
+        description: Esperar los 10 minutos en pausa para medir el tercer caso
+        type: boolean
+        default: false
+      real:
+        description: Descargar y encender el motor de Spotify, sin cuenta
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  probar:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      CARGO_TERM_COLOR: never
+      OBJETIVO: x86_64-pc-windows-msvc
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Herramientas
+        shell: pwsh
+        run: |
+          rustc --version
+          python --version
+          python -m pip install --quiet --disable-pip-version-check pillow
+          (Get-CimInstance Win32_OperatingSystem | Select-Object Caption, BuildNumber | Out-String).Trim()
+
+      - name: Compilar lo que se publica
+        run: cargo build --release --locked --target $env:OBJETIVO --bin Chincol
+
+      - name: Compilar la versión de pruebas
+        run: cargo build --release --locked --target $env:OBJETIVO --target-dir target/simulacion --features simulacion --bin Chincol --example soloist_simulado
+
+      - name: Pruebas automáticas
+        run: cargo test --locked --target $env:OBJETIVO --lib
+
+      - name: Usar la app y medirla
+        shell: pwsh
+        run: |
+          try { Set-DisplayResolution -Width 1600 -Height 900 -Force } catch { "resolución: $_" }
+          $openssl = 'C:\Program Files\Git\usr\bin\openssl.exe'
+          & $openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 2 -subj '/CN=127.0.0.1' `
+            -addext 'subjectAltName=IP:127.0.0.1' -keyout clave.pem -out cert.pem 2>$null
+          Import-Certificate -FilePath cert.pem -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
+          $r = "target\simulacion\$env:OBJETIVO\release"
+          $pasos = if ('${{ inputs.real }}' -eq 'true') { 'recorrido,lastre,real' } else { 'recorrido,lastre' }
+          $pausa = if ('${{ inputs.pausa }}' -eq 'true') { '--pausa' } else { @() }
+          python -X utf8 herramientas/medir.py --app "$r\Chincol.exe" --motor "$r\examples\soloist_simulado.exe" `
+            --tls cert.pem clave.pem --salida medicion --pasos $pasos $pausa
+          exit $LASTEXITCODE
+
+      - name: Ejecutable
+        if: always()
+        shell: pwsh
+        run: |
+          $exe = "target\$env:OBJETIVO\release\Chincol.exe"
+          Get-Item $exe | Select-Object Length, @{n='Version';e={$_.VersionInfo.FileVersion}} | Format-List
+          (Get-FileHash $exe).Hash
+          Copy-Item $exe medicion\Chincol.exe
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: medicion
+          retention-days: 7
+          path: |
+            medicion/Chincol.exe
+            medicion/resultados.json
+            medicion/capturas

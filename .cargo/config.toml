@@ -1,0 +1,11 @@
+# Compilación con las herramientas de Microsoft, la que se publica.
+[target.x86_64-pc-windows-msvc]
+rustflags = [
+    # Un solo archivo que no necesita instalar nada más.
+    "-Ctarget-feature=+crt-static",
+    # Medidas de Windows contra código que intente desviar la ejecución.
+    "-Ccontrol-flow-guard=checks",
+    "-Clink-arg=/CETCOMPAT",
+    # Las bibliotecas se buscan solo en la carpeta de Windows, nunca junto al ejecutable.
+    "-Clink-arg=/DEPENDENTLOADFLAG:0x800",
+]

@@ -11,3 +11,7 @@ soloist*.zip
 *.token
 ajustes.json
 datos/
+
+# Resultados de las pruebas
+/medicion/
+__pycache__/
