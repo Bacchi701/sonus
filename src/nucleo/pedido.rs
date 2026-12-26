@@ -4,7 +4,7 @@
 //! cargar «Canciones que te gustan». Un pedido vigila qué empieza a sonar y, si no es lo pedido,
 //! prueba de otra manera: primero la lista, después las canciones sueltas, y al final solo esa.
 
-use super::rutas::Que;
+use super::rutas::{Desde, Que};
 use super::soloist::Marcha;
 
 /// Tiempo para que el motor empiece con la canción correcta.
@@ -44,6 +44,8 @@ pub struct Pedido {
     /// esto parecería que suena algo que no se pidió.
     pub titulo: String,
     pub contexto: Option<String>,
+    /// Si no se eligió canción, por cuál empezar.
+    pub posicion_en_lista: Option<u32>,
     /// La canción elegida y las que siguen, tal como estaban en pantalla.
     pub sueltas: Vec<String>,
     pub posicion_ms: u32,
@@ -60,7 +62,16 @@ impl Pedido {
         } else {
             Via::Directa
         };
-        Self { pista, titulo: String::new(), contexto, sueltas, posicion_ms, via, enviado: None }
+        Self {
+            pista,
+            titulo: String::new(),
+            contexto,
+            posicion_en_lista: None,
+            sueltas,
+            posicion_ms,
+            via,
+            enviado: None,
+        }
     }
 
     pub fn con_titulo(mut self, titulo: &str) -> Self {
@@ -75,8 +86,13 @@ impl Pedido {
     /// Qué hay que hacer ahora para cumplirlo.
     pub fn accion(&self) -> Accion {
         match (self.via, &self.contexto, &self.pista) {
-            (Via::Lista, Some(uri), desde) => {
-                Accion::WebApi(Que::Contexto { uri: uri.clone(), desde: desde.clone() })
+            (Via::Lista, Some(uri), pista) => {
+                let desde = match (pista, self.posicion_en_lista) {
+                    (Some(pista), _) => Desde::Pista(pista.clone()),
+                    (None, Some(n)) => Desde::Posicion(n),
+                    (None, None) => Desde::Comienzo,
+                };
+                Accion::WebApi(Que::Contexto { uri: uri.clone(), desde })
             }
             (Via::Sueltas, _, _) if !self.sueltas.is_empty() => Accion::WebApi(Que::Sueltas(self.sueltas.clone())),
             (_, _, Some(pista)) => Accion::Motor(pista.clone()),
@@ -137,7 +153,7 @@ mod pruebas {
     #[test]
     fn si_suena_la_pedida_termina() {
         let mut p = pedido();
-        assert_eq!(p.accion(), Accion::WebApi(Que::Contexto { uri: "lista".into(), desde: Some("c".into()) }));
+        assert_eq!(p.accion(), Accion::WebApi(Que::Contexto { uri: "lista".into(), desde: Desde::Pista("c".into()) }));
         assert_eq!(p.revisar("x", "", Marcha::Sonando, 0), Veredicto::Esperar, "todavía no se envió");
         p.enviado(1000);
         assert_eq!(p.revisar("vieja", "", Marcha::Sonando, 1500), Veredicto::Esperar);

@@ -1,0 +1,777 @@
+//! Estado de la app y las decisiones que toma.
+//!
+//! Aquí no se toca Windows ni la red: cada suceso cambia el estado y deja anotados efectos, que la
+//! plataforma ejecuta después. Así todo el comportamiento se puede probar sin abrir una ventana.
+
+pub mod entrada;
+pub mod navegar;
+#[cfg(test)]
+mod pruebas;
+pub mod sonido;
+
+use std::cell::Cell;
+
+use super::ajustes::Ajustes;
+use super::api::{Asunto, FallaApi, Grupo};
+use super::biblioteca::{Biblioteca, Seccion};
+use super::caratulas::Caratulas;
+use super::consumo::{Medicion, Situacion};
+use super::distribucion::{Columna, Distribucion, Medidas};
+use super::panel::{Ajuste, Contenido, Destino, Panel};
+use super::pedido::Pedido;
+use super::reproduccion::{Reloj, Reproduccion};
+use super::rutas::Peticion;
+use super::soloist::{Entidad, Opciones, Orden, Suceso};
+use super::uri::Uri;
+
+/// Dirección a la que vuelve el navegador después de dar permiso. Hay que registrarla tal cual.
+pub const RETORNO_LOCAL: &str = "http://127.0.0.1:8898/chincol";
+/// Nombre con que aparece en la lista de dispositivos de Spotify.
+pub const NOMBRE: &str = "Chincol";
+
+/// Pasado este tiempo la versión del motor se renueva sola; a los 90 días deja de funcionar.
+const MOTOR_VIEJO_S: i64 = 60 * 86_400;
+const ESPERA_BUSQUEDA_MS: u64 = 350;
+const ESPERA_CARGA_MS: u64 = 120;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EstadoMotor {
+    SinInstalar,
+    Instalando { hecho: u32, total: u32 },
+    Apagado,
+    Arrancando,
+    SinEmparejar,
+    Listo,
+    Falla(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sesion {
+    SinEntrar,
+    /// Se abrió el navegador y se espera la respuesta.
+    Entrando,
+    Lista,
+    Vencida,
+}
+
+/// Campo de texto que se está mostrando.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cual {
+    Buscador,
+    IdCliente,
+    Clave,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PedidoMotor {
+    Instalar,
+    GuardarClave(String),
+    Encender { volumen: u8, igualar: bool },
+    Apagar,
+    Enviar(Orden),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum AvisoMotor {
+    Avance { hecho: u32, total: u32 },
+    Instalado { fecha: i64 },
+    ClaveGuardada,
+    Suceso(Suceso),
+    /// Terminó sin que se lo pidieran.
+    Cayo,
+    /// Esta versión ya no sirve.
+    Vencido,
+    Fallo(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AvisoSesion {
+    Lista,
+    Cancelada,
+    Fallo(String),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Efecto {
+    Api(Asunto, Peticion),
+    Motor(PedidoMotor),
+    IniciarSesion(String),
+    CancelarSesion,
+    /// Borra permiso, clave, copias y ajustes.
+    Desconectar,
+    LeerEstante(Seccion),
+    GuardarEstante(Seccion, String),
+    GuardarAjustes,
+    Navegar(String),
+    Copiar(String),
+    Menu(Vec<Opcion>),
+    /// Deja el foco en el buscador y selecciona su texto.
+    EnfocarCampo,
+    /// Devuelve el foco del teclado a la ventana.
+    SoltarCampo,
+    EscribirCampo(String),
+    InicioConWindows(bool),
+    TeclasMultimedia(bool),
+    Medir,
+    /// Devuelve a Windows la memoria que no se está usando.
+    Adelgazar,
+    Bandeja,
+    CerrarVentana,
+    Salir,
+}
+
+/// Algo que se puede pedir desde un menú, una tecla multimedia o la bandeja.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Comando {
+    Alternar,
+    Detener,
+    Siguiente,
+    Anterior,
+    AbrirVentana,
+    InicioConWindows,
+    Salir,
+    ReproducirObjetivo,
+    AbrirObjetivo,
+    Encolar,
+    Guardar(bool),
+    IrAlbum,
+    IrArtista,
+    AbrirEnSpotify,
+    CopiarEnlace,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Opcion {
+    Comando { comando: Comando, texto: String, activa: bool, marcada: bool },
+    Separador,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BotonAsistente {
+    AbrirPanelSpotify,
+    CopiarRetorno,
+    Entrar,
+    CancelarEntrada,
+    SinBiblioteca,
+    CrearClave,
+    Instalar,
+    CambiarClave,
+    Terminar,
+}
+
+/// Lo que hay bajo el puntero.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Accion {
+    Alternar,
+    Siguiente,
+    Anterior,
+    Aleatorio,
+    Repetir,
+    GuardarActual,
+    VerCola,
+    EnSpotify,
+    Silencio,
+    Volumen,
+    Dial,
+    VerAlbum,
+    VerArtista,
+    VerContexto,
+    Pestana(Seccion),
+    FilaBiblioteca(usize),
+    BarraBiblioteca,
+    Consumo,
+    Ajustes,
+    VolverAEntrar,
+    Fila(usize),
+    ReproducirFila(usize),
+    BarraPanel,
+    ReproducirTodo,
+    TodoAleatorio,
+    PanelEnSpotify,
+    Atras,
+    LimpiarBusqueda,
+    Reintentar,
+    Asistente(BotonAsistente),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Arrastre {
+    /// Posición a la que iría la aguja al soltar.
+    Dial(u32),
+    Volumen,
+    /// Distancia entre el puntero y el borde de la barra.
+    BarraBiblioteca(i32),
+    BarraPanel(i32),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Foco {
+    Biblioteca,
+    #[default]
+    Panel,
+}
+
+/// Mensaje breve al pie de la ventana.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Anuncio {
+    pub texto: String,
+    hasta: u64,
+}
+
+/// Partes de la ventana que hay que volver a dibujar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Sucio(pub u8);
+
+impl Sucio {
+    /// Solo la aguja y el tiempo.
+    pub const DIAL: Self = Self(1);
+    pub const BANDA: Self = Self(2);
+    pub const BIBLIOTECA: Self = Self(4);
+    pub const PANEL: Self = Self(8);
+    pub const TODO: Self = Self(15);
+
+    pub fn tiene(self, otro: Self) -> bool {
+        self.0 & otro.0 != 0
+    }
+}
+
+/// A qué se refiere el menú contextual abierto.
+#[derive(Debug, Clone, PartialEq)]
+struct Objetivo {
+    uri: Uri,
+    titulo: String,
+    album: Option<Uri>,
+    artista: Option<Uri>,
+    accion: Accion,
+}
+
+pub struct App {
+    pub ajustes: Ajustes,
+    pub rep: Reproduccion,
+    pub motor: EstadoMotor,
+    pub tiene_clave: bool,
+    pub sesion: Sesion,
+    pub biblioteca: Biblioteca,
+    pub panel: Panel,
+    pub columna: Columna,
+    pub caratulas: Caratulas,
+    /// `Some` mientras hay ventana.
+    pub medidas: Option<Medidas>,
+    pub encima: Option<Accion>,
+    /// Posición del puntero, para mostrar el tiempo sobre el dial.
+    pub puntero: (i32, i32),
+    pub arrastre: Option<Arrastre>,
+    pub foco: Foco,
+    /// Muestra el contorno de la fila elegida solo si se está usando el teclado.
+    pub con_teclado: bool,
+    pub anuncio: Option<Anuncio>,
+    /// Si lo que suena está en «Canciones que te gustan». `None` mientras no se sabe.
+    pub guardada: Option<(Uri, bool)>,
+    pub inicio_con_windows: bool,
+    /// Canción que se pidió y todavía no empieza.
+    anticipo: Option<Entidad>,
+    pedido: Option<Pedido>,
+    opciones_pedidas: Option<Opciones>,
+    volumen_previo: u8,
+    dispositivo: Option<String>,
+    /// El dispositivo se buscó para el pedido actual, así que un 404 no es culpa suya.
+    dispositivo_confirmado: bool,
+    intentos_dispositivo: u8,
+    dispositivo_en: Option<u64>,
+    arranque: u64,
+    instalado: Option<u64>,
+    rueda_volumen: f32,
+    /// Alto del asistente, que depende de cómo se parte el texto. Lo anota quien lo dibuja.
+    pub alto_asistente: Cell<i32>,
+    encender_al_instalar: bool,
+    clave_por_guardar: Option<String>,
+    texto_id: String,
+    texto_clave: String,
+    historial: Vec<Panel>,
+    objetivo: Option<Objetivo>,
+    vuelta: u32,
+    caidas: Vec<u64>,
+    sospecha: Option<u64>,
+    busqueda_en: Option<u64>,
+    cargar_en: Option<u64>,
+    medir_en: Option<u64>,
+    adelgazar_en: Option<u64>,
+    efectos: Vec<Efecto>,
+    sucio: Sucio,
+}
+
+impl App {
+    pub fn nueva(ajustes: Ajustes, tiene_clave: bool, tiene_permiso: bool, reloj: Reloj) -> Self {
+        let mut rep = Reproduccion::nueva(ajustes.volumen, reloj.mono);
+        if let Some(retorno) = &ajustes.retorno {
+            rep.recordar(retorno, reloj.mono);
+        }
+        let motor = if ajustes.motor_fecha > 0 { EstadoMotor::Apagado } else { EstadoMotor::SinInstalar };
+        let sesion = if tiene_permiso && !ajustes.id_cliente.is_empty() { Sesion::Lista } else { Sesion::SinEntrar };
+        Self {
+            rep,
+            motor,
+            tiene_clave,
+            sesion,
+            biblioteca: Biblioteca::default(),
+            panel: Panel::nuevo(Destino::leer(&ajustes.destino), 0),
+            columna: Columna::default(),
+            caratulas: Caratulas::default(),
+            medidas: None,
+            encima: None,
+            puntero: (-1, -1),
+            arrastre: None,
+            foco: Foco::default(),
+            con_teclado: false,
+            anuncio: None,
+            guardada: None,
+            inicio_con_windows: false,
+            anticipo: None,
+            pedido: None,
+            opciones_pedidas: None,
+            volumen_previo: ajustes.volumen,
+            dispositivo: None,
+            dispositivo_confirmado: false,
+            intentos_dispositivo: 0,
+            dispositivo_en: None,
+            arranque: 0,
+            instalado: None,
+            rueda_volumen: 0.0,
+            alto_asistente: Cell::new(0),
+            encender_al_instalar: false,
+            clave_por_guardar: None,
+            texto_id: String::new(),
+            texto_clave: String::new(),
+            historial: Vec::new(),
+            objetivo: None,
+            vuelta: 0,
+            caidas: Vec::new(),
+            sospecha: None,
+            busqueda_en: None,
+            cargar_en: None,
+            medir_en: None,
+            adelgazar_en: None,
+            efectos: Vec::new(),
+            sucio: Sucio::default(),
+            ajustes,
+        }
+    }
+
+    /// Efectos pendientes, en orden.
+    pub fn efectos(&mut self) -> Vec<Efecto> {
+        std::mem::take(&mut self.efectos)
+    }
+
+    pub fn por_dibujar(&mut self) -> Sucio {
+        std::mem::take(&mut self.sucio)
+    }
+
+    fn efecto(&mut self, e: Efecto) {
+        self.efectos.push(e);
+    }
+
+    fn ensuciar(&mut self, parte: Sucio) {
+        self.sucio.0 |= parte.0;
+    }
+
+    pub fn anunciar(&mut self, texto: impl Into<String>, reloj: Reloj) {
+        let texto = texto.into();
+        // Más tiempo cuanto más hay que leer.
+        let hasta = reloj.mono + 2500 + texto.chars().count() as u64 * 55;
+        self.anuncio = Some(Anuncio { texto, hasta });
+        self.ensuciar(Sucio::TODO);
+    }
+
+    /// Falta algún paso que solo puede hacer la persona.
+    pub fn sin_preparar(&self) -> bool {
+        self.falta_biblioteca() || self.falta_motor() || !self.ajustes.emparejado
+    }
+
+    pub fn falta_biblioteca(&self) -> bool {
+        self.ajustes.con_biblioteca && matches!(self.sesion, Sesion::SinEntrar | Sesion::Entrando)
+    }
+
+    pub fn falta_motor(&self) -> bool {
+        self.ajustes.motor_fecha == 0 || !self.tiene_clave
+    }
+
+    /// El asistente ocupa la ventana completa.
+    pub fn en_asistente(&self) -> bool {
+        self.panel.destino == Destino::Asistente
+    }
+
+    pub fn distribucion(&self) -> Option<Distribucion> {
+        let buscando = self.panel.destino == Destino::Busqueda;
+        Some(Distribucion::nueva(self.medidas?, self.columna, self.en_asistente(), buscando))
+    }
+
+    /// Lo que se muestra como canción actual: la que se acaba de pedir, o la que suena.
+    pub fn a_la_vista(&self) -> &Entidad {
+        self.anticipo.as_ref().unwrap_or(&self.rep.pista)
+    }
+
+    /// Hay una canción pedida que todavía no empieza.
+    pub fn esperando(&self) -> bool {
+        self.pedido.is_some()
+    }
+
+    /// Texto que aparece al pasar por el icono de la bandeja.
+    pub fn leyenda(&self) -> String {
+        let pista = self.a_la_vista();
+        if pista.vacia() {
+            return NOMBRE.into();
+        }
+        let marcha = if self.rep.en_marcha() || self.esperando() { "" } else { "En pausa: " };
+        format!("{marcha}{}\n{}", pista.nombre, pista.autores_en_linea())
+    }
+
+    fn pedir(&mut self, asunto: Asunto, peticion: Peticion) {
+        self.efecto(Efecto::Api(asunto, peticion));
+    }
+
+    // ---- Ventana ----------------------------------------------------------------------------
+
+    pub fn abrir_ventana(&mut self, medidas: Medidas, reloj: Reloj) {
+        self.medidas = Some(medidas);
+        for s in Seccion::TODAS {
+            self.efecto(Efecto::LeerEstante(s));
+        }
+        let destino = if self.sin_preparar() { Destino::Asistente } else { Destino::leer(&self.ajustes.destino) };
+        self.columna = Columna::Biblioteca;
+        self.mostrar(Panel::nuevo(destino, 0), reloj);
+        self.columna = if destino == Destino::Asistente { Columna::Panel } else { Columna::Biblioteca };
+        self.poner_al_dia(self.biblioteca.seccion, false, reloj);
+        self.revisar_guardada();
+        // El motor parte junto con la ventana para que la primera canción no tarde.
+        if !self.falta_motor() && self.motor == EstadoMotor::Apagado {
+            self.encender(reloj);
+        }
+        self.medir_en = Some(reloj.mono + 3000);
+        self.adelgazar_en = Some(reloj.mono + 8000);
+        self.ensuciar(Sucio::TODO);
+    }
+
+    pub fn redimensionar(&mut self, medidas: Medidas, reloj: Reloj) {
+        if self.medidas == Some(medidas) {
+            return;
+        }
+        // Si cambia la escala, la fila que estaba arriba sigue arriba.
+        let fila = self.medidas.map(|m| self.panel.en(self.panel.desplazamiento, &m));
+        let otra_escala = self.medidas.is_some_and(|m| m.escala != medidas.escala);
+        self.medidas = Some(medidas);
+        if let (true, Some(fila)) = (otra_escala, fila) {
+            self.panel.desplazamiento = self.panel.arriba(fila, &medidas);
+        }
+        self.acomodar();
+        self.cargar_en = Some(reloj.mono + ESPERA_CARGA_MS);
+        self.ensuciar(Sucio::TODO);
+    }
+
+    /// Suelta todo lo que solo servía para la ventana. La música sigue.
+    pub fn cerrar_ventana(&mut self, reloj: Reloj) {
+        self.medidas = None;
+        self.vuelta += 1;
+        self.panel = Panel::nuevo(Destino::Consumo, self.vuelta);
+        self.historial = Vec::new();
+        self.biblioteca = Biblioteca::en(self.biblioteca.seccion);
+        self.caratulas.vaciar();
+        self.encima = None;
+        self.arrastre = None;
+        self.anuncio = None;
+        self.objetivo = None;
+        self.busqueda_en = None;
+        self.cargar_en = None;
+        self.texto_id = String::new();
+        self.texto_clave = String::new();
+        self.anotar_retorno(reloj);
+        self.efecto(Efecto::GuardarAjustes);
+        self.adelgazar_en = Some(reloj.mono + 4000);
+        self.medir_en = Some(reloj.mono + 45_000);
+    }
+
+    // ---- Reloj ------------------------------------------------------------------------------
+
+    /// Milisegundos hasta la próxima vez que la app necesite despertar.
+    pub fn proximo(&self, reloj: Reloj) -> Option<u64> {
+        let ahora = reloj.mono;
+        let mut plazos: Vec<u64> = Vec::new();
+        let fijos = [self.busqueda_en, self.cargar_en, self.medir_en, self.adelgazar_en, self.dispositivo_en];
+        plazos.extend(fijos.into_iter().flatten());
+        plazos.extend(self.anuncio.as_ref().map(|a| a.hasta));
+        plazos.extend(self.pedido.as_ref().and_then(|p| p.proxima_revision(ahora)).map(|ms| ahora + ms));
+        if self.motor_encendido() {
+            plazos.push(match self.sospecha {
+                Some(desde) => desde + 10_000,
+                None => ahora + self.rep.proximo_control(ahora),
+            });
+        }
+        if self.medidas.is_some() && self.avanza() {
+            // Justo después de cambiar de segundo.
+            plazos.push(ahora + 1005 - (self.rep.posicion(ahora) % 1000) as u64);
+        }
+        plazos.into_iter().min().map(|plazo| plazo.saturating_sub(ahora).max(10))
+    }
+
+    fn avanza(&self) -> bool {
+        self.rep.marcha() == super::soloist::Marcha::Sonando
+    }
+
+    pub fn tic(&mut self, reloj: Reloj) {
+        let ahora = reloj.mono;
+        let vencio = |plazo: &mut Option<u64>| plazo.take_if(|p| *p <= ahora).is_some();
+        if vencio(&mut self.busqueda_en) {
+            self.buscar_en_spotify();
+        }
+        if vencio(&mut self.cargar_en) {
+            self.cargar_visible();
+        }
+        if vencio(&mut self.adelgazar_en) {
+            self.efecto(Efecto::Adelgazar);
+        }
+        if vencio(&mut self.medir_en) {
+            self.efecto(Efecto::Medir);
+        }
+        if self.anuncio.as_ref().is_some_and(|a| a.hasta <= ahora) {
+            self.anuncio = None;
+            self.ensuciar(Sucio::TODO);
+        }
+        if self.medidas.is_some() && self.avanza() {
+            self.ensuciar(Sucio::DIAL);
+        }
+        self.revisar_pedido(reloj);
+        self.vigilar_motor(reloj);
+    }
+
+    /// Situación de la tabla en la que se está ahora, si es una de las tres.
+    pub fn situacion(&self, reloj: Reloj) -> Option<Situacion> {
+        if self.avanza() && self.motor == EstadoMotor::Listo {
+            return Some(if self.medidas.is_some() { Situacion::Ventana } else { Situacion::Bandeja });
+        }
+        let apagado = !self.motor_encendido() && !self.rep.pista.vacia();
+        (apagado && self.rep.pausa_larga(reloj.mono)).then_some(Situacion::Pausa)
+    }
+
+    /// Resultado de medir la memoria.
+    pub fn medida(&mut self, app: u64, motor: u64, reloj: Reloj) {
+        let medicion = Medicion { app, motor, cuando: reloj.epoca / 1000 };
+        let situacion = self.situacion(reloj);
+        self.ajustes.consumo.anotar(situacion, medicion);
+        self.medir_en = if self.medidas.is_some() {
+            self.ensuciar(Sucio::BIBLIOTECA);
+            if self.panel.destino == Destino::Consumo {
+                self.ensuciar(Sucio::PANEL);
+            }
+            Some(reloj.mono + 5000)
+        } else if situacion == Some(Situacion::Bandeja) {
+            // En la bandeja basta con mirar de vez en cuando.
+            Some(reloj.mono + 10 * 60_000)
+        } else {
+            None
+        };
+        if self.medidas.is_none() && situacion.is_some() {
+            self.efecto(Efecto::GuardarAjustes);
+        }
+    }
+
+    /// Lo que hay que dejar escrito antes de terminar.
+    pub fn despedida(&mut self, reloj: Reloj) {
+        self.anotar_retorno(reloj);
+        self.efecto(Efecto::GuardarAjustes);
+    }
+
+    // ---- Preparación ------------------------------------------------------------------------
+
+    pub fn sesion(&mut self, aviso: AvisoSesion, reloj: Reloj) {
+        match aviso {
+            AvisoSesion::Lista => {
+                self.sesion = Sesion::Lista;
+                self.ajustes.con_biblioteca = true;
+                self.efecto(Efecto::GuardarAjustes);
+                self.poner_al_dia(self.biblioteca.seccion, true, reloj);
+                self.revisar_guardada();
+                self.anunciar("Biblioteca conectada.", reloj);
+                if !self.en_asistente() {
+                    self.recargar_panel(reloj);
+                }
+            }
+            AvisoSesion::Cancelada => self.sesion = Sesion::SinEntrar,
+            AvisoSesion::Fallo(motivo) => {
+                self.sesion = Sesion::SinEntrar;
+                self.anunciar(motivo, reloj);
+            }
+        }
+        self.terminar_asistente(reloj);
+        self.ensuciar(Sucio::TODO);
+    }
+
+    fn asistente(&mut self, boton: BotonAsistente, reloj: Reloj) {
+        match boton {
+            BotonAsistente::AbrirPanelSpotify => {
+                self.efecto(Efecto::Navegar("https://developer.spotify.com/dashboard".into()))
+            }
+            BotonAsistente::CopiarRetorno => {
+                self.efecto(Efecto::Copiar(RETORNO_LOCAL.into()));
+                self.anunciar("Dirección copiada.", reloj);
+            }
+            BotonAsistente::Entrar => self.entrar(reloj),
+            BotonAsistente::CancelarEntrada => {
+                self.sesion = Sesion::SinEntrar;
+                self.efecto(Efecto::CancelarSesion);
+            }
+            BotonAsistente::SinBiblioteca => {
+                self.ajustes.con_biblioteca = false;
+                self.efecto(Efecto::GuardarAjustes);
+                self.terminar_asistente(reloj);
+            }
+            BotonAsistente::CrearClave => {
+                self.efecto(Efecto::Navegar("https://developer.spotify.com/dashboard/soloist".into()))
+            }
+            BotonAsistente::Instalar => self.instalar(reloj),
+            BotonAsistente::CambiarClave => {
+                self.apagar_motor(reloj);
+                self.tiene_clave = false;
+            }
+            BotonAsistente::Terminar => {
+                let destino = Destino::leer(&self.ajustes.destino);
+                self.mostrar(Panel::nuevo(destino, 0), reloj);
+            }
+        }
+        self.ensuciar(Sucio::TODO);
+    }
+
+    fn entrar(&mut self, reloj: Reloj) {
+        let escrito = self.texto_id.trim();
+        let id = if escrito.is_empty() { self.ajustes.id_cliente.clone() } else { escrito.to_ascii_lowercase() };
+        if !super::ajustes::id_cliente_valido(&id) {
+            self.anunciar("Ese Client ID no está completo. Son 32 letras y números.", reloj);
+            return;
+        }
+        self.ajustes.id_cliente = id.clone();
+        self.sesion = Sesion::Entrando;
+        self.efecto(Efecto::GuardarAjustes);
+        self.efecto(Efecto::IniciarSesion(id));
+        self.ensuciar(Sucio::TODO);
+    }
+
+    fn instalar(&mut self, reloj: Reloj) {
+        let clave = self.texto_clave.trim().to_string();
+        if !self.tiene_clave && (clave.len() < 8 || clave.contains(char::is_whitespace)) {
+            self.anunciar("Pega la clave completa, sin espacios.", reloj);
+            return;
+        }
+        self.clave_por_guardar = Some(clave).filter(|c| !c.is_empty());
+        self.encender_al_instalar = true;
+        if self.ajustes.motor_fecha == 0 {
+            self.motor = EstadoMotor::Instalando { hecho: 0, total: 0 };
+            self.efecto(Efecto::Motor(PedidoMotor::Instalar));
+        } else {
+            self.guardar_clave(reloj);
+        }
+    }
+
+    fn guardar_clave(&mut self, reloj: Reloj) {
+        if let Some(clave) = self.clave_por_guardar.take() {
+            self.efecto(Efecto::Motor(PedidoMotor::GuardarClave(clave)));
+        } else if std::mem::take(&mut self.encender_al_instalar) && self.tiene_clave {
+            self.encender(reloj);
+        }
+    }
+
+    /// Pasa del asistente a la app cuando ya no falta nada.
+    fn terminar_asistente(&mut self, reloj: Reloj) {
+        if self.en_asistente() && !self.sin_preparar() {
+            self.asistente(BotonAsistente::Terminar, reloj);
+            self.anunciar("Todo listo. Elige algo y que suene.", reloj);
+        }
+    }
+
+    fn desconectar(&mut self, reloj: Reloj) {
+        self.apagar_motor(reloj);
+        self.efecto(Efecto::Desconectar);
+        let marco = self.ajustes.marco;
+        let motor_fecha = self.ajustes.motor_fecha;
+        self.ajustes = Ajustes { marco, motor_fecha, ..Ajustes::default() };
+        self.rep = Reproduccion::nueva(self.ajustes.volumen, reloj.mono);
+        self.sesion = Sesion::SinEntrar;
+        self.tiene_clave = false;
+        self.guardada = None;
+        self.dispositivo = None;
+        self.biblioteca = Biblioteca::default();
+        self.caratulas.vaciar();
+        self.historial = Vec::new();
+        self.efecto(Efecto::GuardarAjustes);
+        self.efecto(Efecto::Bandeja);
+        self.mostrar(Panel::nuevo(Destino::Asistente, 0), reloj);
+        self.anunciar("Se borraron tu permiso, tu clave y las copias.", reloj);
+    }
+
+    fn ajustar(&mut self, ajuste: Ajuste, reloj: Reloj) {
+        match ajuste {
+            Ajuste::InicioConWindows => self.comando(Comando::InicioConWindows, reloj),
+            Ajuste::TeclasMultimedia => {
+                self.ajustes.teclas_multimedia = !self.ajustes.teclas_multimedia;
+                self.efecto(Efecto::TeclasMultimedia(self.ajustes.teclas_multimedia));
+            }
+            Ajuste::IgualarVolumen => {
+                self.ajustes.igualar_volumen = !self.ajustes.igualar_volumen;
+                if self.motor_encendido() {
+                    self.anunciar("Se aplicará la próxima vez que arranque el motor.", reloj);
+                }
+            }
+            Ajuste::Tema => self.ajustes.tema = self.ajustes.tema.siguiente(),
+            Ajuste::Cuenta | Ajuste::Clave => {
+                if ajuste == Ajuste::Cuenta {
+                    self.ajustes.con_biblioteca = true;
+                    self.sesion = Sesion::SinEntrar;
+                } else {
+                    self.apagar_motor(reloj);
+                    self.tiene_clave = false;
+                }
+                self.mostrar(Panel::nuevo(Destino::Asistente, 0), reloj);
+            }
+            Ajuste::Motor => {
+                if !matches!(self.motor, EstadoMotor::Instalando { .. }) {
+                    self.encender_al_instalar = self.motor_encendido();
+                    self.apagar_motor(reloj);
+                    self.motor = EstadoMotor::Instalando { hecho: 0, total: 0 };
+                    self.efecto(Efecto::Motor(PedidoMotor::Instalar));
+                }
+            }
+            Ajuste::Desconectar => {
+                self.desconectar(reloj);
+                return;
+            }
+        }
+        self.efecto(Efecto::GuardarAjustes);
+        self.ensuciar(Sucio::TODO);
+    }
+
+    /// Una respuesta con permiso vencido cambia el estado de toda la app.
+    fn anotar_falla(&mut self, falla: &FallaApi) {
+        if *falla == FallaApi::SinPermiso && self.sesion == Sesion::Lista {
+            self.sesion = Sesion::Vencida;
+            self.ensuciar(Sucio::TODO);
+        }
+    }
+
+    fn grupo_por_ver(&self) -> Option<&super::panel::Busqueda> {
+        match &self.panel.contenido {
+            Contenido::Busqueda(b) => Some(b),
+            _ => None,
+        }
+    }
+
+    fn ver_mas(&mut self, grupo: Grupo) {
+        let vuelta = self.panel.vuelta;
+        let Some(texto) = self.grupo_por_ver().map(|b| b.texto.clone()) else { return };
+        if let Contenido::Busqueda(b) = &mut self.panel.contenido
+            && !b.cargando
+            && let Some(desde) = b.ver_mas(grupo)
+        {
+            b.cargando = true;
+            let peticion = super::rutas::buscar(&texto, grupo.tipo(), desde);
+            self.pedir(Asunto::Busqueda { vuelta, grupo: Some(grupo) }, peticion);
+        }
+        self.ensuciar(Sucio::PANEL);
+    }
+}

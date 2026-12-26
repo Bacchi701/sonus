@@ -140,6 +140,10 @@ fn peticion(s: Seccion, desde: u32, marcador: Option<&str>) -> Peticion {
 }
 
 impl Biblioteca {
+    pub fn en(seccion: Seccion) -> Self {
+        Self { seccion, ..Self::default() }
+    }
+
     pub fn estante(&self, s: Seccion) -> &Estante {
         &self.estantes[s as usize]
     }

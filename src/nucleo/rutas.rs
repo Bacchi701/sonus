@@ -128,11 +128,20 @@ pub fn guardar(uri: &Uri, guardar: bool) -> Peticion {
     }
 }
 
+/// Por dónde empezar una lista.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Desde {
+    Comienzo,
+    Pista(String),
+    /// Solo sirve en álbumes y playlists.
+    Posicion(u32),
+}
+
 /// Qué poner a sonar.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Que {
-    /// Una lista, álbum o artista, empezando por una canción concreta si se indica.
-    Contexto { uri: String, desde: Option<String> },
+    /// Una lista, álbum o artista.
+    Contexto { uri: String, desde: Desde },
     /// Canciones sueltas, en este orden.
     Sueltas(Vec<String>),
 }
@@ -142,8 +151,11 @@ pub fn reproducir(dispositivo: &str, que: &Que, posicion_ms: u32) -> Peticion {
         Que::Contexto { uri, desde } => {
             let cuerpo = Escritor::nuevo().texto("context_uri", uri);
             match desde {
-                Some(pista) => cuerpo.crudo("offset", &Escritor::nuevo().texto("uri", pista).fin()),
-                None => cuerpo,
+                Desde::Comienzo => cuerpo,
+                Desde::Pista(uri) => cuerpo.crudo("offset", &Escritor::nuevo().texto("uri", uri).fin()),
+                Desde::Posicion(n) => {
+                    cuerpo.crudo("offset", &Escritor::nuevo().numero("position", *n as i64).fin())
+                }
             }
         }
         Que::Sueltas(uris) => Escritor::nuevo().textos("uris", uris.iter().map(String::as_str)),
@@ -201,7 +213,7 @@ mod pruebas {
 
     #[test]
     fn cuerpos_de_reproducir() {
-        let p = reproducir("abc", &Que::Contexto { uri: LISTA.into(), desde: Some(PISTA.into()) }, 12_000);
+        let p = reproducir("abc", &Que::Contexto { uri: LISTA.into(), desde: Desde::Pista(PISTA.into()) }, 12_000);
         assert_eq!(p.ruta, "/v1/me/player/play?device_id=abc");
         assert_eq!(
             p.cuerpo.unwrap(),
@@ -209,8 +221,10 @@ mod pruebas {
         );
         let p = reproducir("abc", &Que::Sueltas(vec![PISTA.into(), PISTA.into()]), 0);
         assert_eq!(p.cuerpo.unwrap(), format!(r#"{{"uris":["{PISTA}","{PISTA}"]}}"#));
-        let p = reproducir("abc", &Que::Contexto { uri: LISTA.into(), desde: None }, 0);
+        let p = reproducir("abc", &Que::Contexto { uri: LISTA.into(), desde: Desde::Comienzo }, 0);
         assert_eq!(p.cuerpo.unwrap(), format!(r#"{{"context_uri":"{LISTA}"}}"#));
+        let p = reproducir("abc", &Que::Contexto { uri: LISTA.into(), desde: Desde::Posicion(7) }, 0);
+        assert_eq!(p.cuerpo.unwrap(), format!(r#"{{"context_uri":"{LISTA}","offset":{{"position":7}}}}"#));
     }
 
     #[test]

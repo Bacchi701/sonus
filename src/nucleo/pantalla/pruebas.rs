@@ -1,0 +1,157 @@
+//! Comprobaciones sobre las escenas: que nada se salga, se encime ni quede sin poder pulsarse.
+
+use super::*;
+use crate::nucleo::ajustes::Ajustes;
+use crate::nucleo::app::{AvisoMotor, BotonAsistente, EstadoMotor};
+use crate::nucleo::escena::MedidorSimple;
+use crate::nucleo::soloist::{Ancla, Entidad, Foto, Marcha, Suceso};
+
+const RELOJ: Reloj = Reloj { mono: 5000, epoca: 1_798_300_000_000 };
+
+fn preparada(m: Medidas) -> App {
+    let ajustes = Ajustes {
+        id_cliente: "0123456789abcdef0123456789abcdef".into(),
+        motor_fecha: 1_798_200_000,
+        emparejado: true,
+        ..Default::default()
+    };
+    let mut app = App::nueva(ajustes, true, true, RELOJ);
+    app.abrir_ventana(m, RELOJ);
+    app
+}
+
+fn sonando(app: &mut App) {
+    app.aviso_motor(AvisoMotor::Suceso(Suceso::Sesion { conectado: true, activo: true }), RELOJ);
+    let foto = Foto {
+        marcha: Marcha::Sonando,
+        pista: Entidad {
+            uri: format!("spotify:track:{:022}", 1),
+            nombre: "Un nombre de canción larguísimo que no va a caber en ninguna ventana angosta".into(),
+            duracion_ms: 222_000,
+            ..Default::default()
+        },
+        ancla: Ancla { posicion_ms: 84_000, momento_ms: RELOJ.epoca, velocidad: 1.0 },
+        activo: true,
+        volumen: Some(60),
+        ..Default::default()
+    };
+    app.aviso_motor(AvisoMotor::Suceso(Suceso::Foto(Box::new(foto))), RELOJ);
+}
+
+fn tamanos() -> Vec<Medidas> {
+    let mut salida = Vec::new();
+    for escala in [1.0, 1.25, 1.5, 2.0] {
+        for (an, al) in [(420, 480), (719, 600), (720, 480), (980, 700), (1920, 1080)] {
+            salida.push(Medidas { an: (an as f32 * escala) as i32, al: (al as f32 * escala) as i32, escala });
+        }
+    }
+    salida
+}
+
+fn ver(app: &App) -> Escena {
+    let escala = app.medidas.unwrap().escala;
+    componer(app, &tema::CLARO, &MedidorSimple(escala), RELOJ).unwrap()
+}
+
+fn revisar(e: &Escena) {
+    let ventana = Rect::nuevo(0, 0, e.d.m.an, e.d.m.al);
+    for z in &e.zonas {
+        assert!(!z.r.vacio(), "zona vacía {z:?}");
+        assert_eq!(z.r.cruce(&ventana), z.r, "zona fuera de la ventana {z:?} en {:?}", e.d.m);
+    }
+    if let Some(c) = e.campo {
+        assert_eq!(c.r.cruce(&ventana), c.r, "campo fuera de la ventana");
+    }
+}
+
+#[test]
+fn todas_las_pantallas_caben_en_todos_los_tamanos() {
+    for m in tamanos() {
+        let mut app = preparada(m);
+        sonando(&mut app);
+        revisar(&ver(&app));
+        for a in [Accion::Consumo, Accion::Ajustes, Accion::VerCola, Accion::Atras] {
+            app.accionar(a, RELOJ);
+            revisar(&ver(&app));
+        }
+        app.escribio(Cual::Buscador, "algo", RELOJ);
+        let e = ver(&app);
+        assert_eq!(e.campo.unwrap().cual, Cual::Buscador);
+        revisar(&e);
+    }
+}
+
+#[test]
+fn el_asistente_se_puede_completar_en_todos_los_tamanos() {
+    for m in tamanos() {
+        let mut app = App::nueva(Ajustes::default(), false, false, RELOJ);
+        app.abrir_ventana(m, RELOJ);
+        for boton in [BotonAsistente::Entrar, BotonAsistente::Instalar, BotonAsistente::CambiarClave] {
+            // Aunque el texto no quepa entero, se llega a todo desplazando.
+            let mut visto = false;
+            let mut campo = boton == BotonAsistente::CambiarClave;
+            for _ in 0..12 {
+                let e = ver(&app);
+                revisar(&e);
+                visto |= e.zonas.iter().any(|z| z.accion == Accion::Asistente(boton) && z.r.al == m.p(36));
+                campo |= e.campo.is_some();
+                app.rueda(m.an / 2, m.al - 5, -0.6, RELOJ);
+            }
+            assert!(visto && campo, "no se alcanza {boton:?} en {m:?}");
+            match boton {
+                BotonAsistente::Entrar => app.accionar(Accion::Asistente(BotonAsistente::SinBiblioteca), RELOJ),
+                BotonAsistente::Instalar => {
+                    app.escribio(Cual::Clave, "una-clave-larga", RELOJ);
+                    app.accionar(Accion::Asistente(boton), RELOJ);
+                    assert!(matches!(app.motor, EstadoMotor::Instalando { .. }));
+                    revisar(&ver(&app));
+                    app.aviso_motor(AvisoMotor::Instalado { fecha: 1 }, RELOJ);
+                    app.aviso_motor(AvisoMotor::ClaveGuardada, RELOJ);
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+#[test]
+fn cada_control_responde_donde_se_ve() {
+    let m = Medidas { an: 980, al: 700, escala: 1.0 };
+    let mut app = preparada(m);
+    sonando(&mut app);
+    let e = ver(&app);
+    let centro = |r: Rect| (r.x + r.an / 2, r.y + r.al / 2);
+    for (r, accion) in [
+        (e.d.alternar, Accion::Alternar),
+        (e.d.siguiente, Accion::Siguiente),
+        (e.d.anterior, Accion::Anterior),
+        (e.d.aleatorio, Accion::Aleatorio),
+        (e.d.repetir, Accion::Repetir),
+        (e.d.cola, Accion::VerCola),
+        (e.d.spotify, Accion::EnSpotify),
+        (e.d.altavoz, Accion::Silencio),
+        (e.d.volumen, Accion::Volumen),
+        (e.d.dial, Accion::Dial),
+        (e.d.caratula, Accion::VerAlbum),
+    ] {
+        let (x, y) = centro(r);
+        assert_eq!(e.en(x, y), Some(accion));
+    }
+    assert_eq!(e.en(100, 330), Some(Accion::FilaBiblioteca(0)));
+}
+
+#[test]
+fn siempre_que_suena_algo_esta_la_marca_de_spotify() {
+    for m in tamanos() {
+        let mut app = preparada(m);
+        sonando(&mut app);
+        let e = ver(&app);
+        let marca = e.trazadas.iter().find_map(|t| match t {
+            Trazada::Figura(Icono::Spotify, r, c) if r.y < e.d.banda.abajo() => Some((*r, *c)),
+            _ => None,
+        });
+        let (r, color) = marca.expect("falta el logo");
+        assert!(r.an >= m.p(21), "el icono mide al menos 21 puntos");
+        assert_eq!(color, tema::BANDA_TEXTO);
+    }
+}

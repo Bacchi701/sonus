@@ -196,6 +196,11 @@ impl Reproduccion {
         self.activo = false;
     }
 
+    /// El motor recién parte: la cuenta para apagarlo empieza ahora.
+    pub fn reiniciar_cuenta(&mut self, ahora: u64) {
+        self.marcha_desde = ahora;
+    }
+
     /// Lleva en pausa lo suficiente como para apagar el motor.
     pub fn pausa_larga(&self, ahora: u64) -> bool {
         !self.en_marcha() && ahora.saturating_sub(self.marcha_desde) >= PAUSA_LARGA_MS

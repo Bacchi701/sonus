@@ -52,6 +52,11 @@ impl Rect {
         Self { x: self.x + dx, y: self.y + dy, an: (self.an - 2 * dx).max(0), al: (self.al - 2 * dy).max(0) }
     }
 
+    /// Cuadrado de este lado con centro en un punto.
+    pub const fn alrededor(x: i32, y: i32, lado: i32) -> Self {
+        Self { x: x - lado / 2, y: y - lado / 2, an: lado, al: lado }
+    }
+
     /// Rectángulo de este tamaño centrado dentro del actual.
     pub fn centrado(&self, an: i32, al: i32) -> Self {
         Self { x: self.x + (self.an - an) / 2, y: self.y + (self.al - al) / 2, an, al }
