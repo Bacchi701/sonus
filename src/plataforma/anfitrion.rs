@@ -207,8 +207,10 @@ impl Anfitrion {
             Efecto::InicioConWindows(si) => sistema::iniciar_con_windows(si),
             Efecto::TeclasMultimedia(si) => bandeja::teclas_multimedia(self.oculta, si),
             Efecto::Medir => self.medir(),
-            Efecto::Adelgazar => {
-                memoria::adelgazar_procesos(&self.motor.procesos());
+            Efecto::Adelgazar { motor } => {
+                if motor {
+                    memoria::adelgazar_procesos(&self.motor.procesos());
+                }
                 memoria::adelgazar();
             }
             // Los demás se atienden sin tener prestado el estado.
@@ -262,7 +264,8 @@ fn poner_leyenda() {
 }
 
 fn abrir_menu(duena: HWND, opciones: &[Opcion], p: POINT) {
-    match bandeja::menu(duena, opciones, p) {
+    let oscuro = con(|a| a.tema().oscuro) == Some(true);
+    match bandeja::menu(duena, opciones, p, oscuro) {
         Some(Comando::AbrirVentana) => mostrar_ventana(),
         Some(comando) => {
             con(|a| a.app.comando(comando, reloj()));
@@ -354,8 +357,15 @@ pub fn ventana_destruida() {
 }
 
 fn salir() {
-    con(|a| {
+    let hwnd = con(|a| {
         a.guardar_ajustes();
+        a.ventana.as_ref().map(|v| v.hwnd)
+    });
+    if let Some(Some(hwnd)) = hwnd {
+        // El motor tarda un momento en despedirse; la ventana no tiene por qué esperarlo.
+        unsafe { ShowWindow(hwnd, SW_HIDE) };
+    }
+    con(|a| {
         a.entrada = None;
         a.motor.apagar_del_todo();
         bandeja::teclas_multimedia(a.oculta, false);

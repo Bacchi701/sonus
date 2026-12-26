@@ -5,7 +5,8 @@ Pillow. El servidor de mentira lo abre este mismo programa. Ejemplo:
 
     python herramientas/medir.py --app target/…/Chincol.exe --motor target/…/soloist_simulado.exe
 
-Con `--pausa` espera los 10 minutos de verdad para medir el tercer caso.
+Con `--pausa` espera los 10 minutos de verdad para medir el tercer caso. Con `--rapido` no espera a que
+la memoria se asiente: sirve para revisar que todo funcione, no para medir.
 """
 
 import argparse
@@ -37,6 +38,7 @@ ps.GetProcessMemoryInfo.argtypes = [w.HANDLE, ctypes.c_void_p, w.DWORD]
 
 VENTANA, OCULTA = "Chincol.Ventana", "Chincol.Oculta"
 WM_CLOSE, WM_KEYDOWN, WM_CHAR, WM_MOUSEMOVE, WM_BANDEJA = 0x10, 0x100, 0x102, 0x200, 0x8002
+WM_CONTEXTMENU, WM_CANCELMODE = 0x7B, 0x1F
 ABAJO, ARRIBA, DOBLE, RUEDA = 0x201, 0x202, 0x203, 0x20A
 RETORNO, ESCAPE = 0x0D, 0x1B
 
@@ -88,8 +90,13 @@ def memoria(id_):
     return {"privada": c.privada / MB, "total": c.total / MB, "reservada": c.reservada / MB} if bien else None
 
 
+def asentar(segundos):
+    time.sleep(1 if A.rapido else segundos)
+
+
 def medir(etiqueta, segundos=6):
     """Muestras de un segundo de la app y de todo lo que cuelga de ella."""
+    segundos = 1 if A.rapido else segundos
     muestras, vistos = [], {}
     for _ in range(segundos):
         arbol, suma = {APP.pid}, {"app": 0.0, "motor": 0.0, "app_total": 0.0, "app_reservada": 0.0}
@@ -108,7 +115,11 @@ def medir(etiqueta, segundos=6):
     r = {c: round(max(m[c] for m in muestras), 2) for c in muestras[0]}
     r["procesos"] = vistos
     RESULTADOS[etiqueta] = r
-    print(f"{etiqueta}: app {r['app']} MB, lo demás {r['motor']} MB  {vistos}", flush=True)
+    print(
+        f"{etiqueta}: app {r['app']} MB, lo demás {r['motor']} MB. "
+        f"La app con lo compartido: {r['app_total']} MB; pedida: {r['app_reservada']} MB.  {vistos}",
+        flush=True,
+    )
     return r
 
 
@@ -182,14 +193,15 @@ def tamano(an, al):
     time.sleep(0.6)
 
 
-def foto(nombre, con_borde=False):
+def foto(nombre, con_borde=False, sin_tocar=False):
     CAPTURAS.mkdir(parents=True, exist_ok=True)
     h, r = ventana(), w.RECT()
     if not h:
         ImageGrab.grab().save(CAPTURAS / f"{nombre}.png")
         return
-    u.SetForegroundWindow(h)
-    time.sleep(0.3)
+    if not sin_tocar:
+        u.SetForegroundWindow(h)
+        time.sleep(0.3)
     if con_borde and dwm.DwmGetWindowAttribute(w.HWND(h), 9, ctypes.byref(r), 16) == 0:
         caja = (r.left, r.top, r.right, r.bottom)
     else:
@@ -200,19 +212,32 @@ def foto(nombre, con_borde=False):
     ImageGrab.grab(caja).save(CAPTURAS / f"{nombre}.png")
 
 
-def abrir(**entorno):
+def abrir(*argumentos, **entorno):
     global APP
-    APP = subprocess.Popen([str(A.app)], env=ENTORNO | entorno)
+    APP = subprocess.Popen([str(A.app), *argumentos], env=ENTORNO | entorno)
+    if argumentos:
+        esperar(lambda: u.FindWindowW(OCULTA, None), 15, "la app")
+        return
     esperar(ventana, 15, "la ventana")
     u.SetWindowPos(ventana(), None, 20, 20, 0, 0, 0x15)
+
+
+def tecla_multimedia():
+    u.keybd_event(0xB3, 0, 0, 0)
+    u.keybd_event(0xB3, 0, 2, 0)
 
 
 def cerrar():
     """Pide salir del todo, como desde el menú de la bandeja."""
     u.PostMessageW(u.FindWindowW(OCULTA, None), WM_CLOSE, 0, 0)
     codigo = APP.wait(15)
-    quedan = [exe for _, _, exe, _ in procesos() if "soloist" in exe.lower()]
-    comprobar(codigo == 0 and not quedan, f"sale limpio (código {codigo}, quedan {quedan})")
+    # Windows sigue desarmando los procesos un momento después de cerrarlos.
+    quedan, inicio = True, time.time()
+    while quedan and time.time() - inicio < 5:
+        quedan = [f"{exe} {id_} ({hilos} hilos)" for id_, _, exe, hilos in procesos() if "soloist" in exe.lower()]
+        time.sleep(0.05)
+    demora = f"en {time.time() - inicio:.1f} s"
+    comprobar(codigo == 0 and not quedan, f"sale limpio {demora} (código {codigo}, quedan {quedan})")
 
 
 def control(ruta):
@@ -277,8 +302,7 @@ def usar():
 
 def teclas():
     antes = control("motor")["estado"]
-    u.keybd_event(0xB3, 0, 0, 0)
-    u.keybd_event(0xB3, 0, 2, 0)
+    tecla_multimedia()
     time.sleep(0.8)
     comprobar(control("motor")["estado"] != antes, "la tecla multimedia pausa y sigue")
     if control("motor")["estado"] != "playing":
@@ -287,20 +311,61 @@ def teclas():
         comprobar(control("motor")["estado"] == "playing", "la barra espaciadora sigue la canción")
 
 
+def con_menu(nombre):
+    """Abre el menú de una canción, lo retrata y lo cierra."""
+    p = w.POINT(560, 520)
+    u.ClientToScreen(ventana(), ctypes.byref(p))
+    u.PostMessageW(ventana(), WM_CONTEXTMENU, ventana(), (p.y << 16) | p.x)
+    time.sleep(1)
+    foto(nombre, sin_tocar=True)
+    u.PostMessageW(ventana(), WM_CANCELMODE, 0, 0)
+    time.sleep(0.4)
+
+
+def en_oscuro():
+    """Windows cambia a colores oscuros y la app lo sigue sin reiniciarse."""
+    import winreg
+
+    ruta = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, ruta) as llave:
+        winreg.SetValueEx(llave, "AppsUseLightTheme", 0, winreg.REG_DWORD, 0)
+        u.SendMessageW(u.FindWindowW(OCULTA, None), 0x1A, 0, 0)
+        time.sleep(0.6)
+        con_menu("12-menu-oscuro")
+        winreg.SetValueEx(llave, "AppsUseLightTheme", 0, winreg.REG_DWORD, 1)
+        u.SendMessageW(u.FindWindowW(OCULTA, None), 0x1A, 0, 0)
+        time.sleep(0.6)
+
+
 def recorrido():
     abrir()
     preparar()
     usar()
+    clic(56, 275)
+    clic(150, 375, 1.2)
+    con_menu("10-menu")
+    en_oscuro()
+    # El nombre de un botón solo aparece con el puntero de verdad encima.
+    p = w.POINT(299, 108)
+    u.ClientToScreen(ventana(), ctypes.byref(p))
+    u.SetCursorPos(p.x, p.y)
+    time.sleep(1.2)
+    foto("13-nombre-de-boton", sin_tocar=True)
+    u.SetCursorPos(5, 5)
+    tamano(440, 640)
+    foto("14-angosta")
+    tamano(980, 700)
     teclas()
     medir("ventana, recién usada")
-    time.sleep(45)
+    asentar(45)
     medir("1. ventana abierta, con música")
-    foto("10-quieta")
+    foto("15-quieta")
     u.PostMessageW(ventana(), WM_CLOSE, 0, 0)
     esperar(lambda: not ventana(), motivo="que se cierre la ventana")
-    time.sleep(3)
+    time.sleep(2)
+    foto("16-bandeja")
     medir("bandeja, recién cerrada")
-    time.sleep(30)
+    asentar(30)
     medir("2. en la bandeja, con música", 10)
     comprobar(control("motor")["estado"] == "playing", "la música sigue con la ventana cerrada")
     if A.pausa:
@@ -314,11 +379,26 @@ def recorrido():
     u.PostMessageW(u.FindWindowW(OCULTA, None), WM_BANDEJA, 0, 0x400)
     esperar(ventana, motivo="que vuelva la ventana")
     time.sleep(1.5)
-    foto("11-de-vuelta")
+    foto("17-de-vuelta")
     if A.pausa:
         clic(203, 108, 4)
         m = control("motor")
         comprobar(m["estado"] == "playing" and m["posicion"] > 20_000, f"retoma donde iba ({m['posicion']} ms)")
+    cerrar()
+
+
+def con_windows():
+    """Parte con el equipo, sin ventana. La tecla del teclado basta para que siga la música."""
+    abrir("--bandeja")
+    asentar(8)
+    m = medir("recién iniciada en la bandeja")
+    comprobar(not ventana() and m["motor"] == 0, "parte sin ventana y sin motor")
+    tecla_multimedia()
+    esperar(lambda: control("motor")["estado"] == "playing", 15, "que siga la música")
+    m = control("motor")
+    comprobar(True, f"la tecla retoma la canción ({m['pista']}, {m['posicion']} ms)")
+    asentar(30)
+    medir("iniciada en la bandeja, con música")
     cerrar()
 
 
@@ -381,7 +461,7 @@ def de_verdad():
     ENTORNO = antes
 
 
-PASOS = {"recorrido": recorrido, "lastre": con_lastre, "real": de_verdad}
+PASOS = {"recorrido": recorrido, "inicio": con_windows, "lastre": con_lastre, "real": de_verdad}
 
 
 def main():
@@ -393,7 +473,8 @@ def main():
     p.add_argument("--puerto", type=int, default=8900)
     p.add_argument("--tls", nargs=2, default=[])
     p.add_argument("--pausa", action="store_true")
-    p.add_argument("--pasos", default="recorrido,lastre")
+    p.add_argument("--rapido", action="store_true")
+    p.add_argument("--pasos", default="recorrido,inicio,lastre")
     A = p.parse_args()
     import ssl
 

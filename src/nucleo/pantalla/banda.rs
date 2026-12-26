@@ -91,7 +91,8 @@ impl Obra<'_> {
         }
     }
 
-    fn boton_banda(&mut self, r: Rect, icono: Icono, color: Color, accion: Accion) {
+    fn boton_banda(&mut self, r: Rect, icono: Icono, color: Color, accion: Accion, nombre: &str) {
+        self.nombrar(r, accion, nombre);
         if self.encima(accion) {
             self.redondo(r, 18, ENCIMA_BANDA);
         }
@@ -102,8 +103,20 @@ impl Obra<'_> {
     fn controles(&mut self, vacia: bool) {
         let d = self.d;
         let normal = if vacia { MARCA } else { BANDA_TEXTO };
-        self.boton_banda(d.anterior, Icono::Anterior, normal, Accion::Anterior);
-        self.boton_banda(d.siguiente, Icono::Siguiente, normal, Accion::Siguiente);
+        self.boton_banda(
+            d.anterior,
+            Icono::Anterior,
+            normal,
+            Accion::Anterior,
+            "Anterior (Ctrl + izquierda)",
+        );
+        self.boton_banda(
+            d.siguiente,
+            Icono::Siguiente,
+            normal,
+            Accion::Siguiente,
+            "Siguiente (Ctrl + derecha)",
+        );
 
         let sonando = self.app.rep.en_marcha() || self.app.esperando();
         let fondo = match (vacia, self.encima(Accion::Alternar)) {
@@ -114,12 +127,20 @@ impl Obra<'_> {
         self.redondo(d.alternar, 20, fondo);
         self.icono(if sonando { Icono::Pausa } else { Icono::Reproducir }, d.alternar, 22, BANDA);
         self.zona(d.alternar, Accion::Alternar);
+        let nombre = if sonando { "Pausar (Espacio)" } else { "Reproducir (Espacio)" };
+        self.nombrar(d.alternar, Accion::Alternar, nombre);
 
         let o = self.app.rep.opciones;
         let encendida = |si: bool| if si { TRIGO } else { normal };
-        self.boton_banda(d.aleatorio, Icono::Aleatorio, encendida(o.aleatorio), Accion::Aleatorio);
-        let repetir = if o.repetir == Repetir::Pista { Icono::RepetirPista } else { Icono::Repetir };
-        self.boton_banda(d.repetir, repetir, encendida(o.repetir != Repetir::No), Accion::Repetir);
+        let nombre = if o.aleatorio { "Volver al orden de la lista" } else { "Reproducir en desorden" };
+        self.boton_banda(d.aleatorio, Icono::Aleatorio, encendida(o.aleatorio), Accion::Aleatorio, nombre);
+        // El nombre dice lo que hará el clic.
+        let (repetir, nombre) = match o.repetir {
+            Repetir::No => (Icono::Repetir, "Repetir la lista"),
+            Repetir::Lista => (Icono::Repetir, "Repetir esta canción"),
+            Repetir::Pista => (Icono::RepetirPista, "Dejar de repetir"),
+        };
+        self.boton_banda(d.repetir, repetir, encendida(o.repetir != Repetir::No), Accion::Repetir, nombre);
         for (r, si) in [(d.aleatorio, o.aleatorio), (d.repetir, o.repetir != Repetir::No)] {
             if si {
                 // El color solo no basta para distinguir lo encendido.
@@ -133,21 +154,24 @@ impl Obra<'_> {
             return;
         }
         let en_cola = self.app.panel.destino == crate::nucleo::panel::Destino::Cola;
-        self.boton_banda(d.cola, Icono::Cola, if en_cola { TRIGO } else { BANDA_TEXTO }, Accion::VerCola);
+        let (color, nombre) = if en_cola { (TRIGO, "Cerrar la cola") } else { (BANDA_TEXTO, "Lo que viene") };
+        self.boton_banda(d.cola, Icono::Cola, color, Accion::VerCola, nombre);
         if vacia {
             return;
         }
         match self.app.guardada {
             Some((_, true)) => {
-                self.boton_banda(d.guardar, Icono::Disco, TRIGO, Accion::GuardarActual);
+                let nombre = "Quitar de Canciones que te gustan";
+                self.boton_banda(d.guardar, Icono::Disco, TRIGO, Accion::GuardarActual, nombre);
                 self.icono(Icono::Hecho, d.guardar, 22, BANDA);
             }
             Some((_, false)) => {
-                self.boton_banda(d.guardar, Icono::Guardar, BANDA_TEXTO, Accion::GuardarActual)
+                let nombre = "Guardar en Canciones que te gustan";
+                self.boton_banda(d.guardar, Icono::Guardar, BANDA_TEXTO, Accion::GuardarActual, nombre)
             }
             None => {}
         }
-        self.boton_banda(d.spotify, Icono::Spotify, BANDA_TEXTO, Accion::EnSpotify);
+        self.boton_banda(d.spotify, Icono::Spotify, BANDA_TEXTO, Accion::EnSpotify, "Abrir en Spotify");
         if d.ancha && self.app.rep.en_marcha() {
             let calidad = match self.app.rep.calidad {
                 Calidad::Desconocida => String::new(),
@@ -168,7 +192,8 @@ impl Obra<'_> {
         let d = self.d;
         let paso = paso_de_volumen(self.app.rep.volumen);
         let icono = if paso == 0 { Icono::Silencio } else { Icono::Altavoz };
-        self.boton_banda(d.altavoz, icono, BANDA_TEXTO, Accion::Silencio);
+        let nombre = if paso == 0 { "Volver a oír" } else { "Silenciar" };
+        self.boton_banda(d.altavoz, icono, BANDA_TEXTO, Accion::Silencio, nombre);
         let r = d.volumen;
         let grosor = (r.an * 5 / 8 / PASOS_VOLUMEN).max(1);
         let viva = self.encima(Accion::Volumen) || self.app.arrastre == Some(Arrastre::Volumen);
@@ -184,6 +209,8 @@ impl Obra<'_> {
             self.rect(Rect::nuevo(x, y, grosor, alto), color);
         }
         self.zona(r, Accion::Volumen);
+        let nombre = format!("Volumen: {} % (Ctrl + arriba o abajo)", self.app.rep.volumen);
+        self.nombrar(r, Accion::Volumen, nombre);
     }
 
     fn dial(&mut self, vacia: bool) {

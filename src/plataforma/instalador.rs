@@ -24,11 +24,11 @@ use windows_sys::Win32::Security::WinTrust::{
     WTHelperGetProvSignerFromChain, WTHelperProvDataFromStateData, WinVerifyTrust,
 };
 
+use super::archivos;
 use super::http::{self, Http, Peticion};
 use super::motor::{SIN_CONSOLA, carpeta};
 use super::proceso::{Orden, Trabajo, lanzar};
 use super::sistema::{ancho_ruta, carpeta_de_windows};
-use super::{archivos, sistema};
 use crate::nucleo::app::AvisoMotor;
 
 pub const ARGUMENTO: &str = "--instalar-motor";
@@ -191,10 +191,10 @@ fn revisar_firma(exe: &Path, anulados: bool) -> Result<String, i32> {
     };
     let mut accion = WINTRUST_ACTION_GENERIC_VERIFY_V2;
     unsafe {
-        let estado = WinVerifyTrust(sistema::NINGUNA, &mut accion, &mut datos as *mut _ as *mut c_void);
+        let estado = WinVerifyTrust(null_mut(), &mut accion, &mut datos as *mut _ as *mut c_void);
         let quien = if estado == 0 { organizacion(&datos) } else { None };
         datos.dwStateAction = WTD_STATEACTION_CLOSE;
-        WinVerifyTrust(sistema::NINGUNA, &mut accion, &mut datos as *mut _ as *mut c_void);
+        WinVerifyTrust(null_mut(), &mut accion, &mut datos as *mut _ as *mut c_void);
         if estado == 0 { Ok(quien.unwrap_or_default()) } else { Err(estado) }
     }
 }

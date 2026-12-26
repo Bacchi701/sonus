@@ -554,8 +554,10 @@ impl App {
         if cambios.tiene(Cambios::PISTA | Cambios::COLA) && self.panel.destino == Destino::Cola {
             self.pedir_cola();
         }
-        if cambios.tiene(Cambios::MARCHA) && self.rep.marcha() == Marcha::Sonando && self.medir_en.is_none() {
-            self.medir_en = Some(reloj.mono + 45_000);
+        if cambios.tiene(Cambios::MARCHA) && self.rep.marcha() == Marcha::Sonando {
+            // Para empezar usó memoria que mientras suena ya no necesita.
+            self.adelgazar(20_000, true, reloj);
+            self.medir_en.get_or_insert(reloj.mono + 45_000);
         }
         if cambios != Cambios::default() {
             self.ensuciar(Sucio::BANDA);
@@ -624,7 +626,7 @@ impl App {
         let emparejando = self.motor == EstadoMotor::SinEmparejar && self.medidas.is_some();
         if self.rep.pausa_larga(ahora) && self.pedido.is_none() && !emparejando {
             self.apagar_motor(reloj);
-            self.adelgazar_en = Some(ahora + 1500);
+            self.adelgazar(1500, false, reloj);
             self.medir_en = Some(ahora + 20_000);
             // Este es el mejor momento para renovar el motor: nadie lo está usando.
             if reloj.epoca / 1000 - self.ajustes.motor_fecha > MOTOR_VIEJO_S {

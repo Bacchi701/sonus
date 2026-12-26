@@ -33,6 +33,10 @@ pub const NOMBRE: &str = "Chincol";
 const MOTOR_VIEJO_S: i64 = 60 * 86_400;
 const ESPERA_BUSQUEDA_MS: u64 = 350;
 const ESPERA_CARGA_MS: u64 = 120;
+/// Quietud del puntero antes de mostrar el nombre de un botón.
+const ESPERA_ROTULO_MS: u64 = 600;
+/// Tiempo para confirmar que se quiere borrar todo.
+const ESPERA_BORRAR_MS: u64 = 8000;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EstadoMotor {
@@ -118,8 +122,10 @@ pub enum Efecto {
     InicioConWindows(bool),
     TeclasMultimedia(bool),
     Medir,
-    /// Devuelve a Windows la memoria que no se está usando.
-    Adelgazar,
+    /// Devuelve a Windows la memoria que no se está usando, y si se pide, también la del motor.
+    Adelgazar {
+        motor: bool,
+    },
     Bandeja,
     CerrarVentana,
     Salir,
@@ -267,6 +273,8 @@ pub struct App {
     /// Se está escribiendo en el campo de texto.
     pub campo_enfocado: bool,
     pub encima: Option<Accion>,
+    /// Hay que decir cómo se llama lo que está bajo el puntero.
+    pub rotulo: bool,
     /// Posición del puntero, para mostrar el tiempo sobre el dial.
     pub puntero: (i32, i32),
     pub arrastre: Option<Arrastre>,
@@ -305,6 +313,10 @@ pub struct App {
     cargar_en: Option<u64>,
     medir_en: Option<u64>,
     adelgazar_en: Option<u64>,
+    adelgazar_motor: bool,
+    rotulo_en: Option<u64>,
+    /// Hasta cuándo vale el primer clic en borrar todo.
+    borrar_hasta: Option<u64>,
     efectos: Vec<Efecto>,
     sucio: Sucio,
 }
@@ -331,6 +343,7 @@ impl App {
             oculta: false,
             campo_enfocado: false,
             encima: None,
+            rotulo: false,
             puntero: (-1, -1),
             arrastre: None,
             foco: Foco::default(),
@@ -363,6 +376,9 @@ impl App {
             cargar_en: None,
             medir_en: None,
             adelgazar_en: None,
+            adelgazar_motor: false,
+            rotulo_en: None,
+            borrar_hasta: None,
             efectos: Vec::new(),
             sucio: Sucio::default(),
             ajustes,
@@ -473,7 +489,7 @@ impl App {
             self.encender(reloj);
         }
         self.medir_en = Some(reloj.mono + 3000);
-        self.adelgazar_en = Some(reloj.mono + 8000);
+        self.adelgazar(8000, true, reloj);
         self.ensuciar(Sucio::TODO);
     }
 
@@ -504,6 +520,9 @@ impl App {
         self.biblioteca = Biblioteca::en(self.biblioteca.seccion);
         self.caratulas.vaciar();
         self.encima = None;
+        self.rotulo = false;
+        self.rotulo_en = None;
+        self.borrar_hasta = None;
         self.arrastre = None;
         self.anuncio = None;
         self.objetivo = None;
@@ -513,8 +532,15 @@ impl App {
         self.texto_clave = String::new();
         self.anotar_retorno(reloj);
         self.efecto(Efecto::GuardarAjustes);
-        self.adelgazar_en = Some(reloj.mono + 4000);
+        self.adelgazar(4000, true, reloj);
         self.medir_en = Some(reloj.mono + 45_000);
+    }
+
+    /// Programa la próxima devolución de memoria. El motor solo entra cuando dejó algo atrás: al
+    /// navegar no cambia, y no hay por qué molestarlo mientras suena.
+    fn adelgazar(&mut self, espera: u64, motor: bool, reloj: Reloj) {
+        self.adelgazar_en = Some(reloj.mono + espera);
+        self.adelgazar_motor |= motor;
     }
 
     // ---- Reloj ------------------------------------------------------------------------------
@@ -523,7 +549,15 @@ impl App {
     pub fn proximo(&self, reloj: Reloj) -> Option<u64> {
         let ahora = reloj.mono;
         let mut plazos: Vec<u64> = Vec::new();
-        let fijos = [self.busqueda_en, self.cargar_en, self.medir_en, self.adelgazar_en, self.dispositivo_en];
+        let fijos = [
+            self.busqueda_en,
+            self.cargar_en,
+            self.medir_en,
+            self.adelgazar_en,
+            self.dispositivo_en,
+            self.rotulo_en,
+            self.borrar_hasta,
+        ];
         plazos.extend(fijos.into_iter().flatten());
         plazos.extend(self.anuncio.as_ref().map(|a| a.hasta));
         plazos.extend(self.pedido.as_ref().and_then(|p| p.proxima_revision(ahora)).map(|ms| ahora + ms));
@@ -558,10 +592,18 @@ impl App {
             self.cargar_visible();
         }
         if vencio(&mut self.adelgazar_en) {
-            self.efecto(Efecto::Adelgazar);
+            let motor = std::mem::take(&mut self.adelgazar_motor);
+            self.efecto(Efecto::Adelgazar { motor });
         }
         if vencio(&mut self.medir_en) {
             self.efecto(Efecto::Medir);
+        }
+        if vencio(&mut self.rotulo_en) {
+            self.rotulo = true;
+            self.ensuciar(Sucio::TODO);
+        }
+        if vencio(&mut self.borrar_hasta) {
+            self.ensuciar(Sucio::PANEL);
         }
         if self.anuncio.as_ref().is_some_and(|a| a.hasta <= ahora) {
             self.anuncio = None;
@@ -771,12 +813,22 @@ impl App {
                 }
             }
             Ajuste::Desconectar => {
-                self.desconectar(reloj);
+                if self.borrar_hasta.take().is_some() {
+                    self.desconectar(reloj);
+                } else {
+                    self.borrar_hasta = Some(reloj.mono + ESPERA_BORRAR_MS);
+                    self.ensuciar(Sucio::PANEL);
+                }
                 return;
             }
         }
         self.efecto(Efecto::GuardarAjustes);
         self.ensuciar(Sucio::TODO);
+    }
+
+    /// Se hizo un primer clic en borrar todo y falta el segundo.
+    pub fn por_borrar(&self) -> bool {
+        self.borrar_hasta.is_some()
     }
 
     /// Una respuesta con permiso vencido cambia el estado de toda la app.

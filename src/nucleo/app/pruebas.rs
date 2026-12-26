@@ -528,9 +528,34 @@ fn el_menu_actua_sobre_la_fila_elegida() {
 }
 
 #[test]
+fn navegar_no_molesta_al_motor() {
+    let mut b = Banco::listo();
+    b.avanzar(30_000);
+    b.suena(&uri(7), LISTA, 0);
+    b.avanzar(30_000);
+    assert!(b.otros.contains(&Efecto::Adelgazar { motor: true }), "suelta lo que usó para empezar");
+    b.otros.clear();
+    b.hacer(|a, r| a.accionar(Accion::Consumo, r));
+    b.avanzar(30_000);
+    assert!(b.otros.contains(&Efecto::Adelgazar { motor: false }));
+    assert!(!b.otros.contains(&Efecto::Adelgazar { motor: true }));
+    b.hacer(|a, r| a.cerrar_ventana(r));
+    b.avanzar(30_000);
+    assert!(b.otros.contains(&Efecto::Adelgazar { motor: true }));
+}
+
+#[test]
 fn desconectar_borra_todo() {
     let mut b = Banco::listo();
     b.suena(&uri(7), LISTA, 0);
+    // Un clic suelto no borra nada, y si se deja pasar hay que empezar de nuevo.
+    for _ in 0..2 {
+        b.hacer(|a, r| a.ajustar(Ajuste::Desconectar, r));
+        assert!(b.app.por_borrar() && !b.otros.contains(&Efecto::Desconectar));
+        b.avanzar(10_000);
+        assert!(!b.app.por_borrar());
+    }
+    b.hacer(|a, r| a.ajustar(Ajuste::Desconectar, r));
     b.hacer(|a, r| a.ajustar(Ajuste::Desconectar, r));
     assert!(b.motor.contains(&PedidoMotor::Apagar) && b.otros.contains(&Efecto::Desconectar));
     assert_eq!(b.app.ajustes.id_cliente, "");
@@ -552,4 +577,33 @@ fn en_una_sola_columna_se_va_y_se_vuelve() {
     assert!(b.app.distribucion().unwrap().buscador.is_some());
     b.hacer(|a, r| a.escribio(Cual::Buscador, "", r));
     assert_eq!(b.app.panel.destino, Destino::MeGusta);
+}
+
+#[test]
+fn el_nombre_de_un_boton_aparece_al_detenerse() {
+    let mut b = Banco::listo();
+    b.hacer(|a, r| a.mover(300, 100, Some(Accion::Aleatorio), r));
+    b.avanzar(400);
+    assert!(!b.app.rotulo);
+    b.avanzar(300);
+    assert!(b.app.rotulo);
+    // Moverse dentro del mismo botón no lo quita; pasar a otro lo cambia enseguida.
+    b.hacer(|a, r| a.mover(302, 100, Some(Accion::Aleatorio), r));
+    assert!(b.app.rotulo);
+    b.hacer(|a, r| a.mover(340, 100, Some(Accion::Repetir), r));
+    assert!(!b.app.rotulo);
+    b.avanzar(150);
+    assert!(b.app.rotulo);
+    // Al pulsar ya no hace falta, y no vuelve mientras no se salga.
+    b.hacer(|a, r| a.pulsar(Some(Accion::Repetir), 340, 100, r));
+    b.avanzar(2000);
+    assert!(!b.app.rotulo);
+    // Lo que ya se lee solo no lleva nombre.
+    b.hacer(|a, r| a.mover(500, 400, Some(Accion::Fila(3)), r));
+    b.avanzar(2000);
+    assert!(!b.app.rotulo);
+    b.hacer(|a, r| a.mover(300, 100, Some(Accion::Aleatorio), r));
+    b.avanzar(700);
+    b.hacer(|a, _| a.salio_puntero());
+    assert!(!b.app.rotulo);
 }

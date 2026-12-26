@@ -55,11 +55,13 @@ jobs:
             -addext 'subjectAltName=IP:127.0.0.1' -keyout clave.pem -out cert.pem 2>$null
           Import-Certificate -FilePath cert.pem -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
           $r = "target\simulacion\$env:OBJETIVO\release"
-          $pasos = if ('${{ inputs.real }}' -eq 'true') { 'recorrido,lastre,real' } else { 'recorrido,lastre' }
+          $pasos = if ('${{ inputs.real }}' -eq 'true') { 'recorrido,inicio,lastre,real' } else { 'recorrido,inicio,lastre' }
           $pausa = if ('${{ inputs.pausa }}' -eq 'true') { '--pausa' } else { @() }
           python -X utf8 herramientas/medir.py --app "$r\Chincol.exe" --motor "$r\examples\soloist_simulado.exe" `
             --tls cert.pem clave.pem --salida medicion --pasos $pasos $pausa
-          exit $LASTEXITCODE
+          $codigo = $LASTEXITCODE
+          Get-Content medicion\resultados.json
+          exit $codigo
 
       - name: Ejecutable
         if: always()
@@ -79,3 +81,27 @@ jobs:
             medicion/Chincol.exe
             medicion/resultados.json
             medicion/capturas
+
+  guardar:
+    # Deja las cifras y las capturas en la rama `medicion`, para mirarlas sin descargar nada. Va aparte
+    # porque es lo único que necesita permiso para escribir en el repositorio.
+    needs: probar
+    if: always() && needs.probar.result != 'cancelled'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - run: |
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name medicion --dir medicion
+          cd medicion
+          rm -f Chincol.exe
+          git init --quiet --initial-branch medicion
+          git add --all
+          git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com \
+            commit --quiet --message "Medición de $GITHUB_SHA"
+          gh auth setup-git
+          git push --force "https://github.com/$GITHUB_REPOSITORY.git" medicion

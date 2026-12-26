@@ -98,6 +98,7 @@ impl Obra<'_> {
             }
             self.icono(Icono::Atras, caja, 22, self.t.texto);
             self.zona_en(limite, caja, Accion::Atras);
+            self.nombrar(caja, Accion::Atras, "Volver (Esc)");
         }
     }
 
@@ -105,7 +106,9 @@ impl Obra<'_> {
         self.volver(Rect::nuevo(r.x, r.y + self.p(20), r.an, self.p(36)), limite);
         let e = self.app.panel.encabezado.clone();
         let destino = self.app.panel.destino;
-        let caratula = Rect::nuevo(r.x + self.p(EJE), r.y + self.p(20), self.p(104), self.p(104));
+        // En la vista angosta la carátula cede lugar al nombre.
+        let lado = if r.an >= self.p(520) { 104 } else { 64 };
+        let caratula = Rect::nuevo(r.x + self.p(EJE), r.y + self.p(20), self.p(lado), self.p(lado));
         if destino == Destino::MeGusta {
             self.ficha_me_gusta(caratula, 8);
         } else {
@@ -113,8 +116,8 @@ impl Obra<'_> {
             let icono = if artista { Icono::Persona } else { Icono::Nota };
             self.caratula(&e.imagen, caratula, 8, self.t.hueco, icono);
         }
-        let x = caratula.derecha() + self.p(20);
-        let an = r.derecha() - self.p(28) - x;
+        let x = caratula.derecha() + self.p(if lado > 64 { 20 } else { 14 });
+        let an = r.derecha() - self.p(if lado > 64 { 28 } else { 16 }) - x;
         let titulo = if e.titulo.is_empty() { "Cargando…" } else { &e.titulo };
         self.texto(
             Rect::nuevo(x, r.y + self.p(18), an, self.p(32)),
@@ -154,7 +157,8 @@ impl Obra<'_> {
                     Accion::TodoAleatorio,
                 );
             } else {
-                sigue = self.boton_redondo(limite, sigue, y, Icono::Aleatorio, Accion::TodoAleatorio);
+                let nombre = "Reproducir en desorden";
+                sigue = self.boton_redondo(limite, sigue, y, Icono::Aleatorio, Accion::TodoAleatorio, nombre);
             }
             sigue += hueco;
         }
@@ -169,12 +173,21 @@ impl Obra<'_> {
                 Accion::PanelEnSpotify,
             );
         } else {
-            self.boton_redondo(limite, sigue, y, Icono::Spotify, Accion::PanelEnSpotify);
+            self.boton_redondo(limite, sigue, y, Icono::Spotify, Accion::PanelEnSpotify, "Abrir en Spotify");
         }
     }
 
-    fn boton_redondo(&mut self, limite: Rect, x: i32, y: i32, icono: Icono, accion: Accion) -> i32 {
+    fn boton_redondo(
+        &mut self,
+        limite: Rect,
+        x: i32,
+        y: i32,
+        icono: Icono,
+        accion: Accion,
+        nombre: &str,
+    ) -> i32 {
         let r = Rect::nuevo(x, y, self.p(36), self.p(36));
+        self.nombrar(r, accion, nombre);
         let base = mezclar(self.t.hoja, self.t.elegida, 120);
         self.redondo(r, 8, if self.encima(accion) { self.t.elegida } else { base });
         self.icono(icono, r, 20, self.t.texto);
@@ -290,7 +303,13 @@ impl Obra<'_> {
         let icono = if f.uri.clase == uri::Clase::Artista { Icono::Persona } else { Icono::Nota };
         self.caratula(&f.imagenes.fila, caratula, 4, self.t.hueco, icono);
         self.texto(self.linea(r, 8, 21), &f.nombre, Fuente::Cuerpo, self.t.texto, Lado::Izquierda);
-        self.texto(self.linea(r, 29, 18), &f.detalle, Fuente::Menuda, self.t.suave, Lado::Izquierda);
+        // En la página de un artista sobra repetir su nombre en cada álbum.
+        let anio = f.detalle.strip_prefix(self.app.panel.encabezado.titulo.as_str());
+        let detalle = match anio.and_then(|r| r.strip_prefix(", ")) {
+            Some(anio) if anio.len() == 4 => format!("{anio}, {}", tiempo::canciones(f.total)),
+            _ => f.detalle.to_string(),
+        };
+        self.texto(self.linea(r, 29, 18), &detalle, Fuente::Menuda, self.t.suave, Lado::Izquierda);
     }
 
     fn falla(&mut self, r: Rect, limite: Rect) {
@@ -398,6 +417,9 @@ impl Obra<'_> {
                     _ => version_del_motor(aj.motor_fecha, self.reloj.epoca / 1000),
                 },
             ),
+            Ajuste::Desconectar if self.app.por_borrar() => {
+                ("¿Borrar tu permiso, tu clave y las copias?", "Haz clic de nuevo para confirmar.".into())
+            }
             Ajuste::Desconectar => (
                 "Desconectar y borrar mis datos",
                 "Quita de este equipo tu permiso, tu clave y las copias.".into(),
@@ -414,6 +436,7 @@ impl Obra<'_> {
             Ajuste::Cuenta if entrar => "Conectar",
             Ajuste::Cuenta | Ajuste::Clave => "Cambiar",
             Ajuste::Motor => "Actualizar",
+            Ajuste::Desconectar if self.app.por_borrar() => "Sí, borrar",
             Ajuste::Desconectar => "Borrar",
             _ => "",
         };

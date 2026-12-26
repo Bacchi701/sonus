@@ -37,6 +37,8 @@ pub struct Escena {
     pub trazadas: Vec<Trazada>,
     pub zonas: Vec<Zona>,
     pub campo: Option<Campo>,
+    /// Lugar del nombre del botón que está bajo el puntero.
+    pub rotulo: Option<Rect>,
 }
 
 impl Escena {
@@ -58,13 +60,21 @@ struct Obra<'a> {
     t: &'a Tema,
     medidor: &'a dyn Medidor,
     reloj: Reloj,
+    /// Botón bajo el puntero y su nombre, para dibujarlo encima de todo lo demás.
+    rotulo: Option<(Rect, String)>,
     e: Escena,
 }
 
 pub fn componer(app: &App, t: &Tema, medidor: &dyn Medidor, reloj: Reloj) -> Option<Escena> {
     let d = app.distribucion()?;
-    let e = Escena { d, trazadas: Vec::with_capacity(256), zonas: Vec::with_capacity(64), campo: None };
-    let mut o = Obra { app, d, m: d.m, t, medidor, reloj, e };
+    let e = Escena {
+        d,
+        trazadas: Vec::with_capacity(256),
+        zonas: Vec::with_capacity(64),
+        campo: None,
+        rotulo: None,
+    };
+    let mut o = Obra { app, d, m: d.m, t, medidor, reloj, rotulo: None, e };
     if app.en_asistente() {
         o.asistente();
     } else {
@@ -73,6 +83,7 @@ pub fn componer(app: &App, t: &Tema, medidor: &dyn Medidor, reloj: Reloj) -> Opt
     }
     o.recorte(Rect::nuevo(0, 0, d.m.an, d.m.al));
     o.banda();
+    o.dibujar_rotulo();
     o.anuncio();
     Some(o.e)
 }
@@ -140,6 +151,29 @@ impl Obra<'_> {
 
     fn encima(&self, accion: Accion) -> bool {
         self.app.arrastre.is_none() && self.app.encima == Some(accion)
+    }
+
+    /// Anota cómo se llama un botón que no lleva texto.
+    fn nombrar(&mut self, r: Rect, accion: Accion, nombre: impl Into<String>) {
+        if self.app.rotulo && self.encima(accion) {
+            self.rotulo = Some((r, nombre.into()));
+        }
+    }
+
+    fn dibujar_rotulo(&mut self) {
+        let Some((boton, nombre)) = self.rotulo.take() else { return };
+        let (an, al) = (self.ancho(&nombre, Fuente::Menuda) + self.p(20), self.p(26));
+        let borde = self.p(6);
+        let x = (boton.x + (boton.an - an) / 2).min(self.m.an - an - borde).max(borde);
+        let abajo = boton.abajo() + borde;
+        let y = if abajo + al <= self.m.al { abajo } else { boton.y - al - borde };
+        let r = Rect::nuevo(x, y, an, al);
+        // Contrasta con lo que tiene detrás: la franja es oscura en los dos temas.
+        let sobre_oscuro = self.t.oscuro || boton.y < self.d.banda.abajo();
+        let (fondo, color) = if sobre_oscuro { (0xE7EBF5, 0x17213A) } else { (0x17213A, 0xF7F9FC) };
+        self.redondo(r, 6, fondo);
+        self.texto(r, &nombre, Fuente::Menuda, color, Lado::Centro);
+        self.e.rotulo = Some(r);
     }
 
     fn ancho(&self, texto: &str, fuente: Fuente) -> i32 {

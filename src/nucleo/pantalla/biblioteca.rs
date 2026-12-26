@@ -41,6 +41,7 @@ impl Obra<'_> {
             let color = if self.encima(Accion::LimpiarBusqueda) { self.t.texto } else { self.t.suave };
             self.icono(Icono::Cerrar, x, 16, color);
             self.zona(x, Accion::LimpiarBusqueda);
+            self.nombrar(x, Accion::LimpiarBusqueda, "Borrar la búsqueda (Esc)");
         }
         let alto = self.p(20);
         self.e.campo = Some(Campo {
@@ -162,8 +163,11 @@ impl Obra<'_> {
         let x = r.x + self.p(EJE);
         let an = r.an - self.p(EJE + 16);
         let color = if suena && !self.app.rep.pista.vacia() { self.t.acento } else { self.t.texto };
+        // Bajo la pestaña Artistas no hace falta decir que cada uno es un artista.
+        let solo = self.app.biblioteca.seccion == Seccion::Artistas;
+        let detalle = if solo { String::new() } else { detalle };
         self.texto(
-            Rect::nuevo(x, r.y + self.p(8), an, self.p(21)),
+            Rect::nuevo(x, r.y + self.p(if solo { 17 } else { 8 }), an, self.p(21)),
             &nombre,
             Fuente::Cuerpo,
             color,
@@ -195,6 +199,7 @@ impl Obra<'_> {
         let activo = self.app.panel.destino == Destino::Ajustes || self.encima(Accion::Ajustes);
         self.icono(Icono::Ajustes, boton, 20, if activo { self.t.texto } else { self.t.suave });
         self.zona(boton, Accion::Ajustes);
+        self.nombrar(boton, Accion::Ajustes, "Ajustes");
 
         let ahora = self.app.ajustes.consumo.ahora;
         let texto = if ahora.app == 0 {
@@ -210,6 +215,7 @@ impl Obra<'_> {
         let color = if encima { self.t.texto } else { self.t.suave };
         self.texto(zona, &texto, Fuente::Menuda, color, Lado::Izquierda);
         self.zona(zona, Accion::Consumo);
+        self.nombrar(zona, Accion::Consumo, "Ver si cumple la meta de memoria");
     }
 
     /// Texto en varios renglones. Devuelve dónde termina.

@@ -78,7 +78,7 @@ impl App {
         if self.panel.destino == Destino::Cola {
             self.pedir_cola();
         }
-        self.adelgazar_en = Some(reloj.mono + 10_000);
+        self.adelgazar(10_000, false, reloj);
         self.ensuciar(Sucio::TODO);
     }
 

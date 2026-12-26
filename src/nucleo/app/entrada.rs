@@ -114,6 +114,11 @@ impl App {
                 // Sobre el dial, el tiempo que se muestra sigue al puntero.
                 if encima != self.encima || encima == Some(Accion::Dial) {
                     let (antes, ahora) = (parte_de(self.encima), parte_de(encima));
+                    if encima != self.encima {
+                        let espera = if self.rotulo { 100 } else { ESPERA_ROTULO_MS };
+                        self.quitar_rotulo();
+                        self.rotulo_en = encima.filter(|a| es_icono(*a)).map(|_| reloj.mono + espera);
+                    }
                     self.encima = encima;
                     self.ensuciar(antes);
                     self.ensuciar(ahora);
@@ -122,7 +127,15 @@ impl App {
         }
     }
 
+    fn quitar_rotulo(&mut self) {
+        self.rotulo_en = None;
+        if std::mem::take(&mut self.rotulo) {
+            self.ensuciar(Sucio::TODO);
+        }
+    }
+
     pub fn salio_puntero(&mut self) {
+        self.quitar_rotulo();
         if self.arrastre.is_none() && self.encima.is_some() {
             self.ensuciar(parte_de(self.encima));
             self.encima = None;
@@ -132,6 +145,7 @@ impl App {
     pub fn pulsar(&mut self, accion: Option<Accion>, x: i32, y: i32, reloj: Reloj) {
         self.con_teclado = false;
         self.puntero = (x, y);
+        self.quitar_rotulo();
         let Some(d) = self.distribucion() else { return };
         let Some(accion) = accion else { return };
         match accion {
@@ -660,6 +674,30 @@ fn parte_de(accion: Option<Accion>) -> Sucio {
         ) => Sucio::PANEL,
         Some(_) => Sucio::BANDA,
     }
+}
+
+/// Botones que no llevan texto, o que lo pierden cuando falta lugar.
+fn es_icono(accion: Accion) -> bool {
+    use Accion::*;
+    matches!(
+        accion,
+        Alternar
+            | Siguiente
+            | Anterior
+            | Aleatorio
+            | Repetir
+            | GuardarActual
+            | VerCola
+            | EnSpotify
+            | Silencio
+            | Volumen
+            | Consumo
+            | Ajustes
+            | TodoAleatorio
+            | PanelEnSpotify
+            | Atras
+            | LimpiarBusqueda
+    )
 }
 
 /// Punto del mango que se tomó. Un clic fuera del mango lo centra en el puntero.

@@ -1,8 +1,11 @@
 //! El icono junto al reloj, los menús y las teclas multimedia del teclado.
 
-use std::ptr::null;
+use std::ptr::{null, null_mut};
 
 use windows_sys::Win32::Foundation::{HWND, POINT};
+use windows_sys::Win32::System::LibraryLoader::{
+    GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
+};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey, VK_MEDIA_NEXT_TRACK, VK_MEDIA_PLAY_PAUSE,
     VK_MEDIA_PREV_TRACK, VK_MEDIA_STOP,
@@ -12,6 +15,7 @@ use windows_sys::Win32::UI::Shell::{
     NIM_DELETE, NIM_MODIFY, NIM_SETVERSION, NOTIFYICON_VERSION_4, NOTIFYICONDATAW, Shell_NotifyIconW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
+use windows_sys::core::w;
 
 use super::sistema::{ancho, copiar_en};
 use crate::nucleo::app::{Comando, Opcion};
@@ -74,9 +78,34 @@ impl Bandeja {
     }
 }
 
+/// Pide que los menús sean del mismo color que la app.
+///
+/// Windows sabe dibujarlos en oscuro, pero solo lo ofrece con estas dos funciones sin nombre. Si una
+/// versión no las tiene, los menús quedan claros y nada más.
+fn colorear_menus(oscuro: bool) {
+    const ELEGIR_MODO: usize = 135;
+    const OLVIDAR_COLORES: usize = 136;
+    unsafe {
+        let temas = LoadLibraryExW(w!("uxtheme.dll"), null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32);
+        if temas.is_null() {
+            return;
+        }
+        let elegir = GetProcAddress(temas, ELEGIR_MODO as *const u8);
+        let olvidar = GetProcAddress(temas, OLVIDAR_COLORES as *const u8);
+        if let (Some(elegir), Some(olvidar)) = (elegir, olvidar) {
+            type Elegir = unsafe extern "system" fn(i32) -> i32;
+            type Olvidar = unsafe extern "system" fn();
+            // 2 es siempre oscuro y 3 siempre claro.
+            std::mem::transmute::<_, Elegir>(elegir)(if oscuro { 2 } else { 3 });
+            std::mem::transmute::<_, Olvidar>(olvidar)();
+        }
+    }
+}
+
 /// Muestra un menú y devuelve lo que se eligió. No vuelve hasta que se cierra, y mientras tanto la
 /// ventana sigue recibiendo mensajes: hay que llamarla sin tener prestado el estado.
-pub fn menu(ventana: HWND, opciones: &[Opcion], p: POINT) -> Option<Comando> {
+pub fn menu(ventana: HWND, opciones: &[Opcion], p: POINT, oscuro: bool) -> Option<Comando> {
+    colorear_menus(oscuro);
     unsafe {
         let menu = CreatePopupMenu();
         if menu.is_null() {

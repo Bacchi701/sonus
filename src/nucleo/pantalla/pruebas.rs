@@ -157,3 +157,36 @@ fn siempre_que_suena_algo_esta_la_marca_de_spotify() {
         assert_eq!(color, tema::BANDA_TEXTO);
     }
 }
+
+#[test]
+fn todo_boton_sin_texto_dice_su_nombre() {
+    use Accion::*;
+    for m in tamanos() {
+        let mut app = preparada(m);
+        sonando(&mut app);
+        app.escribio(Cual::Buscador, "algo", RELOJ);
+        app.rotulo = true;
+        let ventana = Rect::nuevo(0, 0, m.an, m.al);
+        for accion in [
+            Alternar,
+            Siguiente,
+            Anterior,
+            Aleatorio,
+            Repetir,
+            VerCola,
+            EnSpotify,
+            Silencio,
+            Volumen,
+            LimpiarBusqueda,
+        ] {
+            app.encima = Some(accion);
+            let e = ver(&app);
+            let boton = e.zonas.iter().find(|z| z.accion == accion).expect("no está el botón").r;
+            let r = e.rotulo.unwrap_or_else(|| panic!("{accion:?} no dice su nombre en {m:?}"));
+            assert_eq!(r.cruce(&ventana), r, "se sale de la ventana: {accion:?} en {m:?}");
+            assert!(!r.toca(&boton), "tapa el botón: {accion:?} en {m:?}");
+        }
+        app.encima = Some(Dial);
+        assert_eq!(ver(&app).rotulo, None);
+    }
+}

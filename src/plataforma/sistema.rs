@@ -3,7 +3,7 @@
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::ptr::{null, null_mut};
+use std::ptr::null_mut;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use windows_sys::Win32::Foundation::{ERROR_SUCCESS, GlobalFree, HWND};
@@ -161,7 +161,3 @@ pub fn iniciar_con_windows(si: bool) {
         }
     }
 }
-
-/// Puntero nulo con nombre, para que se entienda qué se está dejando en blanco.
-pub const NINGUNA: HWND = null_mut();
-pub const SIN_TEXTO: *const u16 = null();
