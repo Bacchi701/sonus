@@ -315,6 +315,11 @@ impl Obra<'_> {
 
     fn falla(&mut self, r: Rect, limite: Rect) {
         let Some(falla) = &self.app.panel.falla else { return };
+        if self.app.panel.solo_se_escucha() {
+            let texto = "Spotify no deja que otras apps vean las canciones de esta lista. Igual puedes reproducirla con el botón de arriba.";
+            self.parrafo(texto, self.linea(r, 14, 0), Fuente::Cuerpo, self.t.texto);
+            return;
+        }
         let vencida = matches!(self.app.sesion, Sesion::Vencida | Sesion::SinEntrar | Sesion::Entrando);
         let y = self.parrafo(&falla.mensaje(), self.linea(r, 14, 0), Fuente::Cuerpo, self.t.texto);
         let texto = if vencida { "Volver a entrar" } else { "Reintentar" };

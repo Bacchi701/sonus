@@ -43,6 +43,8 @@ pub struct Estante {
     pub fichas: Vec<Ficha>,
     /// Lo que va llegando mientras se vuelve a cargar todo.
     nuevas: Vec<Ficha>,
+    /// Cuántas dice Spotify que hay. Puede contar listas que no muestra a otras apps.
+    total: Option<u32>,
     revisado: Option<u64>,
     en_camino: bool,
     pub fallo: bool,
@@ -183,10 +185,8 @@ impl Biblioteca {
     pub fn recibir(&mut self, s: Seccion, desde: u32, pagina: Pagina<Ficha>, ahora: u64) -> Paso {
         let e = &mut self.estantes[s as usize];
         let primera = desde == 0;
-        let llegaron = pagina.elementos.len();
-        let igual =
-            primera && pagina.total as usize == e.fichas.len() && e.fichas.starts_with(&pagina.elementos);
-        if igual {
+        let conocido = e.total.unwrap_or(e.fichas.len() as u32);
+        if primera && pagina.total == conocido && e.fichas.starts_with(&pagina.elementos) {
             e.en_camino = false;
             e.revisado = Some(ahora);
             return Paso::Nada;
@@ -197,8 +197,8 @@ impl Biblioteca {
         e.nuevas.extend(pagina.elementos);
         // Los artistas avanzan con marcador; el resto, con posición. Spotify puede entregar menos
         // elementos que los pedidos, así que la posición siguiente se calcula con lo recibido.
-        let siguiente = desde + llegaron as u32;
-        let quedan = llegaron > 0
+        let siguiente = desde + pagina.recibidos;
+        let quedan = pagina.recibidos > 0
             && match s {
                 Seccion::Artistas => pagina.siguiente.is_some(),
                 _ => siguiente < pagina.total,
@@ -212,6 +212,7 @@ impl Biblioteca {
         }
         e.en_camino = false;
         e.revisado = Some(ahora);
+        e.total = Some(pagina.total);
         e.fichas = std::mem::take(&mut e.nuevas);
         e.fichas.shrink_to_fit();
         Paso::Guardar
@@ -284,11 +285,7 @@ mod pruebas {
     }
 
     fn pagina(desde: usize, hasta: usize, total: u32) -> Pagina<Ficha> {
-        Pagina {
-            elementos: (desde..hasta).map(|n| ficha(n, &format!("Lista {n}"))).collect(),
-            total,
-            siguiente: None,
-        }
+        Pagina::de((desde..hasta).map(|n| ficha(n, &format!("Lista {n}"))).collect(), total)
     }
 
     #[test]
@@ -322,6 +319,24 @@ mod pruebas {
         assert_eq!(b.estante(Seccion::Albumes).fichas.len(), 20);
         assert_eq!(b.recibir(Seccion::Albumes, 20, pagina(0, 1, 21), 2), Paso::Guardar);
         assert_eq!(b.estante(Seccion::Albumes).fichas.len(), 21);
+    }
+
+    #[test]
+    fn las_listas_que_spotify_esconde_no_desordenan_las_paginas() {
+        // De 50 pedidas, 5 llegan vacías: la segunda página empieza en la 50, no en la 45.
+        let con_huecos = |desde, hasta| Pagina { recibidos: 50, ..pagina(desde, hasta, 60) };
+        let mut b = Biblioteca::default();
+        b.actualizar(Seccion::Listas, 0, false);
+        assert!(matches!(b.recibir(Seccion::Listas, 0, con_huecos(0, 45), 0), Paso::Pedir(50, _)));
+        assert_eq!(b.recibir(Seccion::Listas, 50, pagina(50, 60, 60), 0), Paso::Guardar);
+        assert_eq!(b.actual().fichas.len(), 55);
+        // Si nada cambió, alcanza con mirar la primera página.
+        b.actualizar(Seccion::Listas, 0, true);
+        assert_eq!(b.recibir(Seccion::Listas, 0, con_huecos(0, 45), 1), Paso::Nada);
+        // Una página entera de listas escondidas no corta la carga.
+        b.actualizar(Seccion::Listas, 0, true);
+        let vacia = Pagina { recibidos: 50, ..pagina(0, 0, 90) };
+        assert!(matches!(b.recibir(Seccion::Listas, 0, vacia, 2), Paso::Pedir(50, _)));
     }
 
     #[test]
@@ -364,7 +379,7 @@ mod pruebas {
         b.actualizar(Seccion::Listas, 0, false);
         let fichas =
             vec![ficha(1, "Para la mañana"), ficha(2, "Canción de autor"), ficha(3, "Mañanas de campo")];
-        b.recibir(Seccion::Listas, 0, Pagina { elementos: fichas, total: 3, siguiente: None }, 0);
+        b.recibir(Seccion::Listas, 0, Pagina::de(fichas, 3), 0);
         let nombres = |t: &str| b.buscar(t, 5).iter().map(|f| f.nombre.to_string()).collect::<Vec<_>>();
         assert_eq!(nombres("manana"), ["Mañanas de campo", "Para la mañana"]);
         assert_eq!(nombres("cancion AUT"), ["Canción de autor"]);

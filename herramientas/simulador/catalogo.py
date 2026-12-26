@@ -132,6 +132,10 @@ class Catalogo:
             self.listas[id_] = {"id": id_, "name": nombre, "uri": uri("playlist", id_), "pistas": pistas, "n": n}
         self.guardados = azar.sample(list(self.albumes), 34)
         self.seguidos = ids[:14]
+        # Una lista que arma Spotify: se puede reproducir, pero no deja ver qué tiene.
+        id_ = id_de("lista de Spotify")
+        pistas = azar.sample(todas, 30)
+        self.listas[id_] = {"id": id_, "name": "Mezcla de la semana", "uri": uri("playlist", id_), "pistas": pistas, "n": -1}
 
     def _album(self, azar, artista, titulo, anio, canciones):
         id_ = id_de(f"album {artista} {titulo}")

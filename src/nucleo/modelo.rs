@@ -46,6 +46,9 @@ pub struct Ficha {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Pagina<T> {
     pub elementos: Vec<T>,
+    /// Cuántos venían, contando los que Spotify manda vacíos porque no los muestra a otras apps. La
+    /// página siguiente empieza después de todos ellos.
+    pub recibidos: u32,
     pub total: u32,
     /// Para las listas que avanzan con marcador en vez de posición (artistas seguidos).
     pub siguiente: Option<Box<str>>,
@@ -53,7 +56,14 @@ pub struct Pagina<T> {
 
 impl<T> Default for Pagina<T> {
     fn default() -> Self {
-        Self { elementos: Vec::new(), total: 0, siguiente: None }
+        Self { elementos: Vec::new(), recibidos: 0, total: 0, siguiente: None }
+    }
+}
+
+#[cfg(test)]
+impl<T> Pagina<T> {
+    pub fn de(elementos: Vec<T>, total: u32) -> Self {
+        Self { recibidos: elementos.len() as u32, elementos, total, siguiente: None }
     }
 }
 
@@ -212,7 +222,7 @@ fn ficha(l: &mut Lector) -> Resultado<Option<Ficha>> {
     let mut autores = String::new();
     let mut anio = String::new();
     let mut dueno = String::new();
-    let mut total = 0;
+    let mut total = None;
     l.objeto(|l, clave| {
         match clave {
             "uri" => uri = Uri::leer(&l.texto()?),
@@ -220,11 +230,11 @@ fn ficha(l: &mut Lector) -> Resultado<Option<Ficha>> {
             "images" => fotos = imagenes(l)?,
             "artists" => autores = artistas(l)?.0,
             "release_date" => anio = l.texto()?.chars().take(4).collect(),
-            "total_tracks" => total = l.natural()?,
+            "total_tracks" => total = Some(l.natural()?),
             // Las playlists traen aquí cuántas canciones tienen. Antes se llamaba `tracks`.
             "items" | "tracks" => l.objeto(|l, clave| {
                 if clave == "total" {
-                    total = l.natural()?;
+                    total = Some(l.natural()?);
                     Ok(())
                 } else {
                     l.saltar()
@@ -251,11 +261,16 @@ fn ficha(l: &mut Lector) -> Resultado<Option<Ficha>> {
                 format!("{autores}, {anio}")
             }
         }
-        Clase::Lista if !dueno.is_empty() => format!("De {dueno}, {}", tiempo::canciones(total)),
-        Clase::Lista => tiempo::canciones(total),
+        // De las listas que arma Spotify no se sabe cuántas canciones tienen.
+        Clase::Lista => match total.filter(|n| *n > 0 || dueno != "Spotify") {
+            Some(n) if dueno.is_empty() => tiempo::canciones(n),
+            Some(n) => format!("De {dueno}, {}", tiempo::canciones(n)),
+            None if dueno.is_empty() => "Playlist".into(),
+            None => format!("De {dueno}"),
+        },
         _ => "Artista".into(),
     };
-    Ok(Some(Ficha { uri, nombre, detalle: detalle.into(), imagenes: fotos, total }))
+    Ok(Some(Ficha { uri, nombre, detalle: detalle.into(), imagenes: fotos, total: total.unwrap_or(0) }))
 }
 
 /// Lee una página. `cada` recibe un elemento de `items` y devuelve `None` para descartarlo.
@@ -268,6 +283,7 @@ fn pagina<T>(
         match clave {
             "items" => l.lista(|l| {
                 p.elementos.extend(cada(l)?);
+                p.recibidos += 1;
                 Ok(())
             })?,
             "total" => p.total = l.natural()?,
@@ -523,7 +539,7 @@ mod pruebas {
     #[test]
     fn lee_las_playlists() {
         let p = fichas(LISTAS.as_bytes()).unwrap();
-        assert_eq!(p.total, 3);
+        assert_eq!((p.total, p.recibidos), (3, 3));
         assert_eq!(p.elementos.len(), 2);
         let f = &p.elementos[0];
         assert_eq!(&*f.nombre, "Para manejar");
@@ -532,6 +548,18 @@ mod pruebas {
         assert_eq!(&*f.imagenes.grande, "https://m/300");
         assert_eq!(&*p.elementos[1].detalle, "1 canción");
         assert_eq!(&*p.elementos[1].imagenes.fila, "https://u/unica");
+    }
+
+    #[test]
+    fn no_inventa_cuantas_canciones_tiene_una_lista_de_spotify() {
+        for items in ["", r#","items":null"#, r#","items":{"total":0}"#] {
+            let lista = format!(
+                r#"{{"name":"Mezcla","uri":"spotify:playlist:37i9dQZF1DXcBWIGoYBM5M","owner":{{"display_name":"Spotify"}}{items}}}"#
+            );
+            assert_eq!(&*una_ficha(lista.as_bytes()).unwrap().detalle, "De Spotify");
+        }
+        let mia = r#"{"name":"Por ordenar","uri":"spotify:playlist:37i9dQZF1DXcBWIGoYBM5M","owner":{"display_name":"Violeta"},"items":{"total":0}}"#;
+        assert_eq!(&*una_ficha(mia.as_bytes()).unwrap().detalle, "De Violeta, 0 canciones");
     }
 
     const PISTA: &str = r#"{"name":"Gracias a la Vida","uri":"spotify:track:2JRo0gjbX4GrCqBYdRohoo","duration_ms":272000,"explicit":false,

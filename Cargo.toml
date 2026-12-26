@@ -20,11 +20,9 @@ path = "src/main.rs"
 # El ejecutable que se publica se compila sin esto.
 simulacion = []
 
-[dependencies]
+[target.'cfg(windows)'.dependencies]
 zune-core = { version = "=0.5.6", default-features = false, features = ["std"] }
 zune-jpeg = { version = "=0.5.19", default-features = false, features = ["std", "scaled"] }
-
-[target.'cfg(windows)'.dependencies]
 windows-sys = { version = "=0.101.0", features = [
     "Win32_Foundation",
     "Win32_Graphics_Dwm",

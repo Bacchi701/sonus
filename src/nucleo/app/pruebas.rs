@@ -389,10 +389,8 @@ fn buscar_y_volver() {
 
     // Escribe otra cosa antes de que llegue la respuesta: la vieja se descarta.
     b.hacer(|a, r| a.escribio(Cual::Buscador, "violeta parra", r));
-    let hallados = |n: usize| Resultados {
-        pistas: Pagina { elementos: (0..n).map(pista).collect(), total: 40, siguiente: None },
-        ..Default::default()
-    };
+    let hallados =
+        |n: usize| Resultados { pistas: Pagina::de((0..n).map(pista).collect(), 40), ..Default::default() };
     b.responder(|a| matches!(a, Asunto::Busqueda { .. }), Ok(Datos::Resultados(Box::new(hallados(1)))));
     assert_eq!(b.app.panel.fila(0), Some(Fila::Cargando));
     b.avanzar(400);

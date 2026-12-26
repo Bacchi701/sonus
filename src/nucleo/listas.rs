@@ -73,26 +73,27 @@ impl ListaPistas {
 #[derive(Debug, Default)]
 pub struct ListaFichas {
     pub fichas: Vec<Ficha>,
-    pub total: Option<usize>,
+    pub total: Option<u32>,
+    recibidas: u32,
     en_camino: bool,
 }
 
 impl ListaFichas {
     /// Posición desde la que hay que seguir pidiendo, si se está por llegar al final.
     pub fn falta(&mut self, hasta: usize) -> Option<u32> {
-        let completa = self.total.is_some_and(|t| self.fichas.len() >= t);
+        let completa = self.total.is_some_and(|t| self.recibidas >= t);
         if completa || self.en_camino || hasta + POR_PAGINA_CATALOGO as usize / 2 < self.fichas.len() {
             return None;
         }
         self.en_camino = true;
-        Some(self.fichas.len() as u32)
+        Some(self.recibidas)
     }
 
     pub fn recibir(&mut self, pagina: Pagina<Ficha>) {
         self.en_camino = false;
         // Una página vacía cierra la lista aunque el total diga otra cosa: si no, se pediría sin fin.
-        self.total =
-            Some(if pagina.elementos.is_empty() { self.fichas.len() } else { pagina.total as usize });
+        self.total = Some(if pagina.recibidos == 0 { self.recibidas } else { pagina.total });
+        self.recibidas += pagina.recibidos;
         self.fichas.extend(pagina.elementos);
     }
 
@@ -121,11 +122,7 @@ pub mod pruebas {
     }
 
     pub fn pagina(desde: usize, total: usize) -> Pagina<Pista> {
-        Pagina {
-            elementos: (desde..total.min(desde + 50)).map(pista).collect(),
-            total: total as u32,
-            siguiente: None,
-        }
+        Pagina::de((desde..total.min(desde + 50)).map(pista).collect(), total as u32)
     }
 
     #[test]
@@ -186,10 +183,10 @@ pub mod pruebas {
         let mut l = ListaFichas::default();
         assert_eq!(l.falta(5), Some(0));
         assert_eq!(l.falta(5), None);
-        l.recibir(Pagina { elementos: (0..10).map(ficha).collect(), total: 14, siguiente: None });
+        l.recibir(Pagina { recibidos: 10, ..Pagina::de((0..9).map(ficha).collect(), 14) });
         assert_eq!(l.falta(3), None, "todavía queda lejos del final");
-        assert_eq!(l.falta(8), Some(10));
-        l.recibir(Pagina { elementos: vec![], total: 14, siguiente: None });
+        assert_eq!(l.falta(8), Some(10), "cuenta también el que llegó vacío");
+        l.recibir(Pagina::de(vec![], 14));
         assert_eq!(l.falta(20), None);
     }
 }

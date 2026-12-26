@@ -90,6 +90,7 @@ def j_pista(id_, con_album=True):
 
 def j_lista(id_):
     p = C.listas[id_]
+    de_spotify = {"owner": {"display_name": "Spotify", "id": "spotify", "type": "user"}, "items": None} if p["n"] < 0 else {}
     return {
         "collaborative": p["n"] == 13,
         "description": "",
@@ -104,7 +105,7 @@ def j_lista(id_):
         "items": {"href": "", "total": len(p["pistas"])},
         "type": "playlist",
         "uri": p["uri"],
-    }
+    } | de_spotify
 
 
 def pagina(ids, dar, q, tope):
@@ -460,6 +461,8 @@ def api(metodo, ruta, q, cuerpo):
                 indice = lista.index(desde["uri"])
             threading.Timer(M.demora, M.abrir, (contexto, lista, indice, pedido.get("position_ms", 0))).start()
             return 204, None
+        case ("GET", "playlists", id_, "items") if C.listas.get(id_, {"n": 0})["n"] < 0:
+            return 404, {"error": {"status": 404, "message": "Resource not found"}}
         case ("GET", "playlists", id_, "items"):
             pistas = C.gustan if uri("playlist", id_) == ME_GUSTA else C.listas[id_]["pistas"]
             return 200, pagina(pistas, lambda i: {"added_at": "2026-01-01T00:00:00Z", "item": j_pista(i)}, q, 50)

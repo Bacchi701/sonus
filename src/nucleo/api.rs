@@ -89,7 +89,7 @@ impl FallaApi {
             Self::Espera(s) => {
                 format!("Se alcanzó el límite de Spotify. Vuelve en {} horas.", s.div_ceil(3600))
             }
-            Self::NoExiste => "Spotify no entrega esta lista a otras apps. Ábrela en Spotify.".into(),
+            Self::NoExiste => "Spotify no lo encontró, o no se lo muestra a otras apps.".into(),
             Self::Rechazada(estado, motivo) if motivo.is_empty() => {
                 format!("Spotify respondió con un error {estado}.")
             }

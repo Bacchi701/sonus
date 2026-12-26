@@ -122,14 +122,15 @@ impl Busqueda {
         }
     }
 
-    fn total(&self, g: Grupo) -> usize {
-        let total = match g {
-            Grupo::Pistas => self.hallados.pistas.total,
-            Grupo::Artistas => self.hallados.artistas.total,
-            Grupo::Albumes => self.hallados.albumes.total,
-            Grupo::Listas => self.hallados.listas.total,
+    /// Desde dónde pedir los que siguen, si quedan.
+    fn sigue(&self, g: Grupo) -> Option<u32> {
+        let (recibidos, total) = match g {
+            Grupo::Pistas => (self.hallados.pistas.recibidos, self.hallados.pistas.total),
+            Grupo::Artistas => (self.hallados.artistas.recibidos, self.hallados.artistas.total),
+            Grupo::Albumes => (self.hallados.albumes.recibidos, self.hallados.albumes.total),
+            Grupo::Listas => (self.hallados.listas.recibidos, self.hallados.listas.total),
         };
-        total.min(TOPE_BUSQUEDA) as usize
+        (recibidos < total.min(TOPE_BUSQUEDA)).then_some(recibidos)
     }
 
     pub fn visibles(&self, g: Grupo) -> usize {
@@ -137,15 +138,14 @@ impl Busqueda {
     }
 
     pub fn hay_mas(&self, g: Grupo) -> bool {
-        self.visibles(g) > 0 && self.visibles(g) < self.total(g).max(self.cargados(g))
+        self.visibles(g) > 0 && (self.visibles(g) < self.cargados(g) || self.sigue(g).is_some())
     }
 
     /// Muestra diez más. Devuelve desde dónde pedir si no alcanzan las que ya llegaron.
     pub fn ver_mas(&mut self, g: Grupo) -> Option<u32> {
         let visibles = self.visibles(g) + 10;
         self.visibles[g as usize] = visibles;
-        let cargados = self.cargados(g);
-        (visibles > cargados && cargados < self.total(g)).then_some(cargados as u32)
+        self.sigue(g).filter(|_| visibles > self.cargados(g))
     }
 
     pub fn recibir(&mut self, grupo: Option<Grupo>, r: Resultados) {
@@ -160,8 +160,8 @@ impl Busqueda {
             ($campo:ident) => {{
                 let nuevos = r.$campo;
                 let mio = &mut self.hallados.$campo;
-                mio.total =
-                    if nuevos.elementos.is_empty() { mio.elementos.len() as u32 } else { nuevos.total };
+                mio.total = if nuevos.recibidos == 0 { mio.recibidos } else { nuevos.total };
+                mio.recibidos += nuevos.recibidos;
                 mio.elementos.extend(nuevos.elementos);
             }};
         }
@@ -246,6 +246,12 @@ impl Panel {
             elegida: None,
             falla: None,
         }
+    }
+
+    /// Spotify no deja que otras apps lean las listas que arma él mismo, pero sí que las reproduzcan.
+    pub fn solo_se_escucha(&self) -> bool {
+        matches!(self.destino, Destino::Ficha(u) if u.clase == Clase::Lista)
+            && matches!(self.falla, Some(FallaApi::NoExiste | FallaApi::Rechazada(403, _)))
     }
 
     /// Filas parejas después de la primera. Evita recorrer listas de miles de canciones.
@@ -441,6 +447,21 @@ mod pruebas {
     }
 
     #[test]
+    fn lista_que_spotify_no_muestra() {
+        let ver = |uri: &str, falla| {
+            let mut p = Panel::nuevo(Destino::Ficha(Uri::leer(uri).unwrap()), 1);
+            p.falla = Some(falla);
+            p.solo_se_escucha()
+        };
+        let (lista, album) =
+            ("spotify:playlist:37i9dQZF1DXcBWIGoYBM5M", "spotify:album:4aawyAB9vmqN3uQ7FjRGTy");
+        assert!(ver(lista, FallaApi::NoExiste));
+        assert!(ver(lista, FallaApi::Rechazada(403, "Forbidden".into())));
+        assert!(!ver(lista, FallaApi::SinInternet));
+        assert!(!ver(album, FallaApi::NoExiste));
+    }
+
+    #[test]
     fn vacia_y_con_falla() {
         let mut p = Panel::nuevo(Destino::Cola, 1);
         p.contenido = Contenido::Cola(Some(vec![]));
@@ -454,11 +475,7 @@ mod pruebas {
     fn los_resultados_se_despliegan_de_a_poco() {
         let mut b = Busqueda::nueva("algo", vec![]);
         assert_eq!(b.filas(), [Fila::Cargando]);
-        let diez = |desde: usize| Pagina {
-            elementos: (desde..desde + 10).map(pista).collect(),
-            total: 25,
-            siguiente: None,
-        };
+        let diez = |desde: usize| Pagina::de((desde..desde + 10).map(pista).collect(), 25);
         b.recibir(None, Resultados { pistas: diez(0), ..Default::default() });
         assert_eq!(b.filas().len(), 1 + 6 + 1);
         assert_eq!(b.ver_mas(Grupo::Pistas), Some(10), "pide 10 más para llegar a 16");
