@@ -1,0 +1,80 @@
+# Compila Chincol en un Windows limpio y lo deja en Releases. Se lanza al subir una etiqueta, por ejemplo
+# `v1.0.0`, que tiene que coincidir con la versión de Cargo.toml.
+name: Publicar
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  compilar:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      CARGO_TERM_COLOR: never
+      OBJETIVO: x86_64-pc-windows-msvc
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: La etiqueta es la versión
+        shell: bash
+        run: test "v$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)" = "$GITHUB_REF_NAME"
+
+      - name: Compilar
+        run: cargo build --release --locked --target $env:OBJETIVO --bin Chincol
+
+      - name: Pruebas automáticas
+        run: cargo test --locked --target $env:OBJETIVO --lib
+
+      - name: Preparar
+        shell: bash
+        run: |
+          mkdir salida
+          cp "target/$OBJETIVO/release/Chincol.exe" salida/
+          # Las puertas de la versión de pruebas no pueden quedar en la que se publica. Los textos de
+          # Windows van en UTF-16 y los de Rust en UTF-8, así que se buscan de las dos formas.
+          python - <<'FIN'
+          datos = open("salida/Chincol.exe", "rb").read()
+          for texto in ("CHINCOL_SIMULACION", "CHINCOL_MOTOR", "CHINCOL_DATOS"):
+              for forma in ("utf-8", "utf-16-le"):
+                  assert texto.encode(forma) not in datos, f"quedó {texto} en el ejecutable"
+          assert "Chincol".encode("utf-16-le") in datos
+          FIN
+          cd salida && sha256sum --binary Chincol.exe | tee Chincol.exe.sha256
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: chincol
+          retention-days: 1
+          if-no-files-found: error
+          path: salida
+
+  publicar:
+    # Aparte, porque es lo único que necesita permiso para escribir en el repositorio.
+    needs: compilar
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - run: |
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name chincol --dir salida
+          cd salida
+          sha256sum --check Chincol.exe.sha256
+          {
+            echo 'Descarga `Chincol.exe`, déjalo en una carpeta donde se vaya a quedar y ábrelo. La misma ventana te'
+            echo 'guía en la conexión con Spotify. Los pasos completos están en el'
+            echo "[README](https://github.com/$GITHUB_REPOSITORY#instalarla)."
+            echo
+            echo "SHA-256: \`$(cut -d' ' -f1 Chincol.exe.sha256)\`"
+          } > ../notas.md
+          gh release create "$GITHUB_REF_NAME" Chincol.exe Chincol.exe.sha256 --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --title "Chincol ${GITHUB_REF_NAME#v}" --notes-file ../notas.md
