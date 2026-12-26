@@ -36,11 +36,11 @@ hecho antes de medir. Cada cifra es la mayor de todas las veces que se midió, e
 
 | Momento | Memoria | Contando lo compartido con otros programas | Todo lo que pidió, esté o no en la RAM |
 |---|---:|---:|---:|
-| Ventana recién usada | 6,7 | 26,5 | 7,8 |
-| **Ventana abierta, con música** | **2,0** | 5,6 | 7,4 |
-| **En la bandeja, con música** | **1,7** | 3,4 | 5,9 |
+| Ventana recién usada | 7,3 | 27,2 | 8,4 |
+| **Ventana abierta, con música** | **2,6** | 7,4 | 7,6 |
+| **En la bandeja, con música** | **1,8** | 4,0 | 5,9 |
 | Iniciada con Windows, en la bandeja | 0,1 | 0,2 | 1,9 |
-| **En pausa más de 10 minutos** | **0,5** | 1,1 | 5,1 |
+| **En pausa más de 10 minutos** | **0,5** | 1,1 | 5,2 |
 
 La última columna es la más exigente, porque no se puede bajar devolviendo memoria a Windows, y también
 queda dentro de la meta.
@@ -50,7 +50,7 @@ cuenta Premium, así que la meta no se deja al azar: Windows le hace respetar un
 motor que quería usar 150 MB y no pasó de 55,9.
 
 Lo más que puede sumar todo sale de juntar los peores momentos de cada parte: 56 MB del motor, 3,2 MB de los dos
-procesos que lo acompañan y la app recién usada. Son 66 MB con la ventana abierta y 62 MB en la bandeja.
+procesos que lo acompañan y la app recién usada. Son 67 MB con la ventana abierta y 62 MB en la bandeja.
 
 ## Caminos evaluados
 

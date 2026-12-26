@@ -14,8 +14,8 @@ Es la columna Memoria del Administrador de tareas, en MB, medida en un Windows r
 
 | Situación | Meta en total | De eso, la app | Medido: la app | Lo más que puede llegar a sumar todo |
 |---|---:|---:|---:|---:|
-| Ventana abierta, con música | 75 | 15 | **2,0** (6,7 recién usada) | 66 |
-| En la bandeja, con música | 66 | 6 | **1,7** | 62 |
+| Ventana abierta, con música | 75 | 15 | **2,6** (7,3 recién usada) | 67 |
+| En la bandeja, con música | 66 | 6 | **1,8** | 62 |
 | En pausa más de 10 minutos | 6 | 6 | **0,5** | 0,5, porque el motor se apaga |
 
 El sonido lo pone [Soloist](https://developer.spotify.com/documentation/soloist), el motor oficial de
