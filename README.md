@@ -25,8 +25,8 @@ uses, Chincol va anotando cada caso y lo muestra al hacer clic en la cifra de me
 
 ## Instalarla
 
-Se hace una sola vez y toma unos cinco minutos. Los tres pasos aparecen en la misma ventana, con botones
-que abren cada página.
+Se hace una sola vez y toma unos cinco minutos. Al abrirla por primera vez, la misma ventana te lleva por los
+pasos 2 a 4, con botones que abren cada página.
 
 1. **Descarga** `Chincol.exe` desde [la última versión](../../releases/latest) y déjalo en una carpeta donde
    se vaya a quedar. No tiene instalador ni pide permisos de administrador. La primera vez Windows avisa que
@@ -69,8 +69,8 @@ abrirla en Spotify. En los ajustes puedes hacer que parta con Windows, igualar e
 elegir colores claros u oscuros.
 
 <p>
-  <img src="docs/capturas/oscuro.png" alt="Tema oscuro con el menú de una canción" width="640">
-  <img src="docs/capturas/angosta.png" alt="La misma ventana, angosta" width="286">
+  <img src="docs/capturas/oscuro.png" alt="Tema oscuro con el menú de una canción" width="552">
+  <img src="docs/capturas/angosta.png" alt="La misma ventana, angosta" width="271">
 </p>
 
 ## Seguridad
