@@ -1,0 +1,25 @@
+# Mide en un Windows real cuánta RAM ocupa Soloist, el motor oficial de Spotify.
+# Lo descarga de Spotify, lo mide y lo borra: el binario nunca sale del corredor.
+name: Medir Soloist
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - .github/workflows/medir-soloist.yml
+      - herramientas/medir-soloist.ps1
+
+permissions:
+  contents: read
+
+jobs:
+  medir:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Descargar y medir
+        shell: pwsh
+        run: ./herramientas/medir-soloist.ps1

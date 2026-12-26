@@ -1,0 +1,13 @@
+# Compilación
+/target/
+**/*.pdb
+
+# Soloist es de Spotify y no se puede redistribuir: nunca entra al repositorio.
+soloist/
+soloist.exe
+soloist*.zip
+
+# Datos de una sesión real: jamás se suben.
+*.token
+ajustes.json
+datos/
