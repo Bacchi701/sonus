@@ -1,0 +1,40 @@
+[package]
+name = "chincol"
+version = "1.0.0"
+edition = "2024"
+rust-version = "1.90"
+description = "Reproductor ligero de Spotify para Windows, de uso personal"
+publish = false
+
+[lib]
+name = "chincol"
+path = "src/lib.rs"
+
+[[bin]]
+name = "Chincol"
+path = "src/main.rs"
+
+[features]
+# Solo para las pruebas: permite apuntar la app a un servidor de mentira en este mismo equipo.
+# El ejecutable que se publica se compila sin esto.
+simulacion = []
+
+[dependencies]
+zune-core = { version = "=0.5.6", default-features = false, features = ["std"] }
+zune-jpeg = { version = "=0.5.19", default-features = false, features = ["std", "scaled"] }
+
+[dev-dependencies]
+serde_json = "1.0.157"
+
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "allow"
+
+[lints.clippy]
+too_many_arguments = "allow"
