@@ -160,8 +160,13 @@ pub fn desinstalar(argumento: Option<&str>) {
     }
     if let Some(carpeta) = carpeta().filter(|c| c.exists()) {
         // Un programa abierto no se puede borrar, pero sí mover. Lo que queda en la carpeta temporal es
-        // solo esta copia del programa, y Windows la limpia.
-        let retirada = std::env::temp_dir().join("Sonus-desinstalado.exe");
+        // solo esta copia del programa, y Windows la limpia. Se usa la de esta misma carpeta y no la de `TEMP`,
+        // que puede estar en otro disco, y ahí mover no es posible.
+        let temporal = carpeta.ancestors().nth(2).unwrap_or(&carpeta).join("Temp");
+        let retirada = temporal.join("Sonus-desinstalado.exe");
+        let _ = fs::create_dir_all(&temporal);
+        // Windows no deja borrar la carpeta en la que está trabajando un programa.
+        let _ = std::env::set_current_dir(&temporal);
         let _ = fs::remove_file(&retirada);
         let _ = fs::rename(carpeta.join(format!("{NOMBRE}.exe")), &retirada);
         if !archivos::borrar(std::slice::from_ref(&carpeta), Duration::from_secs(5)) {

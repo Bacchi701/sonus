@@ -251,6 +251,15 @@ def abrir(*argumentos, exe=None, **entorno):
     u.SetWindowPos(ventana(), None, 20, 20, 0, 0, 0x15)
 
 
+def teclear(teclas, espera=3):
+    """En lo que tenga el foco, como desde el teclado."""
+    for tecla in teclas:
+        u.keybd_event(ord(tecla), 0, 0, 0)
+        u.keybd_event(ord(tecla), 0, 2, 0)
+        time.sleep(0.1)
+    time.sleep(espera)
+
+
 def tecla_multimedia():
     u.keybd_event(0xB3, 0, 0, 0)
     u.keybd_event(0xB3, 0, 2, 0)
@@ -612,13 +621,21 @@ def instalacion():
     comprobar(valor == f'"{instalada}" --bandeja', f"el inicio con Windows pasa a la instalada ({valor})")
     destino = powershell(f"(New-Object -ComObject WScript.Shell).CreateShortcut('{acceso}').TargetPath")
     comprobar(destino == str(instalada), f"el menú Inicio abre la instalada ({destino})")
-    print("en el menú Inicio:", powershell("Get-StartApps | Where-Object Name -eq 'Sonus' | Format-List"), flush=True)
     f = ficha()
     print("ficha:", json.dumps(f, ensure_ascii=False), flush=True)
     comprobar(f and f["DisplayName"] == "Sonus" and f["DisplayIcon"] == str(instalada), "aparece en Aplicaciones instaladas")
     os.startfile("ms-settings:appsfeatures")
     time.sleep(12)
+    u.SetCursorPos(555, 160)
+    u.mouse_event(2, 0, 0, 0, 0)
+    u.mouse_event(4, 0, 0, 0, 0)
+    teclear("SONUS")
     ImageGrab.grab().save(CAPTURAS / "29-aplicaciones.png")
+    teclear("\x5b", 2)
+    teclear("SONUS", 6)
+    ImageGrab.grab().save(CAPTURAS / "30-menu-inicio.png")
+    teclear("\x1b\x1b")
+    print("en el menú Inicio:", powershell("Get-StartApps | Where-Object Name -eq 'Sonus' | Format-List"), flush=True)
 
     # Abrir otra vez el archivo descargado no reinicia nada.
     antes_id = APP.pid
