@@ -1,4 +1,4 @@
-# Compila Chincol en un Windows real, corre todas las pruebas, le pasa el antivirus, lo usa con un Spotify
+# Compila Sonus en un Windows real, corre todas las pruebas, le pasa el antivirus, lo usa con un Spotify
 # de mentira y mide la RAM. Se lanza a mano: en un repositorio privado los minutos de Windows cuentan doble.
 name: Probar
 
@@ -42,18 +42,18 @@ jobs:
           (Get-CimInstance Win32_OperatingSystem | Select-Object Caption, BuildNumber | Out-String).Trim()
 
       - name: Compilar lo que se publica
-        run: cargo build --release --locked --target $env:OBJETIVO --bin Chincol
+        run: cargo build --release --locked --target $env:OBJETIVO --bin Sonus
 
       - name: Compilar la versión de pruebas
         if: inputs.medir
-        run: cargo build --release --locked --target $env:OBJETIVO --target-dir target/simulacion --features simulacion --bin Chincol --example soloist_simulado
+        run: cargo build --release --locked --target $env:OBJETIVO --target-dir target/simulacion --features simulacion --bin Sonus --example soloist_simulado
 
       - name: Pruebas automáticas
         run: cargo test --locked --target $env:OBJETIVO --lib
 
       - name: Revisar el ejecutable
         shell: pwsh
-        run: ./herramientas/revisar-exe.ps1 "target/$env:OBJETIVO/release/Chincol.exe"
+        run: ./herramientas/revisar-exe.ps1 "target/$env:OBJETIVO/release/Sonus.exe"
 
       - name: Usar la app y medirla
         if: inputs.medir
@@ -65,11 +65,11 @@ jobs:
             -addext 'subjectAltName=IP:127.0.0.1' -keyout clave.pem -out cert.pem 2>$null
           Import-Certificate -FilePath cert.pem -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
           $r = "target\simulacion\$env:OBJETIVO\release"
-          $pasos = 'recorrido,inicio,celular,cortes,lastre,borrar'
+          $pasos = 'recorrido,inicio,celular,cortes,lastre,mudanza,borrar'
           if ('${{ inputs.real }}' -eq 'true') { $pasos += ',real' }
           $pausa = if ('${{ inputs.pausa }}' -eq 'true') { '--pausa' } else { @() }
-          python -X utf8 herramientas/medir.py --app "$r\Chincol.exe" --motor "$r\examples\soloist_simulado.exe" `
-            --publicada "target\$env:OBJETIVO\release\Chincol.exe" `
+          python -X utf8 herramientas/medir.py --app "$r\Sonus.exe" --motor "$r\examples\soloist_simulado.exe" `
+            --publicada "target\$env:OBJETIVO\release\Sonus.exe" `
             --tls cert.pem clave.pem --salida medicion --pasos $pasos $pausa
           $codigo = $LASTEXITCODE
           Get-Content medicion\resultados.json
@@ -79,10 +79,10 @@ jobs:
         if: always() && inputs.medir
         shell: pwsh
         run: |
-          $exe = "target\$env:OBJETIVO\release\Chincol.exe"
+          $exe = "target\$env:OBJETIVO\release\Sonus.exe"
           Get-Item $exe | Select-Object Length, @{n='Version';e={$_.VersionInfo.FileVersion}} | Format-List
           (Get-FileHash $exe).Hash
-          Copy-Item $exe medicion\Chincol.exe
+          Copy-Item $exe medicion\Sonus.exe
 
       - uses: actions/upload-artifact@v7
         if: always() && inputs.medir
@@ -90,7 +90,7 @@ jobs:
           name: medicion
           retention-days: 7
           path: |
-            medicion/Chincol.exe
+            medicion/Sonus.exe
             medicion/resultados.json
             medicion/capturas
 
@@ -117,8 +117,8 @@ jobs:
           git init --quiet --initial-branch medicion
           if [ "$RESULTADO" != success ]; then
             # Uno que falló no se entrega: se queda el último que pasó todo, si lo hay.
-            rm -f Chincol.exe
-            git fetch --quiet --depth 1 "$repo" medicion && git checkout --quiet FETCH_HEAD -- Chincol.exe || true
+            rm -f Sonus.exe
+            git fetch --quiet --depth 1 "$repo" medicion && git checkout --quiet FETCH_HEAD -- '*.exe' || true
           fi
           git add --all
           git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com \

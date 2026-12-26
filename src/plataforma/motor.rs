@@ -43,7 +43,7 @@ pub fn carpeta(nombre: &str) -> PathBuf {
 
 pub fn programa() -> PathBuf {
     #[cfg(feature = "simulacion")]
-    if let Some(r) = std::env::var_os("CHINCOL_MOTOR") {
+    if let Some(r) = std::env::var_os("SONUS_MOTOR") {
         return r.into();
     }
     carpeta("actual").join("soloist.exe")
@@ -228,6 +228,7 @@ fn funcionar(c: &Control, volumen: u8, igualar: bool, avisar: Avisar) -> AvisoMo
         argumentos: &[
             "-n",
             NOMBRE,
+            // Spotify pide que no cambie nunca, y con este se emparejaron las primeras versiones.
             "--integrator-name",
             "chincol",
             "-D",
@@ -382,7 +383,7 @@ fn guardar_clave(c: &Control, clave: &str) -> AvisoMotor {
 /// otro proceso que después desaparece.
 fn instalar(c: &Control, avisar: Avisar) -> AvisoMotor {
     #[cfg(feature = "simulacion")]
-    if std::env::var_os("CHINCOL_MOTOR").is_some() {
+    if std::env::var_os("SONUS_MOTOR").is_some() {
         for hecho in 0..=20 {
             avisar(AvisoMotor::Avance { hecho: hecho * 500_000, total: 10_000_000 });
             thread::sleep(Duration::from_millis(60));
@@ -431,7 +432,7 @@ mod pruebas {
 
     #[test]
     fn lee_el_final_de_un_registro_largo() {
-        let ruta = std::env::temp_dir().join(format!("chincol-registro-{}.log", std::process::id()));
+        let ruta = std::env::temp_dir().join(format!("sonus-registro-{}.log", std::process::id()));
         // Lo escribe el motor mientras la app lo lee.
         let mut registro = File::create(&ruta).unwrap();
         assert_eq!(ultimo_registro(&ruta), None);

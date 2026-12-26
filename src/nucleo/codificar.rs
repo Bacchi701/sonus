@@ -169,7 +169,7 @@ mod pruebas {
 
     #[test]
     fn cita_los_argumentos_como_windows_los_lee() {
-        assert_eq!(linea_de_ordenes(["a.exe", "-n", "Chincol"]), "a.exe -n Chincol");
+        assert_eq!(linea_de_ordenes(["a.exe", "-n", "Sonus"]), "a.exe -n Sonus");
         assert_eq!(linea_de_ordenes([r"C:\Mis cosas\a.exe", ""]), r#""C:\Mis cosas\a.exe" """#);
         assert_eq!(linea_de_ordenes([r"C:\Mis cosas\"]), r#""C:\Mis cosas\\""#);
         assert_eq!(linea_de_ordenes([r#"di "hola""#]), r#""di \"hola\"""#);

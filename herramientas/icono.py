@@ -1,4 +1,4 @@
-"""Arma recursos/chincol.ico con el dibujo de la app. Solo hace falta si cambia el pájaro.
+"""Arma recursos/sonus.ico con el dibujo de la app. Solo hace falta si cambia la S.
 
     python herramientas/icono.py
 """
@@ -32,5 +32,5 @@ posicion = len(salida) + 16 * len(imagenes)
 for lado, datos in imagenes:
     salida += struct.pack("<BBBBHHII", lado % 256, lado % 256, 0, 0, 1, 32, len(datos), posicion)
     posicion += len(datos)
-(RAIZ / "recursos" / "chincol.ico").write_bytes(salida + b"".join(datos for _, datos in imagenes))
+(RAIZ / "recursos" / "sonus.ico").write_bytes(salida + b"".join(datos for _, datos in imagenes))
 print(posicion, "bytes")

@@ -9,13 +9,13 @@ use std::ptr::{null, null_mut};
 use std::sync::OnceLock;
 
 use windows_sys::Win32::Foundation::{
-    ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, POINT, WPARAM,
+    CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, POINT, WAIT_OBJECT_0, WPARAM,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Threading::{
-    CreateMutexW, GetCurrentProcess, PROCESS_POWER_THROTTLING_CURRENT_VERSION,
-    PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_STATE, ProcessPowerThrottling,
-    SetProcessInformation,
+    CreateMutexW, GetCurrentProcess, OpenProcess, PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+    PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_STATE, PROCESS_SYNCHRONIZE,
+    ProcessPowerThrottling, SetProcessInformation, WaitForSingleObject,
 };
 use windows_sys::Win32::UI::Shell::{NIN_BALLOONUSERCLICK, NIN_SELECT, NINF_KEY};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
@@ -34,8 +34,8 @@ use crate::nucleo::app::{App, Comando, Efecto, NOMBRE, Opcion};
 use crate::nucleo::codificar::huella;
 use crate::nucleo::tema::{self, ModoTema, Tema};
 
-const CLASE: PCWSTR = w!("Chincol.Oculta");
-const UNICA: PCWSTR = w!("Local\\Chincol.Unica");
+const CLASE: PCWSTR = w!("Sonus.Oculta");
+const UNICA: PCWSTR = w!("Local\\Sonus.Unica");
 const RELOJ: usize = 1;
 const ESTANTE_MAXIMO: u64 = 8 * 1024 * 1024;
 const AJUSTES_MAXIMO: u64 = 256 * 1024;
@@ -192,8 +192,7 @@ impl Anfitrion {
                 self.motor.apagar_del_todo();
                 if !archivos::borrar_datos() {
                     let carpeta = archivos::base().display();
-                    let aviso =
-                        format!("Algo quedó sin borrar. Sal de Chincol y borra la carpeta {carpeta}.");
+                    let aviso = format!("Algo quedó sin borrar. Sal de Sonus y borra la carpeta {carpeta}.");
                     self.app.anunciar(aviso, reloj());
                 }
             }
@@ -351,7 +350,7 @@ pub fn ventana_destruida() {
         a.red.soltar();
         if !std::mem::replace(&mut a.app.ajustes.bandeja_avisada, true) {
             a.bandeja.avisar(
-                "Chincol sigue junto al reloj",
+                "Sonus sigue junto al reloj",
                 "La música no se detiene. Haz clic en el icono para volver, o clic derecho para salir.",
             );
         }
@@ -383,7 +382,7 @@ fn salir() {
 /// Mensaje con el que una segunda copia pide mostrar la ventana de la primera.
 fn aviso_mostrar() -> u32 {
     static MENSAJE: OnceLock<u32> = OnceLock::new();
-    *MENSAJE.get_or_init(|| unsafe { RegisterWindowMessageW(w!("Chincol.Mostrar")) })
+    *MENSAJE.get_or_init(|| unsafe { RegisterWindowMessageW(w!("Sonus.Mostrar")) })
 }
 
 /// Llega cuando el Explorador se reinicia y los iconos de la bandeja se pierden.
@@ -477,6 +476,28 @@ fn es_la_unica() -> bool {
     }
 }
 
+/// Toma el lugar de la app con su nombre anterior, Chincol, que usa la misma carpeta y el mismo motor.
+fn relevar_a_chincol() {
+    unsafe {
+        let otra = FindWindowW(w!("Chincol.Oculta"), null());
+        if !otra.is_null() {
+            let mut id = 0;
+            GetWindowThreadProcessId(otra, &mut id);
+            let proceso = OpenProcess(PROCESS_SYNCHRONIZE, 0, id);
+            PostMessageW(otra, WM_CLOSE, 0, 0);
+            if !proceso.is_null() {
+                if WaitForSingleObject(proceso, 10_000) != WAIT_OBJECT_0 {
+                    archivos::anotar("la versión anterior no se cerró");
+                }
+                CloseHandle(proceso);
+            }
+        }
+        // Con su marca tomada, si alguien la abre por costumbre se cierra sola.
+        CreateMutexW(null(), 1, w!("Local\\Chincol.Unica"));
+    }
+    sistema::heredar_inicio("Chincol");
+}
+
 fn llamar_a_la_otra() {
     unsafe {
         let otra = FindWindowW(CLASE, null());
@@ -543,6 +564,7 @@ pub fn correr(en_bandeja: bool) {
         }
         return;
     }
+    relevar_a_chincol();
     let (chico, grande) = (icono(SM_CXSMICON), icono(SM_CXICON));
     let oculta = crear_oculta(grande);
     if oculta.is_null() {

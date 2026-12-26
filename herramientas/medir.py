@@ -1,9 +1,9 @@
-"""Usa Chincol como lo haría una persona, en un Windows real, y mide la RAM de los tres casos.
+"""Usa Sonus como lo haría una persona, en un Windows real, y mide la RAM de los tres casos.
 
 Necesita la app compilada con `--features simulacion`, el motor de `examples/soloist_simulado.rs` y
 Pillow. El servidor de mentira lo abre este mismo programa. Ejemplo:
 
-    python herramientas/medir.py --app target/…/Chincol.exe --motor target/…/soloist_simulado.exe
+    python herramientas/medir.py --app target/…/Sonus.exe --motor target/…/soloist_simulado.exe
 
 Con `--pausa` espera los 10 minutos de verdad para medir el tercer caso. Con `--rapido` no espera a que
 la memoria se asiente: sirve para revisar que todo funcione, no para medir.
@@ -13,6 +13,7 @@ import argparse
 import ctypes
 import json
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -37,12 +38,18 @@ k.OpenProcess.restype = w.HANDLE
 k.CloseHandle.argtypes = [w.HANDLE]
 ps.GetProcessMemoryInfo.argtypes = [w.HANDLE, ctypes.c_void_p, w.DWORD]
 
-VENTANA, OCULTA = "Chincol.Ventana", "Chincol.Oculta"
+VENTANA, OCULTA = "Sonus.Ventana", "Sonus.Oculta"
 WM_CLOSE, WM_KEYDOWN, WM_CHAR, WM_MOUSEMOVE, WM_BANDEJA = 0x10, 0x100, 0x102, 0x200, 0x8002
 WM_CONTEXTMENU, WM_CANCELMODE = 0x7B, 0x1F
 WM_POWERBROADCAST, SUSPENDER, VOLVER = 0x218, 4, 18
 ABAJO, ARRIBA, DOBLE, RUEDA = 0x201, 0x202, 0x203, 0x20A
 RETORNO, ESCAPE = 0x0D, 0x1B
+
+# Dónde está cada cosa con la ventana en 980 × 700.
+BUSCADOR, LISTAS, ALBUMES, ARTISTAS = (134, 30), (43, 77), (114, 77), (193, 77)
+REPRODUCIR, SIGUIENTE, BARRA = (490, 656), (543, 656), (700, 620)
+fila = lambda i: (150, 130 + 57 * i)
+cancion = lambda i: (640, 194 + 52 * i)
 
 
 class Contadores(ctypes.Structure):
@@ -216,7 +223,7 @@ def foto(nombre, con_borde=False, sin_tocar=False):
 
 def abrir(*argumentos, exe=None, **entorno):
     global APP
-    APP = subprocess.Popen([str(exe or A.app), *argumentos], env=ENTORNO | entorno)
+    APP = subprocess.Popen([str(exe or A.app.resolve()), *argumentos], env=ENTORNO | entorno)
     if argumentos:
         esperar(lambda: u.FindWindowW(OCULTA, None), 15, "la app")
         return
@@ -257,13 +264,13 @@ def comprobar(bien, que):
 
 def preparar():
     foto("1-conectar")
-    clic(560, 520)
+    clic(560, 328)
     escribir("0123456789abcdef0123456789abcdef")
     # Cuando pide la clave, el campo queda vacío y es el del segundo paso.
     esperar(lambda: any("/api/token" in p for p in control("pedidos")), motivo="el inicio de sesión")
     time.sleep(1.5)
     foto("2-instalar")
-    clic(560, 460)
+    clic(560, 258)
     escribir("clave-de-prueba-1234567890")
     esperar(lambda: control("motor")["conectado"], 30, "el motor")
     time.sleep(1)
@@ -275,7 +282,7 @@ def preparar():
 
 def usar():
     """Recorre lo que más memoria pide: listas largas, carátulas, búsquedas y fichas."""
-    doble(700, 520)
+    doble(*cancion(3))
     m = control("motor")
     comprobar(m["estado"] == "playing" and m["indice"] == 3, f"suena la canción elegida ({m['pista']})")
     foto("5-sonando", True)
@@ -285,20 +292,20 @@ def usar():
     time.sleep(0.8)
     foto("6-listas")
     rueda(150, 500, 30)
-    for y in (375, 430, 485, 540):
-        clic(150, y, 1.0)
+    for i in range(1, 5):
+        clic(*fila(i), 1.0)
         rueda(700, 500, -25)
         time.sleep(0.6)
-    clic(150, 230, 0.4)
+    clic(*BUSCADOR, 0.4)
     escribir("viento", intro=False)
     time.sleep(1.8)
     foto("7-buscar", True)
     rueda(700, 500, -20)
-    clic(146, 275, 1.2)
-    clic(150, 430, 1.2)
+    clic(*ALBUMES, 1.2)
+    clic(*fila(2), 1.2)
     foto("8-album")
-    clic(236, 275, 1.2)
-    clic(150, 375, 1.5)
+    clic(*ARTISTAS, 1.2)
+    clic(*fila(1), 1.5)
     foto("9-artista")
 
 
@@ -315,7 +322,7 @@ def teclas():
 
 def con_menu(nombre):
     """Abre el menú de una canción, lo retrata y lo cierra."""
-    p = w.POINT(560, 520)
+    p = w.POINT(*cancion(4))
     u.ClientToScreen(ventana(), ctypes.byref(p))
     u.PostMessageW(ventana(), WM_CONTEXTMENU, ventana(), (p.y << 16) | p.x)
     time.sleep(1)
@@ -333,6 +340,7 @@ def en_oscuro():
         winreg.SetValueEx(llave, "AppsUseLightTheme", 0, winreg.REG_DWORD, 0)
         u.SendMessageW(u.FindWindowW(OCULTA, None), 0x1A, 0, 0)
         time.sleep(0.6)
+        foto("11-oscuro", True)
         con_menu("12-menu-oscuro")
         winreg.SetValueEx(llave, "AppsUseLightTheme", 0, winreg.REG_DWORD, 1)
         u.SendMessageW(u.FindWindowW(OCULTA, None), 0x1A, 0, 0)
@@ -344,17 +352,29 @@ def recorrido():
     preparar()
     revisar_puerto(CAPTURAS.parent / "datos" / "soloist" / "datos")
     usar()
-    clic(56, 275)
-    clic(150, 375, 1.2)
+    clic(*LISTAS)
+    clic(*fila(1), 1.2)
     con_menu("10-menu")
     en_oscuro()
     # El nombre de un botón solo aparece con el puntero de verdad encima.
-    p = w.POINT(299, 108)
+    p = w.POINT(*SIGUIENTE)
     u.ClientToScreen(ventana(), ctypes.byref(p))
     u.SetCursorPos(p.x, p.y)
     time.sleep(1.2)
     foto("13-nombre-de-boton", sin_tocar=True)
+    p = w.POINT(*BARRA)
+    u.ClientToScreen(ventana(), ctypes.byref(p))
+    u.SetCursorPos(p.x, p.y)
+    time.sleep(0.6)
+    foto("13-tiempo-en-la-barra", sin_tocar=True)
     u.SetCursorPos(5, 5)
+    clic(244, 592)
+    foto("13-ajustes")
+    clic(100, 592)
+    foto("13-consumo")
+    clic(*fila(1), 1.2)
+    tamano(1400, 780)
+    foto("14-ancha")
     tamano(440, 640)
     foto("14-angosta")
     tamano(980, 700)
@@ -384,7 +404,7 @@ def recorrido():
     time.sleep(1.5)
     foto("17-de-vuelta")
     if A.pausa:
-        clic(203, 108, 4)
+        clic(*REPRODUCIR, 4)
         m = control("motor")
         comprobar(m["estado"] == "playing" and m["posicion"] > 20_000, f"retoma donde iba ({m['posicion']} ms)")
     cerrar()
@@ -419,7 +439,7 @@ def con_windows():
 
 
 def con_celular():
-    """La cuenta suena en el celular: Chincol lo muestra, no se mete, y la trae cuando se lo piden."""
+    """La cuenta suena en el celular: Sonus lo muestra, no se mete, y la trae cuando se lo piden."""
     abrir()
     esperar(lambda: control("motor")["conectado"], 30, "el motor")
     time.sleep(1)
@@ -428,13 +448,13 @@ def con_celular():
     foto("18-en-el-celular")
     u.keybd_event(0xB2, 0, 0, 0)
     u.keybd_event(0xB2, 0, 2, 0)
-    rueda(500, 60, -2)
+    rueda(*BARRA, -2)
     time.sleep(1)
     m = control("motor")
     bien = m["estado"] == "playing" and not m["aqui"] and not m["molestias"]
     comprobar(bien, f"lo que suena en el celular sigue igual (órdenes: {m['molestias']})")
     antes = m["posicion"]
-    clic(203, 108, 0.1)
+    clic(*REPRODUCIR, 0.1)
     esperar(lambda: control("motor")["aqui"], 8, "que la música pase del celular")
     time.sleep(1)
     m = control("motor")
@@ -448,7 +468,7 @@ def con_cortes():
     """Se corta internet con música: la app lo dice, vuelve a intentarlo sola y sigue donde iba."""
     abrir()
     esperar(lambda: control("motor")["conectado"], 30, "el motor")
-    clic(203, 108, 0.1)
+    clic(*REPRODUCIR, 0.1)
     esperar(lambda: control("motor")["posicion"] > 6000, 20, "que suene un poco")
     antes = control("motor")
     control("internet?si=0")
@@ -465,7 +485,7 @@ def con_cortes():
 
 def con_lastre():
     """El motor pide 150 MB y Windows no le deja pasar del límite."""
-    abrir(CHINCOL_LASTRE_MB="150")
+    abrir(SONUS_LASTRE_MB="150")
     esperar(lambda: control("motor")["conectado"], 30, "el motor")
     time.sleep(4)
     m = medir("motor que quiere 150 MB")
@@ -478,11 +498,11 @@ def borrar():
     abrir()
     esperar(lambda: control("motor")["conectado"], 30, "el motor")
     tamano(1180, 780)
-    clic(203, 108, 2.5)
-    clic(314, 761, 1)
-    clic(780, 712)
+    clic(590, 736, 2.5)
+    clic(298, 672, 1)
+    clic(780, 526)
     foto("21-confirmar")
-    clic(780, 712, 3)
+    clic(780, 526, 3)
     foto("22-borrado")
     datos = CAPTURAS.parent / "datos"
     quedan = sorted(str(r.relative_to(datos)) for r in datos.rglob("*") if r.is_file())
@@ -490,6 +510,35 @@ def borrar():
     ajustes = json.loads((datos / "ajustes.json").read_text(encoding="utf-8"))
     comprobar(not ajustes["id_cliente"] and "retorno" not in ajustes, "los ajustes olvidan la cuenta y la canción")
     cerrar()
+
+
+def mudanza():
+    """Quien usaba la app cuando se llamaba Chincol abre Sonus y sigue igual, sin configurar nada."""
+    import winreg
+
+    global ENTORNO
+    antes, perfil = ENTORNO, CAPTURAS.parent / "perfil-chincol"
+    shutil.copytree(CAPTURAS.parent / "datos", perfil / "Chincol")
+    ENTORNO = {c: v for c, v in antes.items() if c != "SONUS_DATOS"} | {"LOCALAPPDATA": str(perfil)}
+    llave = winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run")
+    winreg.SetValueEx(llave, "Chincol", 0, winreg.REG_SZ, r'"C:\antes\Chincol.exe" --bandeja')
+    vieja = subprocess.Popen([sys.executable, "-B", "chincol.py"], cwd=AQUI / "simulador")
+    esperar(lambda: u.FindWindowW("Chincol.Oculta", None), motivo="la versión anterior")
+    abrir()
+    comprobar(vieja.poll() == 0, f"la versión anterior se cierra sola (código {vieja.poll()})")
+    esperar(lambda: control("motor")["conectado"], 30, "el motor")
+    time.sleep(1.5)
+    foto("27-viene-de-chincol")
+    comprobar(not (perfil / "Sonus").exists(), "conserva la carpeta que ya tenía")
+    doble(*cancion(2))
+    comprobar(control("motor")["estado"] == "playing", "abre lista para usar, con su biblioteca")
+    inicio = {n: v for n, v, _ in (winreg.EnumValue(llave, i) for i in range(winreg.QueryInfoKey(llave)[1]))}
+    bien = "Chincol" not in inicio and inicio.get("Sonus") == f'"{A.app.resolve()}" --bandeja'
+    comprobar(bien, f"parte con Windows la nueva y no la anterior ({inicio})")
+    cerrar()
+    if "Sonus" in inicio:
+        winreg.DeleteValue(llave, "Sonus")
+    ENTORNO = antes
 
 
 def ventanas_de(ids):
@@ -539,10 +588,10 @@ def de_verdad():
     """
     global ENTORNO
     antes, perfil = ENTORNO, CAPTURAS.parent / "perfil"
-    datos = perfil / "Chincol"
+    datos = perfil / "Sonus"
     datos.mkdir(parents=True, exist_ok=True)
     (datos / "ajustes.json").write_text('{"con_biblioteca":false}')
-    ENTORNO = {c: v for c, v in antes.items() if not c.startswith("CHINCOL_")} | {"LOCALAPPDATA": str(perfil)}
+    ENTORNO = {c: v for c, v in antes.items() if not c.startswith("SONUS_")} | {"LOCALAPPDATA": str(perfil)}
     abrir(exe=A.publicada)
     time.sleep(1)
     foto("23-instalar")
@@ -573,6 +622,7 @@ PASOS = {
     "celular": con_celular,
     "cortes": con_cortes,
     "lastre": con_lastre,
+    "mudanza": mudanza,
     "borrar": borrar,
     "real": de_verdad,
 }
@@ -589,7 +639,7 @@ def main():
     p.add_argument("--tls", nargs=2, default=[])
     p.add_argument("--pausa", action="store_true")
     p.add_argument("--rapido", action="store_true")
-    p.add_argument("--pasos", default="recorrido,inicio,celular,cortes,lastre,borrar")
+    p.add_argument("--pasos", default="recorrido,inicio,celular,cortes,lastre,mudanza,borrar")
     A = p.parse_args()
     import ssl
 
@@ -598,9 +648,9 @@ def main():
     salida = A.salida.resolve()
     CAPTURAS, RESULTADOS = salida / "capturas", {"comprobaciones": []}
     ENTORNO = os.environ | {
-        "CHINCOL_SIMULACION": BASE,
-        "CHINCOL_MOTOR": str(A.motor.resolve()),
-        "CHINCOL_DATOS": str(salida / "datos"),
+        "SONUS_SIMULACION": BASE,
+        "SONUS_MOTOR": str(A.motor.resolve()),
+        "SONUS_DATOS": str(salida / "datos"),
     }
     (salida / "datos").mkdir(parents=True, exist_ok=True)
     orden = [sys.executable, "-B", "spotify.py", "--puerto", str(A.puerto), "--sin-emparejar"]

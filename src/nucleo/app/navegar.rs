@@ -536,4 +536,4 @@ impl App {
 }
 
 /// Alto de una fila de la biblioteca, en puntos.
-pub const ALTO_FILA_BIBLIOTECA: i32 = 56;
+pub const ALTO_FILA_BIBLIOTECA: i32 = 57;

@@ -25,6 +25,8 @@ pub struct Pista {
     pub explicita: bool,
     /// Falso si Spotify avisa que no se puede reproducir, o si es un archivo local.
     pub disponible: bool,
+    /// Carátula chica. Las canciones de un álbum abierto no la traen.
+    pub imagen: Box<str>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -153,6 +155,7 @@ fn pista(l: &mut Lector) -> Resultado<Option<Pista>> {
         duracion_ms: 0,
         explicita: false,
         disponible: true,
+        imagen: Box::default(),
     };
     let mut programa: Box<str> = Box::default();
     l.objeto(|l, clave| {
@@ -173,10 +176,13 @@ fn pista(l: &mut Lector) -> Resultado<Option<Pista>> {
                 match clave {
                     "name" => p.album = caja(l)?,
                     "id" => p.album_id = Id::leer(&l.texto()?),
+                    "images" => p.imagen = imagenes(l)?.fila,
                     _ => l.saltar()?,
                 }
                 Ok(())
             })?,
+            // Los episodios traen la suya.
+            "images" => p.imagen = imagenes(l)?.fila,
             "show" => l.objeto(|l, clave| {
                 if clave == "name" {
                     programa = caja(l)?;
@@ -343,6 +349,7 @@ fn hueco() -> Pista {
         duracion_ms: 0,
         explicita: false,
         disponible: false,
+        imagen: Box::default(),
     }
 }
 
@@ -639,8 +646,8 @@ mod pruebas {
         let c = cola(format!(r#"{{"currently_playing":{PISTA},"queue":[{PISTA},null,{PISTA}]}}"#).as_bytes())
             .unwrap();
         assert_eq!(c.len(), 2);
-        let d = dispositivos(br#"{"devices":[{"id":null,"name":"Web"},{"id":"abc","is_active":true,"name":"Chincol","type":"Speaker"}]}"#);
-        assert_eq!(d.unwrap(), [Dispositivo { id: "abc".into(), nombre: "Chincol".into() }]);
+        let d = dispositivos(br#"{"devices":[{"id":null,"name":"Web"},{"id":"abc","is_active":true,"name":"Sonus","type":"Speaker"}]}"#);
+        assert_eq!(d.unwrap(), [Dispositivo { id: "abc".into(), nombre: "Sonus".into() }]);
         assert_eq!(guardadas(b"[true,false]").unwrap(), [true, false]);
     }
 

@@ -123,9 +123,9 @@ fn orden_de_inicio() -> Option<String> {
     Some(format!("\"{}\" --bandeja", exe.display()))
 }
 
-/// Verdadero solo si lo que se inicia es esta misma copia del programa.
-pub fn inicia_con_windows() -> bool {
-    let nombre = ancho(NOMBRE);
+/// Lo que Windows abre al iniciar con ese nombre.
+fn inicio_de(nombre: &str) -> Option<String> {
+    let nombre = ancho(nombre);
     let mut buf = [0_u16; 600];
     let mut largo = size_of_val(&buf) as u32;
     let estado = unsafe {
@@ -140,7 +140,20 @@ pub fn inicia_con_windows() -> bool {
         )
     };
     let texto = String::from_utf16_lossy(&buf[..(largo as usize / 2).saturating_sub(1).min(buf.len())]);
-    estado == ERROR_SUCCESS && Some(texto) == orden_de_inicio()
+    (estado == ERROR_SUCCESS).then_some(texto)
+}
+
+/// Verdadero solo si lo que se inicia es esta misma copia del programa.
+pub fn inicia_con_windows() -> bool {
+    inicio_de(NOMBRE).is_some_and(|i| Some(i) == orden_de_inicio())
+}
+
+/// Si la app partía con Windows con otro nombre, ahora parte esta copia.
+pub fn heredar_inicio(anterior: &str) {
+    if inicio_de(anterior).is_some() {
+        iniciar_con_windows(true);
+        unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, INICIO, ancho(anterior).as_ptr()) };
+    }
 }
 
 pub fn iniciar_con_windows(si: bool) {

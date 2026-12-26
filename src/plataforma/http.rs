@@ -116,7 +116,7 @@ struct Destino {
 
 fn destino(servidor: &str) -> Destino {
     #[cfg(feature = "simulacion")]
-    if let Ok(base) = std::env::var("CHINCOL_SIMULACION") {
+    if let Ok(base) = std::env::var("SONUS_SIMULACION") {
         let segura = base.starts_with("https://");
         let resto = base.split_once("://").map_or(&*base, |p| p.1);
         let (local, puerto) = resto.split_once(':').unwrap_or((resto, "80"));
@@ -144,7 +144,7 @@ pub struct Http {
 impl Http {
     pub fn nuevo() -> Result<Self, Falla> {
         unsafe {
-            let agente = ancho(concat!("Chincol/", env!("CARGO_PKG_VERSION")));
+            let agente = ancho(concat!("Sonus/", env!("CARGO_PKG_VERSION")));
             let mut p = WinHttpOpen(agente.as_ptr(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, null(), null(), 0);
             if p.is_null() {
                 p = WinHttpOpen(agente.as_ptr(), WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, null(), null(), 0);

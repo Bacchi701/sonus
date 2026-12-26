@@ -11,39 +11,40 @@ use super::lienzo::{Imagen, Lienzo};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Fuente {
-    /// Nombre de la canción y de la lista abierta.
+    /// Nombre de la lista abierta.
     Titulo,
-    /// Títulos de sección y botones.
+    /// Lo mismo cuando hay poco ancho, y los pasos del comienzo.
+    TituloChico,
+    /// Títulos de sección, pestañas y la canción que suena.
     Subtitulo,
     Cuerpo,
+    /// Canciones, botones y tiempos.
     CuerpoFuerte,
     Menuda,
-    /// Números del dial y tiempos.
-    Dial,
 }
 
 impl Fuente {
     pub const TODAS: [Self; 6] =
-        [Self::Titulo, Self::Subtitulo, Self::Cuerpo, Self::CuerpoFuerte, Self::Menuda, Self::Dial];
+        [Self::Titulo, Self::TituloChico, Self::Subtitulo, Self::Cuerpo, Self::CuerpoFuerte, Self::Menuda];
 
     /// Alto de letra en puntos de pantalla a escala 1.
     pub fn alto(self) -> i32 {
         match self {
-            Self::Titulo => 26,
-            Self::Subtitulo => 16,
-            Self::Cuerpo | Self::CuerpoFuerte => 15,
+            Self::Titulo => 31,
+            Self::TituloChico => 22,
+            Self::Subtitulo => 15,
+            Self::Cuerpo | Self::CuerpoFuerte => 14,
             Self::Menuda => 13,
-            Self::Dial => 14,
         }
     }
 
     pub fn renglon(self) -> i32 {
         match self {
-            Self::Titulo => 32,
+            Self::Titulo => 40,
+            Self::TituloChico => 30,
             Self::Subtitulo => 22,
-            Self::Cuerpo | Self::CuerpoFuerte => 21,
+            Self::Cuerpo | Self::CuerpoFuerte => 20,
             Self::Menuda => 18,
-            Self::Dial => 18,
         }
     }
 }

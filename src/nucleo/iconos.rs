@@ -25,11 +25,10 @@ pub enum Icono {
     Persona,
     /// Marca de Spotify, obligatoria junto a su contenido. Viene de Simple Icons (CC0).
     Spotify,
-    /// Partes del chincol, el pájaro de la app.
-    PajaroCuerpo,
-    PajaroCollar,
-    PajaroPico,
-    PajaroOjo,
+    /// Lo que está sonando, en una lista.
+    Sonando,
+    /// La S de la app.
+    Sonus,
 }
 
 const GROSOR: f32 = 1.9;
@@ -76,7 +75,9 @@ impl Icono {
                 .poligono(&altavoz)
                 .linea(&[(15.8, 9.4), (21.0, 14.6)], 1.7)
                 .linea(&[(21.0, 9.4), (15.8, 14.6)], 1.7),
-            Self::Lupa => t.arco(10.5, 10.5, 6.0, 0.0, 360.0, GROSOR).linea(&[(15.0, 15.0), (20.0, 20.0)], 2.2),
+            Self::Lupa => {
+                t.arco(10.5, 10.5, 6.0, 0.0, 360.0, GROSOR).linea(&[(15.0, 15.0), (20.0, 20.0)], 2.2)
+            }
             Self::Atras => t.linea(&[(14.5, 5.5), (8.0, 12.0), (14.5, 18.5)], 2.1),
             Self::Ajustes => t
                 .linea(&[(4.0, 6.5), (20.0, 6.5)], 1.7)
@@ -85,7 +86,9 @@ impl Icono {
                 .circulo(9.0, 6.5, 2.7)
                 .circulo(15.5, 12.0, 2.7)
                 .circulo(7.5, 17.5, 2.7),
-            Self::Cerrar => t.linea(&[(6.5, 6.5), (17.5, 17.5)], GROSOR).linea(&[(17.5, 6.5), (6.5, 17.5)], GROSOR),
+            Self::Cerrar => {
+                t.linea(&[(6.5, 6.5), (17.5, 17.5)], GROSOR).linea(&[(17.5, 6.5), (6.5, 17.5)], GROSOR)
+            }
             Self::Nota => t.circulo(8.7, 17.2, 3.1).linea(&[(10.9, 17.0), (10.9, 5.2), (17.5, 7.6)], 1.9),
             Self::Persona => t.circulo(12.0, 8.4, 3.9).poligono(&[
                 (4.6, 20.0),
@@ -98,15 +101,25 @@ impl Icono {
                 (19.4, 20.0),
             ]),
             Self::Spotify => t.svg(SPOTIFY),
-            Self::PajaroCuerpo => t
-                // Cola, cuerpo, cabeza y el copete que lo distingue.
-                .poligono(&[(6.2, 12.6), (1.6, 19.6), (4.4, 20.4), (9.6, 18.4)])
-                .svg("M5.2 14.4C5.2 9.8 8.6 7.6 12.4 7.4L18.2 10.2C18.6 15.2 15.6 19 11.2 19 7.6 19 5.2 17.2 5.2 14.4z")
-                .circulo(15.4, 7.9, 3.7)
-                .svg("M12.2 6.6C12 4.4 11.4 2.8 10.4 1.6 13.4 1.8 16.2 2.8 17.6 5z"),
-            Self::PajaroCollar => t.svg("M9.6 8.2C11.8 10.8 15 12 18.4 11.4L18.1 13.4C13.9 14 10.2 12.2 7.8 9.4z"),
-            Self::PajaroPico => t.poligono(&[(18.7, 6.4), (22.6, 8.5), (18.6, 9.7)]),
-            Self::PajaroOjo => t.circulo(16.4, 7.3, 0.85),
+            Self::Sonando => t
+                .poligono(&caja(4.5, 11.0, 3.4, 8.5))
+                .poligono(&caja(10.3, 4.5, 3.4, 15.0))
+                .poligono(&caja(16.1, 8.0, 3.4, 11.5)),
+            Self::Sonus => t.angulos(
+                &[
+                    (20.0, 5.0),
+                    (8.5, 5.0),
+                    (5.0, 8.5),
+                    (5.0, 9.6),
+                    (7.4, 12.0),
+                    (16.6, 12.0),
+                    (19.0, 14.4),
+                    (19.0, 15.5),
+                    (15.5, 19.0),
+                    (4.0, 19.0),
+                ],
+                3.6,
+            ),
         }
     }
 }

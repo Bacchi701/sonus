@@ -35,7 +35,8 @@ pub fn sha256(datos: &[u8]) -> [u8; 32] {
     salida
 }
 
-/// Separa estos datos de los que cifren otros programas de la misma cuenta.
+/// Separa estos datos de los que cifren otros programas de la misma cuenta. Conserva el primer nombre de
+/// la app: con otro texto no se podría leer el permiso ya guardado.
 const SAL: &[u8] = b"Chincol, permiso de Spotify, version 1";
 
 fn blob(datos: &[u8]) -> CRYPT_INTEGER_BLOB {

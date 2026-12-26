@@ -3,16 +3,6 @@
 version = 4
 
 [[package]]
-name = "chincol"
-version = "1.0.0"
-dependencies = [
- "serde_json",
- "windows-sys",
- "zune-core",
- "zune-jpeg",
-]
-
-[[package]]
 name = "itoa"
 version = "1.0.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -82,6 +72,16 @@ dependencies = [
  "serde",
  "serde_core",
  "zmij",
+]
+
+[[package]]
+name = "sonus"
+version = "1.1.0"
+dependencies = [
+ "serde_json",
+ "windows-sys",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]

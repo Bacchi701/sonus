@@ -70,6 +70,27 @@ impl Trazo {
         self
     }
 
+    /// Línea quebrada con puntas rectas y esquinas vivas.
+    pub fn angulos(mut self, puntos: &[(f32, f32)], grosor: f32) -> Self {
+        let lado = |signo: f32| {
+            let direccion = |i: usize| {
+                let (a, b) = (puntos[i], puntos[i + 1]);
+                let largo = (b.0 - a.0).hypot(b.1 - a.1);
+                ((b.0 - a.0) / largo, (b.1 - a.1) / largo)
+            };
+            let ultimo = puntos.len() - 1;
+            (0..=ultimo).map(move |i| {
+                let (a, b) = (direccion(i.max(1) - 1), direccion(i.min(ultimo - 1)));
+                // En una esquina, el borde queda donde se juntan los de los dos tramos.
+                let medio = signo * grosor / 2.0 / (1.0 + a.0 * b.0 + a.1 * b.1);
+                (puntos[i].0 - (a.1 + b.1) * medio, puntos[i].1 + (a.0 + b.0) * medio)
+            })
+        };
+        let borde: Vec<_> = lado(1.0).chain(lado(-1.0).collect::<Vec<_>>().into_iter().rev()).collect();
+        self.pieza(borde);
+        self
+    }
+
     /// Arco de circunferencia con grosor, en grados, en el sentido de las agujas del reloj.
     pub fn arco(self, x: f32, y: f32, radio: f32, desde: f32, hasta: f32, grosor: f32) -> Self {
         let pasos = ((hasta - desde).abs() / 12.0).ceil().max(2.0) as usize;

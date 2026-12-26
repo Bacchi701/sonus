@@ -25,9 +25,10 @@ use super::soloist::{Entidad, Marcha, Opciones, Orden, Registro, Suceso};
 use super::uri::Uri;
 
 /// Dirección a la que vuelve el navegador después de dar permiso. Hay que registrarla tal cual.
+/// Lleva el primer nombre de la app para no obligar a cambiarla en el panel de Spotify.
 pub const RETORNO_LOCAL: &str = "http://127.0.0.1:8898/chincol";
 /// Nombre con que aparece en la lista de dispositivos de Spotify.
-pub const NOMBRE: &str = "Chincol";
+pub const NOMBRE: &str = "Sonus";
 
 /// Pasado este tiempo la versión del motor se renueva sola; a los 90 días deja de funcionar.
 const MOTOR_VIEJO_S: i64 = 60 * 86_400;
@@ -157,6 +158,8 @@ pub enum Comando {
     Guardar(bool),
     IrAlbum,
     IrArtista,
+    /// La lista de la que viene lo que suena.
+    IrContexto,
     AbrirEnSpotify,
     CopiarEnlace,
 }
@@ -194,7 +197,7 @@ pub enum Accion {
     EnSpotify,
     Silencio,
     Volumen,
-    Dial,
+    Avance,
     VerAlbum,
     VerArtista,
     VerContexto,
@@ -219,7 +222,7 @@ pub enum Accion {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Arrastre {
     /// Posición a la que iría la aguja al soltar.
-    Dial(u32),
+    Avance(u32),
     Volumen,
     /// Distancia entre el puntero y el borde de la barra.
     BarraBiblioteca(i32),
@@ -245,8 +248,8 @@ pub struct Anuncio {
 pub struct Sucio(pub u8);
 
 impl Sucio {
-    /// Solo la aguja y el tiempo.
-    pub const DIAL: Self = Self(1);
+    /// Solo el avance y el tiempo.
+    pub const AVANCE: Self = Self(1);
     pub const BANDA: Self = Self(2);
     pub const BIBLIOTECA: Self = Self(4);
     pub const PANEL: Self = Self(8);
@@ -286,7 +289,7 @@ pub struct App {
     pub encima: Option<Accion>,
     /// Hay que decir cómo se llama lo que está bajo el puntero.
     pub rotulo: bool,
-    /// Posición del puntero, para mostrar el tiempo sobre el dial.
+    /// Posición del puntero, para mostrar el tiempo sobre la barra.
     pub puntero: (i32, i32),
     pub arrastre: Option<Arrastre>,
     pub foco: Foco,
@@ -642,7 +645,7 @@ impl App {
             self.ensuciar(Sucio::TODO);
         }
         if self.se_ve() && self.rep.avanza() {
-            self.ensuciar(Sucio::DIAL);
+            self.ensuciar(Sucio::AVANCE);
         }
         if vencio(&mut self.reintentar_en) {
             self.encender(reloj);

@@ -558,13 +558,13 @@ mod pruebas {
     #[test]
     fn el_registro_dice_por_que_no_entra() {
         let esperando =
-            r#"2026-12-26 10:00:00.120: waiting for login — connect to "Chincol" from your Spotify app"#;
+            r#"2026-12-26 10:00:00.120: waiting for login — connect to "Sonus" from your Spotify app"#;
         let restaura = "2026-12-26 10:00:00.120: restoring session";
         let falla = "2026-12-26 10:00:01.480: login failed: make sure the API key is valid";
         let entra = "2026-12-26 10:00:01.480: logged in as abc";
         let leer = |lineas: &[&str]| leer_registro(&lineas.join("\r\n"));
         assert_eq!(leer(&[]), None);
-        assert_eq!(leer(&["ready, device_name=Chincol", esperando]), Some(Registro::SinCuenta));
+        assert_eq!(leer(&["ready, device_name=Sonus", esperando]), Some(Registro::SinCuenta));
         assert_eq!(
             leer(&["I  Restoring session from store", "I  No session to restore", esperando]),
             Some(Registro::SinCuenta)

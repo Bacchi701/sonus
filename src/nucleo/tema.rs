@@ -1,4 +1,4 @@
-//! Colores. La franja del dial es igual de día y de noche; lo demás cambia con el tema.
+//! Colores: Obsidiana, blanco y negro. La barra de abajo va siempre al revés que la ventana.
 
 use super::geometria::Color;
 
@@ -44,72 +44,77 @@ impl ModoTema {
     }
 }
 
-/// Franja del dial: azul de cordillera al anochecer.
-pub const BANDA: Color = 0x1D2F5E;
-pub const BANDA_ENCIMA: Color = 0x2C4177;
-pub const BANDA_TEXTO: Color = 0xF4F6FB;
-pub const BANDA_SUAVE: Color = 0xB4C0DC;
-/// Marcas del dial que la aguja todavía no alcanza.
-pub const MARCA: Color = 0x7085B8;
-/// Trigo: números y marcas encendidas.
-pub const TRIGO: Color = 0xF2C879;
-/// Copihue: la aguja.
-pub const AGUJA: Color = 0xFF4F7B;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Tema {
     pub oscuro: bool,
-    /// Columna de la biblioteca.
+    /// Columna de la biblioteca y barra de título.
     pub fondo: Color,
     pub fondo_encima: Color,
     /// Panel principal.
     pub hoja: Color,
     pub hoja_encima: Color,
+    /// Fila elegida, fila que suena y botones secundarios.
     pub elegida: Color,
     pub campo: Color,
     pub texto: Color,
     pub suave: Color,
     pub linea: Color,
     pub acento: Color,
-    /// Texto sobre un botón pintado con el acento.
+    /// Texto sobre algo pintado con el acento.
     pub sobre_acento: Color,
-    pub acento_encima: Color,
     /// Fondo de una carátula que todavía no llega.
     pub hueco: Color,
+    /// La barra de abajo y el botón principal.
+    pub barra: Color,
+    /// La parte de la barra que ya sonó.
+    pub avance: Color,
+    /// Un botón de la barra con el puntero encima. Se distingue de los dos anteriores.
+    pub barra_encima: Color,
+    /// Letras e iconos sobre la barra.
+    pub tinta: Color,
+    pub tinta_suave: Color,
 }
 
 pub const CLARO: Tema = Tema {
     oscuro: false,
-    fondo: 0xE6EAF1,
-    fondo_encima: 0xDAE1EC,
-    hoja: 0xF7F9FC,
-    hoja_encima: 0xEBEFF6,
-    elegida: 0xCBD6E8,
-    campo: 0xFBFCFE,
-    texto: 0x17213A,
-    suave: 0x55617D,
-    linea: 0xCBD3E1,
-    acento: 0xC92450,
+    fondo: 0xF4F4F4,
+    fondo_encima: 0xEDEDEE,
+    hoja: 0xFFFFFF,
+    hoja_encima: 0xF4F4F5,
+    elegida: 0xE7E7E8,
+    campo: 0xFFFFFF,
+    texto: 0x111112,
+    suave: 0x5C5C60,
+    linea: 0xDADADB,
+    acento: 0x111112,
     sobre_acento: 0xFFFFFF,
-    acento_encima: 0xB01C44,
-    hueco: 0xD3DBE8,
+    hueco: 0xDEDEE0,
+    barra: 0x161617,
+    avance: 0x3D3D40,
+    barra_encima: 0x58585C,
+    tinta: 0xFFFFFF,
+    tinta_suave: 0xD6D6D8,
 };
 
 pub const OSCURO: Tema = Tema {
     oscuro: true,
-    fondo: 0x121A2C,
-    fondo_encima: 0x1D2740,
-    hoja: 0x182137,
-    hoja_encima: 0x222D48,
-    elegida: 0x2D3C61,
-    campo: 0x1E2842,
-    texto: 0xE7EBF5,
-    suave: 0x9FABC7,
-    linea: 0x2B3757,
-    acento: 0xFF6A8F,
-    sobre_acento: 0x2A0713,
-    acento_encima: 0xFF86A4,
-    hueco: 0x26314E,
+    fondo: 0x000000,
+    fondo_encima: 0x161618,
+    hoja: 0x0B0B0C,
+    hoja_encima: 0x171719,
+    elegida: 0x202022,
+    campo: 0x0B0B0C,
+    texto: 0xF5F5F5,
+    suave: 0xA6A6AB,
+    linea: 0x2D2D30,
+    acento: 0xFFFFFF,
+    sobre_acento: 0x111112,
+    hueco: 0x2A2A2E,
+    barra: 0xF1F1F2,
+    avance: 0xC9C9CC,
+    barra_encima: 0xB0B0B5,
+    tinta: 0x111112,
+    tinta_suave: 0x333336,
 };
 
 #[cfg(test)]
@@ -137,18 +142,19 @@ mod pruebas {
                 assert!(contraste(t.texto, fondo) >= 7.0, "texto {fondo:06X} {}", contraste(t.texto, fondo));
                 assert!(contraste(t.suave, fondo) >= 4.5, "suave {fondo:06X} {}", contraste(t.suave, fondo));
             }
-            assert!(contraste(t.suave, t.elegida) >= 4.0, "{}", contraste(t.suave, t.elegida));
+            assert!(contraste(t.suave, t.elegida) >= 4.5, "{}", contraste(t.suave, t.elegida));
             assert!(contraste(t.texto, t.elegida) >= 7.0);
-            assert!(contraste(t.acento, t.hoja) >= 4.5, "{}", contraste(t.acento, t.hoja));
-            assert!(contraste(t.acento, t.fondo) >= 4.5, "{}", contraste(t.acento, t.fondo));
-            assert!(contraste(t.sobre_acento, t.acento) >= 4.5);
-            assert!(contraste(t.sobre_acento, t.acento_encima) >= 4.5);
+            assert!(contraste(t.sobre_acento, t.acento) >= 7.0);
+            // Sobre la barra se escribe tanto en lo que ya sonó como en lo que falta.
+            for fondo in [t.barra, t.avance, t.barra_encima] {
+                assert!(contraste(t.tinta, fondo) >= 4.5, "tinta {fondo:06X} {}", contraste(t.tinta, fondo));
+            }
+            for fondo in [t.barra, t.avance] {
+                let c = contraste(t.tinta_suave, fondo);
+                assert!(c >= 4.5, "tinta suave {fondo:06X} {c}");
+                assert!(contraste(t.barra_encima, fondo) >= 1.25, "{}", contraste(t.barra_encima, fondo));
+            }
+            assert!(contraste(t.barra, t.avance) >= 1.4, "{}", contraste(t.barra, t.avance));
         }
-        assert!(contraste(BANDA_TEXTO, BANDA) >= 7.0);
-        assert!(contraste(BANDA_SUAVE, BANDA) >= 4.5);
-        assert!(contraste(BANDA_SUAVE, BANDA_ENCIMA) >= 4.5);
-        assert!(contraste(TRIGO, BANDA) >= 4.5);
-        assert!(contraste(MARCA, BANDA) >= 3.0, "{}", contraste(MARCA, BANDA));
-        assert!(contraste(AGUJA, BANDA) >= 3.0, "{}", contraste(AGUJA, BANDA));
     }
 }

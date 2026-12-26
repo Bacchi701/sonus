@@ -8,7 +8,7 @@ use std::{env, fs};
 
 const MANIFIESTO: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
-  <assemblyIdentity type="win32" name="Chincol" version="VERSION" processorArchitecture="amd64"/>
+  <assemblyIdentity type="win32" name="Sonus" version="VERSION" processorArchitecture="amd64"/>
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
     <security>
       <requestedPrivileges>
@@ -85,10 +85,10 @@ fn datos_de_version(version: &str) -> Vec<u8> {
     let fijos = [0xFEEF_04BD, 0x0001_0000, alta, baja, alta, baja, 0x3F, 0, 0x0004_0004, 1, 0, 0, 0];
     let fijos: Vec<u8> = fijos.iter().flat_map(|n: &u32| n.to_le_bytes()).collect();
     let textos: Vec<_> = [
-        ("FileDescription", "Chincol"),
-        ("ProductName", "Chincol"),
-        ("InternalName", "Chincol"),
-        ("OriginalFilename", "Chincol.exe"),
+        ("FileDescription", "Sonus"),
+        ("ProductName", "Sonus"),
+        ("InternalName", "Sonus"),
+        ("OriginalFilename", "Sonus.exe"),
         ("FileVersion", version),
         ("ProductVersion", version),
         ("Comments", "Reproductor ligero de Spotify, de uso personal. No es un producto de Spotify."),
@@ -127,7 +127,7 @@ fn iconos(res: &mut Vec<u8>, ico: &[u8]) {
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
-    println!("cargo:rerun-if-changed=recursos/chincol.ico");
+    println!("cargo:rerun-if-changed=recursos/sonus.ico");
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }
@@ -137,14 +137,14 @@ fn main() {
     for n in [0, 32, 0x0000_FFFF, 0x0000_FFFF, 0, 0, 0, 0_u32] {
         res.extend(n.to_le_bytes());
     }
-    iconos(&mut res, &fs::read("recursos/chincol.ico").unwrap());
+    iconos(&mut res, &fs::read("recursos/sonus.ico").unwrap());
     recurso(&mut res, VERSION, 1, &datos_de_version(&version));
     let manifiesto = MANIFIESTO.replace("VERSION", &format!("{version}.0"));
     recurso(&mut res, MANIFIESTO_TIPO, 1, manifiesto.as_bytes());
     alinear(&mut res);
 
     let carpeta = PathBuf::from(env::var_os("OUT_DIR").unwrap());
-    let archivo = carpeta.join("chincol.res");
+    let archivo = carpeta.join("sonus.res");
     fs::write(&archivo, res).unwrap();
     if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
         println!("cargo:rustc-link-arg-bins={}", archivo.display());
@@ -152,7 +152,7 @@ fn main() {
         return;
     }
     // El enlazador de MinGW no lee .res.
-    let objeto = carpeta.join("chincol.o");
+    let objeto = carpeta.join("sonus.o");
     let bien = Command::new("x86_64-w64-mingw32-windres")
         .args(["-J", "res", "-O", "coff"])
         .args([&archivo, &objeto])

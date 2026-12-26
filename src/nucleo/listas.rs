@@ -118,6 +118,7 @@ pub mod pruebas {
             duracion_ms: 200_000,
             explicita: false,
             disponible: n % 10 != 3,
+            imagen: Box::default(),
         }
     }
 

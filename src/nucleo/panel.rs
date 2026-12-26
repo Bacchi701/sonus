@@ -321,11 +321,12 @@ impl Panel {
     }
 
     /// Alto de cada fila, en puntos.
-    pub fn alto(fila: Fila) -> i32 {
+    pub fn alto(fila: Fila, m: &Medidas) -> i32 {
         match fila {
-            Fila::Cabecera => 140,
-            Fila::Rotulo => 64,
-            Fila::Pista(_) | Fila::Resultado(Grupo::Pistas, _) => 50,
+            Fila::Cabecera if m.encabezado_grande() => 168,
+            Fila::Cabecera => 120,
+            Fila::Rotulo => 76,
+            Fila::Pista(_) | Fila::Resultado(Grupo::Pistas, _) => 52,
             Fila::Ficha(_) | Fila::Propia(_) | Fila::Resultado(..) => 56,
             Fila::Propias | Fila::Grupo(_) => 48,
             Fila::VerMas(_) => 40,
@@ -342,11 +343,11 @@ impl Panel {
             if i == 0 {
                 return 0;
             }
-            let primera = self.fila(0).map_or(0, |f| m.p(Self::alto(f)));
-            let alto = self.fila(1).map_or(0, |f| m.p(Self::alto(f)));
+            let primera = self.fila(0).map_or(0, |f| m.p(Self::alto(f, m)));
+            let alto = self.fila(1).map_or(0, |f| m.p(Self::alto(f, m)));
             return primera + alto * (i as i32 - 1);
         }
-        self.sueltas().iter().take(i).map(|f| m.p(Self::alto(*f))).sum()
+        self.sueltas().iter().take(i).map(|f| m.p(Self::alto(*f, m))).sum()
     }
 
     pub fn alto_total(&self, m: &Medidas) -> i32 {
@@ -364,7 +365,7 @@ impl Panel {
         let mut arriba = 0;
         let filas = self.sueltas();
         for (i, f) in filas.iter().enumerate() {
-            arriba += m.p(Self::alto(*f));
+            arriba += m.p(Self::alto(*f, m));
             if y < arriba {
                 return i;
             }

@@ -7,6 +7,7 @@ use crate::nucleo::consumo::Medicion;
 use crate::nucleo::distribucion::Columna;
 use crate::nucleo::escena::MedidorSimple;
 use crate::nucleo::soloist::{Ancla, Entidad, Foto, Marcha, Suceso};
+use crate::nucleo::tema;
 
 const RELOJ: Reloj = Reloj { mono: 5000, epoca: 1_798_300_000_000 };
 
@@ -43,7 +44,8 @@ fn sonando(app: &mut App) {
 fn tamanos() -> Vec<Medidas> {
     let mut salida = Vec::new();
     for escala in [1.0, 1.25, 1.5, 2.0] {
-        for (an, al) in [(420, 480), (719, 600), (720, 480), (980, 700), (1920, 1080)] {
+        for (an, al) in [(420, 480), (719, 600), (720, 480), (903, 600), (904, 600), (980, 700), (1920, 1080)]
+        {
             salida.push(Medidas { an: (an as f32 * escala) as i32, al: (al as f32 * escala) as i32, escala });
         }
     }
@@ -97,7 +99,7 @@ fn el_asistente_se_puede_completar_en_todos_los_tamanos() {
                 revisar(&e);
                 visto |= e.zonas.iter().any(|z| z.accion == Accion::Asistente(boton) && z.r.al == m.p(36));
                 campo |= e.campo.is_some();
-                app.rueda(m.an / 2, m.al - 5, -0.6, RELOJ);
+                app.rueda(m.an / 2, m.al / 2, -0.6, RELOJ);
             }
             assert!(visto && campo, "no se alcanza {boton:?} en {m:?}");
             match boton {
@@ -135,13 +137,16 @@ fn cada_control_responde_donde_se_ve() {
         (e.d.spotify, Accion::EnSpotify),
         (e.d.altavoz, Accion::Silencio),
         (e.d.volumen, Accion::Volumen),
-        (e.d.dial, Accion::Dial),
         (e.d.caratula, Accion::VerAlbum),
     ] {
         let (x, y) = centro(r);
         assert_eq!(e.en(x, y), Some(accion));
     }
-    assert_eq!(e.en(100, 330), Some(Accion::FilaBiblioteca(0)));
+    // Donde no hay nada más, la barra entera mueve la canción.
+    assert_eq!(e.en(700, e.d.banda.y + 4), Some(Accion::Avance));
+    assert_eq!(e.en(250, e.d.banda.abajo() - 4), Some(Accion::Avance));
+    assert_eq!(e.en(100, 130), Some(Accion::FilaBiblioteca(0)));
+    assert_eq!(e.en(40, 75), Some(Accion::Pestana(crate::nucleo::biblioteca::Seccion::Listas)));
 }
 
 #[test]
@@ -184,12 +189,12 @@ fn siempre_que_suena_algo_esta_la_marca_de_spotify() {
         sonando(&mut app);
         let e = ver(&app);
         let marca = e.trazadas.iter().find_map(|t| match t {
-            Trazada::Figura(Icono::Spotify, r, c) if r.y < e.d.banda.abajo() => Some((*r, *c)),
+            Trazada::Figura(Icono::Spotify, r, c) if r.y >= e.d.banda.y => Some((*r, *c)),
             _ => None,
         });
         let (r, color) = marca.expect("falta el logo");
         assert!(r.an >= m.p(21), "el icono mide al menos 21 puntos");
-        assert_eq!(color, tema::BANDA_TEXTO);
+        assert_eq!(color, tema::CLARO.tinta);
     }
 }
 
@@ -221,7 +226,7 @@ fn todo_boton_sin_texto_dice_su_nombre() {
             assert_eq!(r.cruce(&ventana), r, "se sale de la ventana: {accion:?} en {m:?}");
             assert!(!r.toca(&boton), "tapa el botón: {accion:?} en {m:?}");
         }
-        app.encima = Some(Dial);
+        app.encima = Some(Avance);
         assert_eq!(ver(&app).rotulo, None);
     }
 }

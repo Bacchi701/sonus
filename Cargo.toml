@@ -1,6 +1,6 @@
 [package]
-name = "chincol"
-version = "1.0.0"
+name = "sonus"
+version = "1.1.0"
 edition = "2024"
 rust-version = "1.91"
 description = "Reproductor ligero de Spotify para Windows, de uso personal"
@@ -8,11 +8,11 @@ publish = false
 build = "build.rs"
 
 [lib]
-name = "chincol"
+name = "sonus"
 path = "src/lib.rs"
 
 [[bin]]
-name = "Chincol"
+name = "Sonus"
 path = "src/main.rs"
 
 [features]

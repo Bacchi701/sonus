@@ -7,6 +7,8 @@ use std::sync::OnceLock;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
+use crate::nucleo::app::NOMBRE;
+
 pub const AJUSTES: &str = "ajustes.json";
 pub const SESION: &str = "sesion.bin";
 pub const CACHE: &str = "cache";
@@ -17,16 +19,26 @@ const REGISTRO_MAXIMO: u64 = 64 * 1024;
 const CACHE_MAXIMO: u64 = 40 * 1024 * 1024;
 const CACHE_DIAS: u64 = 30;
 
-/// `%LOCALAPPDATA%\Chincol`. No viaja con el perfil a otros equipos.
+/// Carpeta de cuando la app se llamaba Chincol.
+const ANTERIOR: &str = "Chincol";
+
+/// `%LOCALAPPDATA%\Sonus`. No viaja con el perfil a otros equipos.
 pub fn base() -> &'static Path {
     static BASE: OnceLock<PathBuf> = OnceLock::new();
     BASE.get_or_init(|| {
         #[cfg(feature = "simulacion")]
-        if let Some(r) = std::env::var_os("CHINCOL_DATOS") {
+        if let Some(r) = std::env::var_os("SONUS_DATOS") {
             return r.into();
         }
-        std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir).join("Chincol")
+        elegir(&std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir))
     })
+}
+
+/// Quien ya usaba la app con su primer nombre sigue con la misma carpeta. No se muda porque el permiso del
+/// firewall es para el motor en ese lugar, y Windows volvería a preguntar.
+fn elegir(perfil: &Path) -> PathBuf {
+    let anterior = perfil.join(ANTERIOR);
+    if anterior.join(AJUSTES).is_file() { anterior } else { perfil.join(NOMBRE) }
 }
 
 pub fn ruta(nombre: &str) -> PathBuf {
@@ -147,8 +159,19 @@ mod pruebas {
     }
 
     #[test]
+    fn quien_viene_de_chincol_conserva_su_carpeta() {
+        let perfil = std::env::temp_dir().join(format!("sonus-perfil-{}", std::process::id()));
+        assert_eq!(elegir(&perfil), perfil.join("Sonus"));
+        fs::create_dir_all(perfil.join("Chincol")).unwrap();
+        assert_eq!(elegir(&perfil), perfil.join("Sonus"), "una carpeta vacía no guarda nada");
+        guardar(&perfil.join("Chincol").join(AJUSTES), b"{}").unwrap();
+        assert_eq!(elegir(&perfil), perfil.join("Chincol"));
+        fs::remove_dir_all(perfil).unwrap();
+    }
+
+    #[test]
     fn guarda_y_lee_sin_dejar_restos() {
-        let carpeta = std::env::temp_dir().join(format!("chincol-prueba-{}", std::process::id()));
+        let carpeta = std::env::temp_dir().join(format!("sonus-prueba-{}", std::process::id()));
         let ruta = carpeta.join("a.json");
         guardar(&ruta, b"uno").unwrap();
         guardar(&ruta, b"dos").unwrap();
@@ -161,7 +184,7 @@ mod pruebas {
     #[test]
     fn borra_carpetas_y_archivos_y_avisa_si_no_puede() {
         use std::os::windows::fs::OpenOptionsExt;
-        let base = std::env::temp_dir().join(format!("chincol-borrar-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("sonus-borrar-{}", std::process::id()));
         let (carpeta, suelto) = (base.join("datos"), base.join("sesion.bin"));
         let secreto = carpeta.join("credentials").join("api_key");
         guardar(&secreto, b"x").unwrap();

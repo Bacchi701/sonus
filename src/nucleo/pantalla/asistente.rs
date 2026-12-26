@@ -35,7 +35,7 @@ impl Obra<'_> {
         self.texto(
             Rect::nuevo(x, y, an, self.p(34)),
             PASOS[actual],
-            Fuente::Titulo,
+            Fuente::TituloChico,
             self.t.texto,
             Lado::Izquierda,
         );
@@ -60,9 +60,9 @@ impl Obra<'_> {
         for (i, nombre) in PASOS.iter().enumerate() {
             let circulo = Rect::nuevo(r.x + self.p(24), y, self.p(28), self.p(28));
             let (fondo, tinta, texto) = match (hechos[i], i == actual) {
-                (true, _) => (tema::TRIGO, tema::BANDA, self.t.suave),
+                (true, _) => (self.t.elegida, self.t.texto, self.t.suave),
                 (_, true) => (self.t.acento, self.t.sobre_acento, self.t.texto),
-                _ => (mezclar(self.t.fondo, self.t.suave, 70), self.t.texto, self.t.suave),
+                _ => (self.t.elegida, self.t.suave, self.t.suave),
             };
             self.redondo(circulo, 14, fondo);
             if hechos[i] {
@@ -92,7 +92,7 @@ impl Obra<'_> {
     fn botones(&mut self, r: Rect, limite: Rect, botones: &[(&str, Boton, BotonAsistente)]) -> i32 {
         let (mut x, mut y) = (r.x, r.y);
         for (texto, estilo, accion) in botones {
-            let an = self.ancho(texto, Fuente::Subtitulo) + self.p(28);
+            let an = self.ancho(texto, Fuente::CuerpoFuerte) + self.p(36);
             if x > r.x && x + an > r.derecha() {
                 x = r.x;
                 y += self.p(44);
@@ -182,7 +182,7 @@ impl Obra<'_> {
             return pista.abajo();
         }
         let mut y = self.instruccion(
-            "Soloist es el reproductor oficial de Spotify sin ventana. Chincol lo descarga de Spotify y comprueba su firma digital antes de usarlo.",
+            "Soloist es el reproductor oficial de Spotify sin ventana. Sonus lo descarga de Spotify y comprueba su firma digital antes de usarlo.",
             r,
         );
         if !self.app.tiene_clave {
@@ -206,7 +206,7 @@ impl Obra<'_> {
             Rect { y, ..r },
         );
         y = self.instruccion(
-            "3. En el icono de dispositivos elige Chincol. La música pasará a este equipo y no tendrás que hacerlo más.",
+            "3. En el icono de dispositivos elige Sonus. La música pasará a este equipo y no tendrás que hacerlo más.",
             Rect { y, ..r },
         );
         y += self.p(6);

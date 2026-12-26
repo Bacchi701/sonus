@@ -94,9 +94,9 @@ impl App {
         self.puntero = (x, y);
         let Some(d) = self.distribucion() else { return };
         match self.arrastre {
-            Some(Arrastre::Dial(_)) => {
-                let ms = d.escala_dial(self.rep.pista.duracion_ms).ms_de(x);
-                self.arrastre = Some(Arrastre::Dial(ms));
+            Some(Arrastre::Avance(_)) => {
+                let ms = d.escala_avance(self.rep.pista.duracion_ms).ms_de(x);
+                self.arrastre = Some(Arrastre::Avance(ms));
                 self.ensuciar(Sucio::BANDA);
             }
             Some(Arrastre::Volumen) => self.volumen_en(x, &d),
@@ -111,8 +111,8 @@ impl App {
                 }
             }
             None => {
-                // Sobre el dial, el tiempo que se muestra sigue al puntero.
-                if encima != self.encima || encima == Some(Accion::Dial) {
+                // Sobre la barra, el tiempo que se muestra sigue al puntero.
+                if encima != self.encima || encima == Some(Accion::Avance) {
                     let (antes, ahora) = (parte_de(self.encima), parte_de(encima));
                     if encima != self.encima {
                         let espera = if self.rotulo { 100 } else { ESPERA_ROTULO_MS };
@@ -149,10 +149,10 @@ impl App {
         let Some(d) = self.distribucion() else { return };
         let Some(accion) = accion else { return };
         match accion {
-            Accion::Dial => {
+            Accion::Avance => {
                 if self.rep.pista.duracion_ms > 0 && !self.esperando() && !self.rep.en_otra_parte() {
-                    let ms = d.escala_dial(self.rep.pista.duracion_ms).ms_de(x);
-                    self.arrastre = Some(Arrastre::Dial(ms));
+                    let ms = d.escala_avance(self.rep.pista.duracion_ms).ms_de(x);
+                    self.arrastre = Some(Arrastre::Avance(ms));
                     self.ensuciar(Sucio::BANDA);
                 }
             }
@@ -189,7 +189,7 @@ impl App {
     }
 
     pub fn soltar(&mut self, reloj: Reloj) {
-        if let Some(Arrastre::Dial(ms)) = self.arrastre {
+        if let Some(Arrastre::Avance(ms)) = self.arrastre {
             self.ir_a(ms, reloj);
         }
         if self.arrastre.take().is_some() {
@@ -323,7 +323,7 @@ impl App {
             }
             Accion::Asistente(boton) => self.asistente(boton, reloj),
             Accion::Fila(_)
-            | Accion::Dial
+            | Accion::Avance
             | Accion::Volumen
             | Accion::BarraPanel
             | Accion::BarraBiblioteca => {}
@@ -548,6 +548,10 @@ impl App {
             if o.artista.is_some() {
                 opciones.push(opcion(Comando::IrArtista, "Ir al artista", true));
             }
+            if es_la_actual && !self.rep.contexto.nombre.is_empty() {
+                let texto = format!("Ir a {}", self.rep.contexto.nombre);
+                opciones.push(opcion(Comando::IrContexto, &texto, true));
+            }
         } else {
             opciones.push(opcion(Comando::AbrirObjetivo, "Abrir", true));
             opciones.push(Opcion::Separador);
@@ -588,7 +592,7 @@ impl App {
             "Reproducir"
         };
         vec![
-            opcion(Comando::AbrirVentana, "Abrir Chincol", true, false),
+            opcion(Comando::AbrirVentana, "Abrir Sonus", true, false),
             Opcion::Separador,
             opcion(Comando::Alternar, alternar, hay_pista, false),
             opcion(Comando::Siguiente, "Siguiente", hay_pista, false),
@@ -645,6 +649,7 @@ impl App {
             Comando::Guardar(valor) => self.guardar(o.uri, valor, reloj),
             Comando::IrAlbum => self.abrir_referencia(o.album, reloj),
             Comando::IrArtista => self.abrir_referencia(o.artista, reloj),
+            Comando::IrContexto => self.accionar(Accion::VerContexto, reloj),
             Comando::AbrirEnSpotify => self.efecto(Efecto::Navegar(o.uri.enlace())),
             Comando::CopiarEnlace => {
                 self.efecto(Efecto::Copiar(o.uri.enlace()));

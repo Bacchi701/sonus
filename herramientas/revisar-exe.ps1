@@ -9,8 +9,8 @@ $ruta = (Resolve-Path $Archivo).Path
 # Los textos de Windows van en UTF-16 y los de Rust en UTF-8, así que se buscan de las dos formas.
 $datos = [Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes($ruta))
 $ancho = { param($t) ($t.ToCharArray() | ForEach-Object { "$_`0" }) -join '' }
-if (-not $datos.Contains((& $ancho 'Chincol'))) { throw "$ruta no parece ser Chincol" }
-foreach ($texto in 'CHINCOL_SIMULACION', 'CHINCOL_MOTOR', 'CHINCOL_DATOS') {
+if (-not $datos.Contains((& $ancho 'Sonus'))) { throw "$ruta no parece ser Sonus" }
+foreach ($texto in 'SONUS_SIMULACION', 'SONUS_MOTOR', 'SONUS_DATOS') {
     if ($datos.Contains($texto) -or $datos.Contains((& $ancho $texto))) { throw "quedó $texto en el ejecutable" }
 }
 'bien: no trae nada de la versión de pruebas'

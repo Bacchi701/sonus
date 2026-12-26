@@ -13,7 +13,7 @@ use super::escena::{Fuente, Lado, Medidor, Trazada};
 use super::geometria::{Color, Rect, mezclar};
 use super::iconos::Icono;
 use super::reproduccion::Reloj;
-use super::tema::{self, Tema};
+use super::tema::Tema;
 
 /// Lugar que responde al ratón.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -48,10 +48,8 @@ impl Escena {
     }
 }
 
-/// Columna donde van números, carátulas y el botón de volver.
-const MARGEN: i32 = 14;
-/// Eje en el que empieza todo el texto del panel.
-const EJE: i32 = 66;
+/// Eje del panel: ahí empiezan títulos, números y carátulas.
+const EJE: i32 = 28;
 
 struct Obra<'a> {
     app: &'a App,
@@ -83,6 +81,7 @@ pub fn componer(app: &App, t: &Tema, medidor: &dyn Medidor, reloj: Reloj) -> Opt
     }
     o.recorte(Rect::nuevo(0, 0, d.m.an, d.m.al));
     o.banda();
+    o.globo_del_avance();
     o.dibujar_rotulo();
     o.anuncio();
     Some(o.e)
@@ -108,9 +107,8 @@ impl Obra<'_> {
         self.e.trazadas.push(Trazada::Redondo(r, radio, c));
     }
 
-    fn circulo(&mut self, x: i32, y: i32, radio: i32, c: Color) {
-        // El disco ocupa 19 de las 24 unidades de su cuadrícula.
-        self.e.trazadas.push(Trazada::Figura(Icono::Disco, Rect::alrededor(x, y, radio * 48 / 19), c));
+    fn circulo(&mut self, r: Rect, c: Color) {
+        self.e.trazadas.push(Trazada::Redondo(r, r.an / 2, c));
     }
 
     fn icono(&mut self, icono: Icono, caja: Rect, lado: i32, c: Color) {
@@ -129,8 +127,8 @@ impl Obra<'_> {
         let activo = self.app.campo_enfocado;
         let borde = if activo { self.p(2) } else { self.p(1) }.max(1);
         let reposo = mezclar(self.t.linea, self.t.suave, 90);
-        self.redondo(r, 8, if activo { self.t.acento } else { reposo });
-        self.redondo(r.margen(borde, borde), 7, self.t.campo);
+        self.redondo(r, 6, if activo { self.t.acento } else { reposo });
+        self.redondo(r.margen(borde, borde), 5, self.t.campo);
     }
 
     fn recorte(&mut self, r: Rect) {
@@ -165,14 +163,17 @@ impl Obra<'_> {
         let (an, al) = (self.ancho(&nombre, Fuente::Menuda) + self.p(20), self.p(26));
         let borde = self.p(6);
         let x = (boton.x + (boton.an - an) / 2).min(self.m.an - an - borde).max(borde);
-        let abajo = boton.abajo() + borde;
-        let y = if abajo + al <= self.m.al { abajo } else { boton.y - al - borde };
+        // Los de la barra van encima de ella, para no tapar el título ni la carátula.
+        let y = if boton.y >= self.d.banda.y {
+            self.d.banda.y - al - borde
+        } else if boton.abajo() + borde + al <= self.d.banda.y {
+            boton.abajo() + borde
+        } else {
+            boton.y - al - borde
+        };
         let r = Rect::nuevo(x, y, an, al);
-        // Contrasta con lo que tiene detrás: la franja es oscura en los dos temas.
-        let sobre_oscuro = self.t.oscuro || boton.y < self.d.banda.abajo();
-        let (fondo, color) = if sobre_oscuro { (0xE7EBF5, 0x17213A) } else { (0x17213A, 0xF7F9FC) };
-        self.redondo(r, 6, fondo);
-        self.texto(r, &nombre, Fuente::Menuda, color, Lado::Centro);
+        self.redondo(r, 6, self.t.texto);
+        self.texto(r, &nombre, Fuente::Menuda, self.t.hoja, Lado::Centro);
         self.e.rotulo = Some(r);
     }
 
@@ -218,21 +219,22 @@ impl Obra<'_> {
         a: Accion,
     ) -> i32 {
         let alto = self.p(36);
-        let lado = self.p(14);
-        let hueco = if icono.is_some() { self.p(24) } else { 0 };
-        let r = Rect::nuevo(x, y, self.ancho(texto, Fuente::Subtitulo) + 2 * lado + hueco, alto);
+        let (antes, despues) =
+            if icono.is_some() { (self.p(39), self.p(18)) } else { (self.p(18), self.p(18)) };
+        let ancho = self.ancho(texto, Fuente::CuerpoFuerte);
+        let r = Rect::nuevo(x, y, ancho + antes + despues, alto);
         let (fondo, color) = match (estilo, self.encima(a)) {
-            (Boton::Principal, false) => (self.t.acento, self.t.sobre_acento),
-            (Boton::Principal, true) => (self.t.acento_encima, self.t.sobre_acento),
-            (Boton::Normal, false) => (mezclar(self.t.hoja, self.t.elegida, 120), self.t.texto),
-            (Boton::Normal, true) => (self.t.elegida, self.t.texto),
+            (Boton::Principal, false) => (self.t.barra, self.t.tinta),
+            (Boton::Principal, true) => (self.t.avance, self.t.tinta),
+            (Boton::Normal, false) => (self.t.elegida, self.t.texto),
+            (Boton::Normal, true) => (mezclar(self.t.elegida, self.t.suave, 50), self.t.texto),
         };
-        self.redondo(r, 8, fondo);
+        self.redondo(r, 18, fondo);
         if let Some(icono) = icono {
-            self.icono(icono, Rect::nuevo(r.x + self.p(10), r.y, self.p(22), alto), 18, color);
+            self.icono(icono, Rect::nuevo(r.x + self.p(12), r.y, self.p(22), alto), 18, color);
         }
-        let dentro = Rect::nuevo(r.x + lado + hueco, r.y, r.an - 2 * lado - hueco + self.p(4), alto);
-        self.texto(dentro, texto, Fuente::Subtitulo, color, Lado::Izquierda);
+        let dentro = Rect::nuevo(r.x + antes, r.y, ancho + self.p(4), alto);
+        self.texto(dentro, texto, Fuente::CuerpoFuerte, color, Lado::Izquierda);
         self.zona_en(limite, r, a);
         r.derecha()
     }
@@ -263,15 +265,11 @@ impl Obra<'_> {
         let an =
             lineas.iter().map(|l| self.ancho(l, Fuente::Cuerpo)).max().unwrap_or(0) + 2 * relleno + self.p(2);
         let al = renglon * lineas.len() as i32 + self.p(20);
-        let r = Rect::nuevo((self.m.an - an) / 2, self.m.al - al - self.p(18), an, al);
-        let (fondo, color) = if self.t.oscuro { (0xE7EBF5, 0x17213A) } else { (0x17213A, 0xF7F9FC) };
-        self.redondo(r, 10, fondo);
+        let r = Rect::nuevo((self.m.an - an) / 2, self.d.banda.y - al - self.p(14), an, al);
+        self.redondo(r, 8, self.t.texto);
         for (i, linea) in lineas.iter().enumerate() {
             let l = Rect::nuevo(r.x, r.y + self.p(10) + renglon * i as i32, r.an, renglon);
-            self.texto(l, linea, Fuente::Cuerpo, color, Lado::Centro);
+            self.texto(l, linea, Fuente::Cuerpo, self.t.hoja, Lado::Centro);
         }
     }
 }
-
-/// Fondo de un botón de la franja al pasar por encima.
-const ENCIMA_BANDA: Color = tema::BANDA_ENCIMA;

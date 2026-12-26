@@ -1,10 +1,10 @@
 """Spotify de mentira: la Web API, el inicio de sesión, las imágenes y el cerebro del motor.
 
-Sirve para probar Chincol completo sin cuenta, sin internet y sin Soloist. La app se compila con
+Sirve para probar Sonus completo sin cuenta, sin internet y sin Soloist. La app se compila con
 `--features simulacion` y se le dice dónde está este servidor:
 
     python spotify.py --puerto 8900
-    CHINCOL_SIMULACION=http://127.0.0.1:8900  CHINCOL_MOTOR=…/soloist_simulado.exe  Chincol.exe
+    SONUS_SIMULACION=http://127.0.0.1:8900  SONUS_MOTOR=…/soloist_simulado.exe  Sonus.exe
 
 El motor simulado se conecta al puerto siguiente (8901) y solo pasa mensajes de un lado a otro: las
 decisiones se toman aquí. Con `GET /control/…` una prueba puede mirar y cambiar lo que ocurre.

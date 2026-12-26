@@ -605,9 +605,9 @@ fn mover_la_aguja_y_el_volumen() {
     b.suena(&uri(7), LISTA, 0);
     b.motor.clear();
     let d = b.app.distribucion().unwrap();
-    let medio = d.dial.x + d.dial.an / 2;
-    b.hacer(|a, r| a.pulsar(Some(Accion::Dial), d.dial.x, d.dial.y + 5, r));
-    b.hacer(|a, r| a.mover(medio, d.dial.y + 5, None, r));
+    let medio = d.avance.x + d.avance.an / 2;
+    b.hacer(|a, r| a.pulsar(Some(Accion::Avance), d.avance.x, d.avance.y + 5, r));
+    b.hacer(|a, r| a.mover(medio, d.avance.y + 5, None, r));
     assert!(b.motor.is_empty(), "mientras se arrastra no se salta");
     b.hacer(|a, r| a.soltar(r));
     let [PedidoMotor::Enviar(Orden::Ir(ms))] = b.motor[..] else { panic!("{:?}", b.motor) };
@@ -621,7 +621,7 @@ fn mover_la_aguja_y_el_volumen() {
     b.hacer(|a, r| a.accionar(Accion::Silencio, r));
     b.hacer(|a, r| a.accionar(Accion::Silencio, r));
     assert_eq!(b.app.rep.volumen, 100);
-    b.hacer(|a, r| a.rueda(10, 10, -1.0, r));
+    b.hacer(|a, r| a.rueda(10, d.banda.y + 10, -1.0, r));
     assert_eq!(b.app.rep.volumen, 94);
 }
 
@@ -639,7 +639,7 @@ fn el_menu_actua_sobre_la_fila_elegida() {
     b.hacer(|a, r| a.comando(Comando::CopiarEnlace, r));
     assert!(b.otros.contains(&Efecto::Copiar(format!("https://open.spotify.com/track/{:022}", 2))));
     b.otros.clear();
-    b.hacer(|a, _| a.menu(Some(Accion::Dial)));
+    b.hacer(|a, _| a.menu(Some(Accion::Avance)));
     assert!(b.otros.is_empty(), "donde no hay nada que hacer no aparece menú");
 }
 
@@ -747,7 +747,7 @@ fn lo_que_suena_en_el_celular_se_ve_y_no_se_interrumpe() {
     b.hacer(|a, r| a.comando(Comando::Detener, r));
     b.hacer(|a, r| a.accionar(Accion::Silencio, r));
     let d = b.app.distribucion().unwrap();
-    b.hacer(|a, r| a.pulsar(Some(Accion::Dial), d.dial.x, d.dial.y + 5, r));
+    b.hacer(|a, r| a.pulsar(Some(Accion::Avance), d.avance.x, d.avance.y + 5, r));
     b.hacer(|a, r| a.soltar(r));
     assert!(b.app.rep.posicion(b.ms) >= 70_000);
 

@@ -299,7 +299,7 @@ impl App {
         reloj: Reloj,
     ) {
         if self.falta_motor() || !self.ajustes.emparejado {
-            self.anunciar("Primero termina de preparar Chincol.", reloj);
+            self.anunciar("Primero termina de preparar Sonus.", reloj);
             self.abrir(Destino::Asistente, None, reloj);
             return;
         }
@@ -755,7 +755,7 @@ impl App {
         if std::mem::take(&mut self.ajustes.emparejado) {
             self.cancelar_pedido();
             self.efecto(Efecto::GuardarAjustes);
-            self.anunciar("Spotify pide emparejar Chincol otra vez.", reloj);
+            self.anunciar("Spotify pide emparejar Sonus otra vez.", reloj);
         }
         self.ensuciar(Sucio::TODO);
     }

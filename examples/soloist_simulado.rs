@@ -9,7 +9,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::{env, fs, process, thread};
 
-use chincol::nucleo::websocket::aceptacion;
+use sonus::nucleo::websocket::aceptacion;
 
 fn main() {
     let argumentos: Vec<String> = env::args().skip(1).collect();
@@ -17,7 +17,7 @@ fn main() {
         argumentos.iter().position(|a| a == nombre).and_then(|i| argumentos.get(i + 1)).cloned()
     };
     // Para probar qué hace la app cuando la versión ya no sirve.
-    if let Ok(codigo) = env::var("CHINCOL_MOTOR_SALIDA") {
+    if let Ok(codigo) = env::var("SONUS_MOTOR_SALIDA") {
         process::exit(codigo.parse().unwrap());
     }
     let datos = valor("-D").expect("falta -D");
@@ -35,7 +35,7 @@ fn main() {
         process::exit(2);
     };
     // Memoria que se usa de verdad, para comprobar que Windows respeta el límite.
-    let lastre: usize = env::var("CHINCOL_LASTRE_MB").ok().and_then(|n| n.parse().ok()).unwrap_or(0);
+    let lastre: usize = env::var("SONUS_LASTRE_MB").ok().and_then(|n| n.parse().ok()).unwrap_or(0);
     if lastre > 0 {
         thread::spawn(move || {
             let mut bloque = vec![1_u8; lastre << 20];
@@ -49,7 +49,7 @@ fn main() {
     let atiende = puerta.local_addr().unwrap();
     fs::write(datos.join("ws.addr"), atiende.ip().to_string()).unwrap();
     fs::write(datos.join("ws.port"), atiende.port().to_string()).unwrap();
-    let base = env::var("CHINCOL_SIMULACION").expect("falta CHINCOL_SIMULACION");
+    let base = env::var("SONUS_SIMULACION").expect("falta SONUS_SIMULACION");
     let puente: u16 = base.rsplit(':').next().unwrap().parse::<u16>().unwrap() + 1;
     let presentacion = format!(
         "{{\"nombre\":\"{}\",\"volumen\":{}}}\n",

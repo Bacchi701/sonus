@@ -2,10 +2,10 @@
 
 #[cfg(windows)]
 fn main() {
-    chincol::plataforma::principal();
+    sonus::plataforma::principal();
 }
 
 #[cfg(not(windows))]
 fn main() {
-    eprintln!("Chincol solo funciona en Windows.");
+    eprintln!("Sonus solo funciona en Windows.");
 }

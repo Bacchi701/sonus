@@ -273,12 +273,12 @@ fn entrar(id: &str, cancelada: &AtomicBool) -> Result<(Credencial, Acceso), Opti
                     &mut conexion,
                     200,
                     "No se dio el permiso",
-                    "Puedes cerrar esta pestaña y volver a intentarlo desde Chincol.",
+                    "Puedes cerrar esta pestaña y volver a intentarlo desde Sonus.",
                 );
                 return Err(Some("No se dio el permiso en Spotify.".into()));
             }
             Vuelta::Ajena(numero) => {
-                responder(&mut conexion, numero, "Nada por aquí", "Esta dirección solo la usa Chincol.")
+                responder(&mut conexion, numero, "Nada por aquí", "Esta dirección solo la usa Sonus.")
             }
         }
     };
@@ -294,7 +294,7 @@ fn entrar(id: &str, cancelada: &AtomicBool) -> Result<(Credencial, Acceso), Opti
     });
     match resultado {
         Ok((c, _)) if c.renovacion.is_empty() => {
-            responder(&mut navegador, 200, "Algo falló", "Vuelve a Chincol e inténtalo otra vez.");
+            responder(&mut navegador, 200, "Algo falló", "Vuelve a Sonus e inténtalo otra vez.");
             Err(Some("Spotify no entregó un permiso duradero.".into()))
         }
         Ok(todo) => {
@@ -327,7 +327,7 @@ fn abrir_navegador(url: &str) {
 #[cfg(feature = "simulacion")]
 fn abrir_navegador(url: &str) {
     let ruta = url.split_once(http::CUENTAS).map_or("", |p| p.1).to_string();
-    if std::env::var_os("CHINCOL_SIMULACION").is_none() {
+    if std::env::var_os("SONUS_SIMULACION").is_none() {
         return sistema::navegar(url);
     }
     thread::spawn(move || {

@@ -1,6 +1,6 @@
 //! Descarga e instala Soloist desde los servidores de Spotify.
 //!
-//! Corre en un proceso aparte (`Chincol.exe --instalar-motor`) que le cuenta a la app cómo va por su
+//! Corre en un proceso aparte (`Sonus.exe --instalar-motor`) que le cuenta a la app cómo va por su
 //! salida estándar. Nada se instala si no lleva la firma digital de Spotify AB.
 
 use std::ffi::c_void;
@@ -270,7 +270,8 @@ fn cambiar(nuevo: &Path, actual: &Path) -> Result<(), String> {
     if actual.exists() {
         mover(actual, &vieja).map_err(|e| {
             archivos::anotar(&format!("cambiar: {e}"));
-            "La versión anterior del motor está en uso. Cierra Chincol, ábrelo de nuevo y vuelve a intentarlo.".to_string()
+            "La versión anterior del motor está en uso. Cierra Sonus, ábrelo de nuevo y vuelve a intentarlo."
+                .to_string()
         })?;
     }
     if let Err(e) = mover(nuevo, actual) {
@@ -318,7 +319,7 @@ mod pruebas {
 
     #[test]
     fn cambiar_reemplaza_la_carpeta() {
-        let base = std::env::temp_dir().join(format!("chincol-cambio-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("sonus-cambio-{}", std::process::id()));
         let (nuevo, actual) = (base.join("nuevo"), base.join("actual"));
         for (carpeta, texto) in [(&nuevo, "b"), (&actual, "a")] {
             fs::create_dir_all(carpeta).unwrap();

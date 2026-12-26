@@ -22,8 +22,7 @@ impl Obra<'_> {
         if let Some(r) = d.buscador {
             // En una sola columna el buscador flota sobre el panel, con su propio fondo.
             if d.biblioteca.is_none() {
-                let arriba =
-                    Rect::nuevo(0, d.banda.abajo(), self.m.an, r.abajo() + self.p(8) - d.banda.abajo());
+                let arriba = Rect::nuevo(0, 0, self.m.an, r.abajo() + self.p(8));
                 self.recorte(arriba);
                 self.rect(arriba, self.t.hoja);
             }
@@ -53,37 +52,29 @@ impl Obra<'_> {
     }
 
     fn pestanas(&mut self) {
-        let d = self.d;
+        let fila = self.d.pestanas;
         if self.app.sesion == Sesion::Vencida {
-            let r = Rect::nuevo(
-                d.pestanas[0].x,
-                d.pestanas[0].y,
-                d.pestanas[2].derecha() - d.pestanas[0].x,
-                self.p(34),
-            );
-            let r = r.margen(self.p(4), 0);
-            let fondo = if self.encima(Accion::VolverAEntrar) { self.t.acento_encima } else { self.t.acento };
-            self.redondo(r, 8, fondo);
-            self.texto(
-                r,
-                "Tu permiso venció. Volver a entrar",
-                Fuente::CuerpoFuerte,
-                self.t.sobre_acento,
-                Lado::Centro,
-            );
+            let r = fila.margen(-self.p(4), 0);
+            let encima = self.encima(Accion::VolverAEntrar);
+            self.redondo(r, 6, if encima { self.t.avance } else { self.t.barra });
+            let texto = "Tu permiso venció. Volver a entrar";
+            self.texto(r, texto, Fuente::CuerpoFuerte, self.t.tinta, Lado::Centro);
             self.zona(r, Accion::VolverAEntrar);
             return;
         }
-        for (s, r) in Seccion::TODAS.into_iter().zip(d.pestanas) {
+        let mut x = fila.x;
+        for s in Seccion::TODAS {
             let actual = s == self.app.biblioteca.seccion;
             let color = if actual || self.encima(Accion::Pestana(s)) { self.t.texto } else { self.t.suave };
-            self.texto(r, s.nombre(), Fuente::Subtitulo, color, Lado::Centro);
+            let r = Rect { x, an: self.ancho(s.nombre(), Fuente::Subtitulo) + self.p(1), ..fila };
+            self.texto(r, s.nombre(), Fuente::Subtitulo, color, Lado::Izquierda);
             if actual {
-                let an = self.ancho(s.nombre(), Fuente::Subtitulo);
-                let marca = Rect::nuevo(r.x + (r.an - an) / 2, r.abajo() - self.p(5), an, self.p(2));
-                self.rect(marca, self.t.acento);
+                let grosor = self.p(2);
+                self.rect(Rect::nuevo(r.x, r.abajo() - grosor, r.an, grosor), self.t.acento);
             }
-            self.zona(r, Accion::Pestana(s));
+            // Las zonas se tocan, para que no haya que apuntar justo a las letras.
+            self.zona_en(self.d.biblioteca.unwrap_or(r), r.margen(-self.p(10), 0), Accion::Pestana(s));
+            x = r.derecha() + self.p(20);
         }
     }
 
@@ -130,79 +121,73 @@ impl Obra<'_> {
             Some(f) => self.app.panel.destino == Destino::Ficha(f.uri),
             None => self.app.panel.destino == Destino::MeGusta,
         };
-        let marco = r.margen(self.p(6), self.p(2));
+        let marco = r.margen(self.p(6), 0);
         let enfocada = self.app.con_teclado
             && self.app.foco == Foco::Biblioteca
             && self.app.biblioteca.elegida == Some(i);
         if enfocada {
             self.redondo(marco, 8, self.t.acento);
-            self.redondo(
-                marco.margen(self.p(2), self.p(2)),
-                6,
-                if abierta { self.t.elegida } else { self.t.fondo },
-            );
+            let dentro = if abierta { self.t.elegida } else { self.t.fondo };
+            self.redondo(marco.margen(self.p(2), self.p(2)), 6, dentro);
         } else if abierta {
             self.redondo(marco, 8, self.t.elegida);
         } else if self.encima(accion) {
             self.redondo(marco, 8, self.t.fondo_encima);
         }
-        let caratula = Rect::nuevo(r.x + self.p(MARGEN), r.y + self.p(8), self.p(40), self.p(40));
+        let lado = self.p(42);
+        let caratula = Rect::nuevo(r.x + self.p(14), r.y + (r.al - lado) / 2, lado, lado);
         let (nombre, detalle, suena) = match &ficha {
             Some(f) => {
                 let icono = if f.uri.clase == uri::Clase::Artista { Icono::Persona } else { Icono::Nota };
-                self.caratula(&f.imagenes.fila, caratula, 4, self.t.hueco, icono);
+                self.caratula(&f.imagenes.fila, caratula, 6, self.t.hueco, icono);
                 (f.nombre.to_string(), f.detalle.to_string(), self.app.rep.contexto.uri == f.uri.to_string())
             }
             None => {
-                self.ficha_me_gusta(caratula, 4);
+                self.ficha_me_gusta(caratula, 6);
                 let contexto = &self.app.rep.contexto.uri;
                 let suena = contexto.contains(":collection") || contexto == uri::ME_GUSTA;
                 ("Canciones que te gustan".into(), "Tu colección".into(), suena)
             }
         };
-        let x = r.x + self.p(EJE);
-        let an = r.an - self.p(EJE + 16);
-        let color = if suena && !self.app.rep.pista.vacia() { self.t.acento } else { self.t.texto };
+        let suena = suena && !self.app.rep.pista.vacia();
+        let x = caratula.derecha() + self.p(11);
+        let mut an = r.derecha() - self.p(16) - x;
+        if suena {
+            let marca = Rect::nuevo(r.derecha() - self.p(34), r.y, self.p(18), r.al);
+            self.icono(Icono::Sonando, marca, 16, self.t.acento);
+            an -= self.p(24);
+        }
+        let fuente = if abierta || suena { Fuente::CuerpoFuerte } else { Fuente::Cuerpo };
         // Bajo la pestaña Artistas no hace falta decir que cada uno es un artista.
-        let solo = self.app.biblioteca.seccion == Seccion::Artistas;
-        let detalle = if solo { String::new() } else { detalle };
-        self.texto(
-            Rect::nuevo(x, r.y + self.p(if solo { 17 } else { 8 }), an, self.p(21)),
-            &nombre,
-            Fuente::Cuerpo,
-            color,
-            Lado::Izquierda,
-        );
-        self.texto(
-            Rect::nuevo(x, r.y + self.p(29), an, self.p(18)),
-            &detalle,
-            Fuente::Menuda,
-            self.t.suave,
-            Lado::Izquierda,
-        );
+        if self.app.biblioteca.seccion == Seccion::Artistas {
+            self.texto(Rect::nuevo(x, r.y, an, r.al), &nombre, fuente, self.t.texto, Lado::Izquierda);
+        } else {
+            let arriba = Rect::nuevo(x, r.y + self.p(10), an, self.p(20));
+            self.texto(arriba, &nombre, fuente, self.t.texto, Lado::Izquierda);
+            let abajo = Rect::nuevo(x, r.y + self.p(29), an, self.p(18));
+            self.texto(abajo, &detalle, Fuente::Menuda, self.t.suave, Lado::Izquierda);
+        }
         self.zona_en(self.d.estante, r, accion);
     }
 
     /// «Canciones que te gustan» no tiene carátula propia: lleva la misma marca que el botón de
     /// guardar.
     pub(super) fn ficha_me_gusta(&mut self, r: Rect, radio: i32) {
-        self.redondo(r, radio, tema::BANDA);
+        self.redondo(r, radio, self.t.barra);
         let lado = r.an * 3 / 4;
-        self.e.trazadas.push(Trazada::Figura(Icono::Disco, r.centrado(lado, lado), tema::TRIGO));
-        self.e.trazadas.push(Trazada::Figura(Icono::Hecho, r.centrado(lado, lado), tema::BANDA));
+        self.e.trazadas.push(Trazada::Figura(Icono::Disco, r.centrado(lado, lado), self.t.tinta));
+        self.e.trazadas.push(Trazada::Figura(Icono::Hecho, r.centrado(lado, lado), self.t.barra));
     }
 
     fn pie(&mut self) {
         let r = self.d.pie;
-        self.rect(Rect::nuevo(r.x + self.p(14), r.y, r.an - self.p(28), self.p(1).max(1)), self.t.linea);
-        let boton = Rect::nuevo(r.derecha() - self.p(44), r.y + self.p(3), self.p(36), self.p(36));
+        let boton = Rect::nuevo(r.derecha() - self.p(42), r.y + self.p(2), self.p(36), self.p(36));
         let activo = self.app.panel.destino == Destino::Ajustes || self.encima(Accion::Ajustes);
-        self.icono(Icono::Ajustes, boton, 20, if activo { self.t.texto } else { self.t.suave });
+        self.icono(Icono::Ajustes, boton, 19, if activo { self.t.texto } else { self.t.suave });
         self.zona(boton, Accion::Ajustes);
         self.nombrar(boton, Accion::Ajustes, "Ajustes");
 
-        let zona =
-            Rect::nuevo(r.x + self.p(14), r.y + self.p(1), boton.x - r.x - self.p(18), r.al - self.p(1));
+        let zona = Rect::nuevo(r.x + self.p(16), r.y, boton.x - r.x - self.p(20), r.al);
         let ahora = self.app.ajustes.consumo.ahora;
         let texto = if ahora.app == 0 {
             "Midiendo memoria…".to_string()

@@ -1,30 +1,23 @@
 //! Dibuja el icono de la app en un tamaño y lo entrega como píxeles RGBA por la salida estándar.
-//! Lo usa `herramientas/icono.py` para armar `recursos/chincol.ico`.
+//! Lo usa `herramientas/icono.py` para armar `recursos/sonus.ico`.
 
 use std::io::Write;
 
-use chincol::nucleo::geometria::{Color, Rect};
-use chincol::nucleo::iconos::Icono;
-use chincol::nucleo::lienzo::Lienzo;
-use chincol::nucleo::tema::{BANDA, BANDA_TEXTO, TRIGO};
+use sonus::nucleo::geometria::{Color, Rect};
+use sonus::nucleo::iconos::Icono;
+use sonus::nucleo::lienzo::Lienzo;
+use sonus::nucleo::tema::OSCURO;
 
+/// Una placa oscura con la S clara. El borde redondeado deja ver lo que haya detrás.
 fn dibujar(lado: i32, fondo: Color) -> Vec<Color> {
     let mut pixeles = vec![fondo; (lado * lado) as usize];
     let todo = Rect::nuevo(0, 0, lado, lado);
     let mut lienzo = Lienzo::nuevo(&mut pixeles, todo);
-    lienzo.redondeado(todo, lado * 11 / 50, BANDA);
-    // En los tamaños de la bandeja cada píxel cuenta, así que el pájaro ocupa casi todo.
-    let escala = lado as f32 / 24.0 * if lado <= 24 { 0.98 } else { 0.88 };
+    lienzo.redondeado(todo, lado * 11 / 50, OSCURO.tinta);
+    // En los tamaños de la bandeja cada píxel cuenta, así que la S ocupa casi todo.
+    let escala = lado as f32 / 24.0 * if lado <= 24 { 0.92 } else { 0.78 };
     let borde = (lado as f32 - escala * 24.0) / 2.0;
-    let (x, y) = (borde - escala * 0.1, borde + escala * 0.75);
-    for (parte, color) in [
-        (Icono::PajaroCuerpo, BANDA_TEXTO),
-        (Icono::PajaroCollar, TRIGO),
-        (Icono::PajaroPico, TRIGO),
-        (Icono::PajaroOjo, BANDA),
-    ] {
-        lienzo.figura(&parte.trazo(), x, y, escala, color);
-    }
+    lienzo.figura(&Icono::Sonus.trazo(), borde, borde, escala, OSCURO.barra);
     pixeles
 }
 

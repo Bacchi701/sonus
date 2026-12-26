@@ -34,9 +34,9 @@ use crate::nucleo::distribucion::{ALTO_INICIAL, ALTO_MINIMO, ANCHO_INICIAL, ANCH
 use crate::nucleo::escena::Fuente;
 use crate::nucleo::geometria::Rect;
 use crate::nucleo::pantalla::{Campo, Escena, componer};
-use crate::nucleo::tema::{self, Tema};
+use crate::nucleo::tema::Tema;
 
-pub const CLASE: PCWSTR = w!("Chincol.Ventana");
+pub const CLASE: PCWSTR = w!("Sonus.Ventana");
 const ESTILO: u32 = WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN;
 const TEXTO_MAXIMO: usize = 512;
 const TAPADO: usize = 0x25CF;
@@ -146,7 +146,7 @@ impl Ventana {
             let anterior = SetWindowLongPtrW(campo, GWLP_WNDPROC, procesar_campo as *const () as isize);
             EDITAR = std::mem::transmute::<isize, WNDPROC>(anterior);
             SendMessageW(campo, EM_LIMITTEXT, TEXTO_MAXIMO, 0);
-            vestir_marco(hwnd);
+            vestir_marco(hwnd, &tema);
             let taller = Taller::nuevo(escala_de(hwnd));
             SendMessageW(campo, WM_SETFONT, taller.letra(Fuente::Cuerpo) as usize, 0);
             SendMessageW(campo, EM_SETMARGINS, (EC_LEFTMARGIN | EC_RIGHTMARGIN) as usize, 0);
@@ -175,6 +175,7 @@ impl Ventana {
         unsafe {
             DeleteObject(self.pincel);
             self.pincel = CreateSolidBrush(colorref(tema.campo));
+            vestir_marco(self.hwnd, &tema);
             InvalidateRect(self.hwnd, null(), 0);
             InvalidateRect(self.campo, null(), 1);
         }
@@ -192,10 +193,11 @@ impl Ventana {
         };
         let columna = |r: Option<Rect>| r.unwrap_or_default();
         let partes = [
-            (Sucio::DIAL, Rect::nuevo(0, d.dial.y, d.m.an, d.banda.abajo() - d.dial.y)),
-            (Sucio::BANDA, d.banda),
+            (Sucio::AVANCE, d.avance),
+            // El tiempo que acompaña al puntero flota un poco más arriba.
+            (Sucio::BANDA, Rect { y: d.banda.y - d.m.p(36), al: d.banda.al + d.m.p(36), ..d.banda }),
             (Sucio::BIBLIOTECA, columna(d.biblioteca)),
-            (Sucio::PANEL, if app.en_asistente() { resto(&d.m, d.banda) } else { columna(d.panel) }),
+            (Sucio::PANEL, columna(d.panel)),
         ];
         for (parte, r) in partes {
             if sucio.tiene(parte) && !r.vacio() {
@@ -229,10 +231,6 @@ impl Ventana {
     }
 }
 
-fn resto(m: &Medidas, banda: Rect) -> Rect {
-    Rect::nuevo(0, banda.abajo(), m.an, m.al - banda.abajo())
-}
-
 /// La vuelve a dejar donde estaba, o centrada la primera vez.
 unsafe fn colocar(hwnd: HWND, marco: Option<Marco>) {
     let mut lugar = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
@@ -253,12 +251,12 @@ unsafe fn colocar(hwnd: HWND, marco: Option<Marco>) {
     SetWindowPlacement(hwnd, &lugar);
 }
 
-/// La barra de título toma el color de la franja del dial.
-unsafe fn vestir_marco(hwnd: HWND) {
+/// La barra de título sigue los colores de la biblioteca, que queda justo debajo.
+unsafe fn vestir_marco(hwnd: HWND, tema: &Tema) {
     let atributos = [
-        (DWMWA_USE_IMMERSIVE_DARK_MODE, 1),
-        (DWMWA_CAPTION_COLOR, colorref(tema::BANDA)),
-        (DWMWA_TEXT_COLOR, colorref(tema::BANDA_SUAVE)),
+        (DWMWA_USE_IMMERSIVE_DARK_MODE, u32::from(tema.oscuro)),
+        (DWMWA_CAPTION_COLOR, colorref(tema.fondo)),
+        (DWMWA_TEXT_COLOR, colorref(tema.suave)),
     ];
     for (cual, valor) in atributos {
         // Las versiones que no conocen un atributo lo ignoran.

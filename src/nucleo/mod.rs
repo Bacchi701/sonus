@@ -3,11 +3,12 @@
 pub mod ajustes;
 pub mod api;
 pub mod app;
+pub mod avance;
 pub mod biblioteca;
 pub mod caratulas;
 pub mod codificar;
 pub mod consumo;
-pub mod dial;
+
 pub mod distribucion;
 pub mod escena;
 pub mod geometria;

@@ -17,8 +17,6 @@ use crate::nucleo::lienzo::Lienzo;
 use crate::nucleo::pantalla::Escena;
 
 const ALTO: i32 = 64;
-/// Hasta aquí, todas las letras que se usan tienen todos los signos.
-const LATINO: u16 = 0x250;
 
 pub fn colorref(c: Color) -> COLORREF {
     (c & 0xFF) << 16 | c & 0xFF00 | c >> 16 & 0xFF
@@ -32,27 +30,20 @@ pub fn de_rect(r: &RECT) -> Rect {
     Rect::nuevo(r.left, r.top, r.right - r.left, r.bottom - r.top)
 }
 
-struct Letra {
-    normal: HFONT,
-    /// Para los signos que la normal no tiene, como los del japonés. Nula si no hace falta.
-    respaldo: HFONT,
-}
-
-/// Familia, peso y familia de respaldo de cada letra.
-fn familias(f: Fuente) -> (&'static str, i32, Option<(&'static str, i32)>) {
-    const SEMI: Option<(&str, i32)> = Some(("Segoe UI Semibold", 600));
+/// Familia y peso de cada letra. Los signos que a Segoe UI le faltan, como los del japonés, los pone
+/// Windows con otra.
+fn familia(f: Fuente) -> (&'static str, i32) {
     match f {
-        Fuente::Titulo | Fuente::Subtitulo => ("Bahnschrift SemiBold", 600, SEMI),
-        Fuente::Dial => ("Bahnschrift", 400, Some(("Segoe UI", 400))),
-        Fuente::CuerpoFuerte => ("Segoe UI Semibold", 600, None),
-        Fuente::Cuerpo | Fuente::Menuda => ("Segoe UI", 400, None),
+        Fuente::Titulo | Fuente::TituloChico => ("Segoe UI", 700),
+        Fuente::Subtitulo | Fuente::CuerpoFuerte => ("Segoe UI Semibold", 600),
+        Fuente::Cuerpo | Fuente::Menuda => ("Segoe UI", 400),
     }
 }
 
 /// Las letras a una escala, y el búfer donde se arma cada franja.
 pub struct Taller {
     dc: HDC,
-    letras: [Letra; 6],
+    letras: [HFONT; 6],
     puesta: Cell<HFONT>,
     letra_original: HGDIOBJ,
     mapa: HBITMAP,
@@ -70,16 +61,8 @@ impl Taller {
             let mapa_original = GetCurrentObject(dc, OBJ_BITMAP as u32);
             let letras = Fuente::TODAS.map(|f| {
                 let alto = (f.alto() as f32 * escala).round() as i32;
-                let (familia, peso, respaldo) = familias(f);
-                let normal = crear_letra(familia, alto, peso);
-                let Some((otra, peso)) = respaldo else { return Letra { normal, respaldo: null_mut() } };
-                let otra = crear_letra(otra, alto, peso);
-                if es_de(dc, normal, familia) {
-                    return Letra { normal, respaldo: otra };
-                }
-                // Este Windows no trae la primera.
-                DeleteObject(normal);
-                Letra { normal: otra, respaldo: null_mut() }
+                let (familia, peso) = familia(f);
+                crear_letra(familia, alto, peso)
             });
             SelectObject(dc, letra_original);
             Self {
@@ -96,33 +79,11 @@ impl Taller {
     }
 
     pub fn letra(&self, f: Fuente) -> HFONT {
-        self.letras[f as usize].normal
+        self.letras[f as usize]
     }
 
-    /// Elige la letra que tenga todos los signos del texto.
-    fn poner(&self, f: Fuente, texto: &[u16]) {
-        let l = &self.letras[f as usize];
-        self.usar(l.normal);
-        if l.respaldo.is_null() || texto.iter().all(|u| *u < LATINO) {
-            return;
-        }
-        let mut signos = vec![0_u16; texto.len()];
-        let largo = texto.len() as i32;
-        unsafe {
-            GetGlyphIndicesW(
-                self.dc,
-                texto.as_ptr(),
-                largo,
-                signos.as_mut_ptr(),
-                GGI_MARK_NONEXISTING_GLYPHS,
-            );
-        }
-        if signos.contains(&0xFFFF) {
-            self.usar(l.respaldo);
-        }
-    }
-
-    fn usar(&self, letra: HFONT) {
+    fn usar(&self, f: Fuente) {
+        let letra = self.letra(f);
         if self.puesta.replace(letra) != letra {
             unsafe { SelectObject(self.dc, letra) };
         }
@@ -229,7 +190,7 @@ impl Taller {
 
     fn escribir(&self, r: Rect, texto: &str, fuente: Fuente, color: Color, lado: Lado) {
         let letras: Vec<u16> = texto.encode_utf16().collect();
-        self.poner(fuente, &letras);
+        self.usar(fuente);
         let hacia = match lado {
             Lado::Izquierda => DT_LEFT,
             Lado::Centro => DT_CENTER,
@@ -246,7 +207,7 @@ impl Taller {
 impl Medidor for Taller {
     fn ancho(&self, texto: &str, fuente: Fuente) -> i32 {
         let letras: Vec<u16> = texto.encode_utf16().collect();
-        self.poner(fuente, &letras);
+        self.usar(fuente);
         let mut medida = SIZE::default();
         unsafe { GetTextExtentPoint32W(self.dc, letras.as_ptr(), letras.len() as i32, &mut medida) };
         medida.cx
@@ -261,8 +222,7 @@ impl Drop for Taller {
             DeleteDC(self.dc);
             DeleteObject(self.mapa);
             for l in &self.letras {
-                DeleteObject(l.normal);
-                DeleteObject(l.respaldo);
+                DeleteObject(*l);
             }
         }
     }
@@ -287,14 +247,6 @@ fn crear_letra(familia: &str, alto: i32, peso: i32) -> HFONT {
             utf16(familia).as_ptr(),
         )
     }
-}
-
-/// Si una letra no está instalada, GDI entrega otra parecida sin avisar.
-unsafe fn es_de(dc: HDC, letra: HFONT, familia: &str) -> bool {
-    SelectObject(dc, letra);
-    let mut nombre = [0_u16; 64];
-    let n = GetTextFaceW(dc, nombre.len() as i32, nombre.as_mut_ptr()) as usize;
-    String::from_utf16_lossy(&nombre[..n.saturating_sub(1).min(nombre.len())]).eq_ignore_ascii_case(familia)
 }
 
 /// Sugerencia gris dentro de un campo de texto vacío.
