@@ -2,6 +2,8 @@
 //!
 //! Aquí solo está el formato: quien llama pone los bytes. Así se prueba sin red.
 
+use std::net::SocketAddrV4;
+
 use super::codificar::{base64, sha1};
 
 /// Un mensaje de Soloist no debería pasar de unos cientos de KB, ni siquiera con la cola completa.
@@ -29,9 +31,9 @@ impl std::fmt::Display for ErrorWs {
 impl std::error::Error for ErrorWs {}
 
 /// Petición de apertura. `azar` son 16 bytes aleatorios.
-pub fn saludo(puerto: u16, azar: &[u8; 16]) -> String {
+pub fn saludo(servidor: SocketAddrV4, azar: &[u8; 16]) -> String {
     format!(
-        "GET / HTTP/1.1\r\nHost: 127.0.0.1:{puerto}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\
+        "GET / HTTP/1.1\r\nHost: {servidor}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\
          Sec-WebSocket-Key: {}\r\nSec-WebSocket-Version: 13\r\n\r\n",
         base64(azar)
     )
@@ -134,7 +136,7 @@ impl Receptor {
                 PING => return Ok(Some(Mensaje::Ping(datos))),
                 PONG => {}
                 CIERRE => return Ok(Some(Mensaje::Cierre)),
-                tipo @ (0 | 1 | 2) => {
+                tipo @ (0..=2) => {
                     // Un mensaje nuevo no puede empezar en medio de otro, ni continuar uno que no existe.
                     if (tipo == 0) != self.en_fragmentos {
                         return Err(ErrorWs::TramaInvalida);
@@ -215,7 +217,9 @@ mod pruebas {
     #[test]
     fn saludo_completo() {
         let azar = *b"the sample nonce";
-        assert!(saludo(54575, &azar).contains("Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"));
+        let pedido = saludo("127.8.9.10:54575".parse().unwrap(), &azar);
+        assert!(pedido.contains("\r\nHost: 127.8.9.10:54575\r\n"));
+        assert!(pedido.contains("Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"));
         let buena = b"HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\nSec-Websocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n\x81";
         assert_eq!(revisar_saludo(buena, &azar), Ok(Some(buena.len() - 1)));
         assert_eq!(revisar_saludo(&buena[..40], &azar), Ok(None));

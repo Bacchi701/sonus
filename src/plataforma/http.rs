@@ -17,8 +17,8 @@ pub const DESCARGA_MOTOR: &str = "soloist-builds.spotifycdn.com";
 /// Únicos servidores con los que la app acepta hablar.
 pub fn permitido(servidor: &str) -> bool {
     let imagenes = [".scdn.co", ".spotifycdn.com"];
-    matches!(servidor, API | CUENTAS)
-        || imagenes.iter().any(|fin| servidor.ends_with(fin) && !servidor.contains(['@', ':', '/']))
+    let solo_nombre = servidor.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'));
+    matches!(servidor, API | CUENTAS) || solo_nombre && imagenes.iter().any(|fin| servidor.ends_with(fin))
 }
 
 /// Separa `https://servidor/ruta`. `None` si no es HTTPS o no es de Spotify.
@@ -129,7 +129,7 @@ fn destino(servidor: &str) -> Destino {
     }
     Destino {
         servidor: servidor.into(),
-        puerto: INTERNET_DEFAULT_HTTPS_PORT as u16,
+        puerto: INTERNET_DEFAULT_HTTPS_PORT,
         segura: true,
         antes_de_la_ruta: String::new(),
     }
@@ -310,6 +310,9 @@ mod pruebas {
             "http://i.scdn.co/image/ab67",
             "https://i.scdn.co.malo.example/image",
             "https://malo.example/.scdn.co",
+            "https://malo.example?.scdn.co/x",
+            "https://malo.example#.scdn.co/x",
+            "https://malo.example\\.scdn.co/x",
             "https://usuario@i.scdn.co/x",
             "https://i.scdn.co:8443/x",
             "https://i.scdn.co/a b",

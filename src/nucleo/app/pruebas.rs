@@ -175,6 +175,7 @@ fn preparar_la_app_desde_cero() {
     b.hacer(|a, r| a.aviso_motor(AvisoMotor::Instalado { fecha: 1_798_221_707 }, r));
     assert_eq!(b.motor[1], PedidoMotor::GuardarClave("clave-de-soloist".into()));
     b.hacer(|a, r| a.aviso_motor(AvisoMotor::ClaveGuardada, r));
+    assert_eq!(b.app.texto_de(Cual::Clave), "", "la app no se queda con la clave");
     assert!(matches!(b.motor[2], PedidoMotor::Encender { .. }));
 
     b.suceso(Suceso::Sesion { conectado: false, activo: false });

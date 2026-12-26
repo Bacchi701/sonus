@@ -55,9 +55,10 @@ jobs:
             -addext 'subjectAltName=IP:127.0.0.1' -keyout clave.pem -out cert.pem 2>$null
           Import-Certificate -FilePath cert.pem -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
           $r = "target\simulacion\$env:OBJETIVO\release"
-          $pasos = if ('${{ inputs.real }}' -eq 'true') { 'recorrido,inicio,lastre,real' } else { 'recorrido,inicio,lastre' }
+          $pasos = if ('${{ inputs.real }}' -eq 'true') { 'recorrido,inicio,lastre,borrar,real' } else { 'recorrido,inicio,lastre,borrar' }
           $pausa = if ('${{ inputs.pausa }}' -eq 'true') { '--pausa' } else { @() }
           python -X utf8 herramientas/medir.py --app "$r\Chincol.exe" --motor "$r\examples\soloist_simulado.exe" `
+            --publicada "target\$env:OBJETIVO\release\Chincol.exe" `
             --tls cert.pem clave.pem --salida medicion --pasos $pasos $pausa
           $codigo = $LASTEXITCODE
           Get-Content medicion\resultados.json

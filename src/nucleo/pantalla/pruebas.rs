@@ -3,6 +3,7 @@
 use super::*;
 use crate::nucleo::ajustes::Ajustes;
 use crate::nucleo::app::{AvisoMotor, BotonAsistente, EstadoMotor};
+use crate::nucleo::distribucion::Columna;
 use crate::nucleo::escena::MedidorSimple;
 use crate::nucleo::soloist::{Ancla, Entidad, Foto, Marcha, Suceso};
 
@@ -140,6 +141,19 @@ fn cada_control_responde_donde_se_ve() {
         assert_eq!(e.en(x, y), Some(accion));
     }
     assert_eq!(e.en(100, 330), Some(Accion::FilaBiblioteca(0)));
+}
+
+#[test]
+fn los_botones_de_la_lista_no_quedan_cortados() {
+    for m in tamanos() {
+        let mut app = preparada(m);
+        app.columna = Columna::Panel;
+        let e = ver(&app);
+        for accion in [Accion::ReproducirTodo, Accion::TodoAleatorio, Accion::PanelEnSpotify] {
+            let r = e.zonas.iter().find(|z| z.accion == accion).expect("falta un botón").r;
+            assert!(r.an >= m.p(36) && r.al == m.p(36), "{accion:?} cortado en {m:?}: {r:?}");
+        }
+    }
 }
 
 #[test]

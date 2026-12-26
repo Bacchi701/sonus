@@ -29,6 +29,11 @@ fn main() {
         fs::write(datos.join("credentials").join("api_key"), clave.trim()).unwrap();
         return;
     }
+    // El de verdad tampoco comparte sus datos con otra copia, y no los suelta hasta desaparecer.
+    let Ok(_solo_mio) = tomar(&datos.join("en-uso")) else {
+        eprintln!("otra copia está usando {}", datos.display());
+        process::exit(2);
+    };
     // Memoria que se usa de verdad, para comprobar que Windows respeta el límite.
     let lastre: usize = env::var("CHINCOL_LASTRE_MB").ok().and_then(|n| n.parse().ok()).unwrap_or(0);
     if lastre > 0 {
@@ -40,9 +45,10 @@ fn main() {
             }
         });
     }
-    let puerta = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-    let puerto = puerta.local_addr().unwrap().port();
-    fs::write(datos.join("ws.port"), puerto.to_string()).unwrap();
+    let puerta = TcpListener::bind(valor("-w").expect("falta -w")).unwrap();
+    let atiende = puerta.local_addr().unwrap();
+    fs::write(datos.join("ws.addr"), atiende.ip().to_string()).unwrap();
+    fs::write(datos.join("ws.port"), atiende.port().to_string()).unwrap();
     let base = env::var("CHINCOL_SIMULACION").expect("falta CHINCOL_SIMULACION");
     let puente: u16 = base.rsplit(':').next().unwrap().parse::<u16>().unwrap() + 1;
     let presentacion = format!(
@@ -54,6 +60,14 @@ fn main() {
         let presentacion = presentacion.clone();
         thread::spawn(move || atender(conexion, puente, &presentacion));
     }
+}
+
+fn tomar(ruta: &Path) -> io::Result<fs::File> {
+    let mut como = fs::OpenOptions::new();
+    como.write(true).create(true).truncate(true);
+    #[cfg(windows)]
+    std::os::windows::fs::OpenOptionsExt::share_mode(&mut como, 0);
+    como.open(ruta)
 }
 
 fn atender(mut app: TcpStream, puente: u16, presentacion: &str) -> io::Result<()> {

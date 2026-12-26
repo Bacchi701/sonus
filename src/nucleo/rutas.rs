@@ -7,7 +7,6 @@ use super::uri::{Clase, Id, Uri};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Metodo {
     Get,
-    Post,
     Put,
     Delete,
 }
@@ -16,7 +15,6 @@ impl Metodo {
     pub fn como_texto(self) -> &'static str {
         match self {
             Self::Get => "GET",
-            Self::Post => "POST",
             Self::Put => "PUT",
             Self::Delete => "DELETE",
         }
@@ -43,10 +41,6 @@ pub const POR_PAGINA_PISTAS: u32 = 50;
 pub const POR_PAGINA_CATALOGO: u32 = 10;
 /// La búsqueda no entrega nada más allá de aquí.
 pub const TOPE_BUSQUEDA: u32 = 1000;
-
-pub fn perfil() -> Peticion {
-    get("/v1/me".into())
-}
 
 pub fn listas(desde: u32) -> Peticion {
     get(format!("/v1/me/playlists?limit={POR_PAGINA_LISTAS}&offset={desde}"))

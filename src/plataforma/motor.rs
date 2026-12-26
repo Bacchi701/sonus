@@ -5,7 +5,7 @@
 
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::net::{Ipv4Addr, Shutdown, TcpStream};
+use std::net::{Ipv4Addr, Shutdown, SocketAddrV4, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -16,7 +16,7 @@ use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 
 use super::buzon::{self, Aviso};
 use super::cripto::azar;
-use super::proceso::{Orden as Lanzar, Proceso, Trabajo, lanzar};
+use super::proceso::{Orden as Lanzar, Proceso, Salientes, Trabajo, lanzar};
 use super::{archivos, instalador, memoria};
 use crate::nucleo::app::{AvisoMotor, NOMBRE, PedidoMotor};
 use crate::nucleo::soloist::{Orden, Suceso, leer_suceso};
@@ -76,11 +76,15 @@ impl Control {
         }
     }
 
-    fn esperar_fin(&self, plazo: Duration) {
-        let limite = Instant::now() + plazo;
-        while !self.trabajo.procesos().is_empty() && Instant::now() < limite {
-            thread::sleep(Duration::from_millis(20));
+    /// Abre un programa que vive lo que dure la tarea. Si justo entonces se pidió apagar, nació cuando
+    /// ya nadie lo iba a cerrar, así que se cierra aquí.
+    fn lanzar(&self, orden: Lanzar) -> io::Result<Proceso> {
+        let proceso = lanzar(orden)?;
+        if self.apagado() {
+            self.trabajo.terminar().esperar(Duration::from_secs(3));
+            return Err(io::ErrorKind::Interrupted.into());
         }
+        Ok(proceso)
     }
 }
 
@@ -90,6 +94,8 @@ type Avisar<'a> = &'a dyn Fn(AvisoMotor);
 pub struct Motor {
     numero: u32,
     control: Option<Arc<Control>>,
+    /// Lo que quedaba de la tarea anterior, que puede tener archivos tomados todavía.
+    salientes: Salientes,
 }
 
 impl Motor {
@@ -105,9 +111,7 @@ impl Motor {
     pub fn atender(&mut self, pedido: PedidoMotor) {
         match pedido {
             PedidoMotor::Enviar(orden) => self.enviar(&orden),
-            PedidoMotor::Apagar => {
-                self.apagar();
-            }
+            PedidoMotor::Apagar => self.apagar(),
             PedidoMotor::Instalar => self.empezar(instalar),
             PedidoMotor::GuardarClave(clave) => self.empezar(move |c, _| guardar_clave(c, &clave)),
             PedidoMotor::Encender { volumen, igualar } => {
@@ -124,29 +128,28 @@ impl Motor {
         }
     }
 
-    fn apagar(&mut self) -> Option<Arc<Control>> {
+    fn apagar(&mut self) {
         self.numero = self.numero.wrapping_add(1);
-        let control = self.control.take()?;
+        let Some(control) = self.control.take() else { return };
         control.apagado.store(true, Ordering::Release);
         control.escribir(&trama_cierre(azar()));
         if let Some(s) = control.socket.lock().unwrap().take() {
             let _ = s.shutdown(Shutdown::Both);
         }
-        control.trabajo.terminar();
-        Some(control)
+        self.salientes = control.trabajo.terminar();
     }
 
     /// Apaga y espera un momento a que suelte sus archivos.
     pub fn apagar_del_todo(&mut self) {
-        if let Some(c) = self.apagar() {
-            c.esperar_fin(Duration::from_secs(2));
-        }
+        self.apagar();
+        self.salientes.esperar(Duration::from_secs(2));
     }
 
     /// Hace una tarea en otro hilo. La anterior se termina primero, porque Soloist no acepta que
     /// dos copias usen los mismos datos.
     fn empezar(&mut self, tarea: impl FnOnce(&Control, Avisar) -> AvisoMotor + Send + 'static) {
-        let anterior = self.apagar();
+        self.apagar();
+        let mut anterior = std::mem::take(&mut self.salientes);
         let numero = self.numero;
         let avisar = move |a| buzon::dejar(Aviso::Motor(numero, a));
         let trabajo = match Trabajo::nuevo() {
@@ -157,11 +160,12 @@ impl Motor {
             Arc::new(Control { trabajo, socket: Mutex::new(None), apagado: AtomicBool::new(false) });
         self.control = Some(control.clone());
         let hilo = thread::Builder::new().name("motor".into()).stack_size(256 * 1024).spawn(move || {
-            if let Some(a) = anterior {
-                a.esperar_fin(Duration::from_secs(3));
+            anterior.esperar(Duration::from_secs(3));
+            if control.apagado() {
+                return;
             }
             let ultimo = tarea(&control, &avisar);
-            control.trabajo.terminar();
+            control.trabajo.terminar().esperar(Duration::from_secs(3));
             if !control.apagado() {
                 avisar(ultimo);
             }
@@ -173,6 +177,20 @@ impl Motor {
 }
 
 // ---- Reproducir -------------------------------------------------------------------------------
+
+/// Esta versión del motor solo quiso atender en 127.0.0.1.
+static SOLO_LA_COMUN: AtomicBool = AtomicBool::new(false);
+
+/// Dónde atiende el motor. Su puerto no pide clave ni se fija en quién llama, así que una página web
+/// podría encontrarlo probando los puertos de 127.0.0.1 y manejar la música. Pero todas las direcciones
+/// que empiezan con 127 son este mismo equipo: se usa una al azar, y ya no hay cómo adivinarla.
+fn direccion() -> Ipv4Addr {
+    if SOLO_LA_COMUN.load(Ordering::Relaxed) {
+        return Ipv4Addr::LOCALHOST;
+    }
+    let [a, b, c] = azar::<3>().map(|n| n.clamp(1, 254));
+    Ipv4Addr::new(127, a, b, c)
+}
 
 fn funcionar(c: &Control, volumen: u8, igualar: bool, avisar: Avisar) -> AvisoMotor {
     let (datos, cache) = (carpeta("datos"), carpeta("cache"));
@@ -186,6 +204,7 @@ fn funcionar(c: &Control, volumen: u8, igualar: bool, avisar: Avisar) -> AvisoMo
         let _ = fs::remove_file(datos.join(viejo));
     }
     let volumen = volumen.min(100).to_string();
+    let direccion = direccion();
     let orden = Lanzar {
         exe: &programa(),
         argumentos: &[
@@ -200,7 +219,7 @@ fn funcionar(c: &Control, volumen: u8, igualar: bool, avisar: Avisar) -> AvisoMo
             "-z",
             CACHE_MB,
             "-w",
-            "127.0.0.1:0",
+            &format!("{direccion}:0"),
             "-i",
             &volumen,
             "--volume-normalization",
@@ -213,16 +232,19 @@ fn funcionar(c: &Control, volumen: u8, igualar: bool, avisar: Avisar) -> AvisoMo
         registro: File::create(carpeta("motor.log")).ok(),
         banderas: SIN_CONSOLA,
     };
-    let proceso = match lanzar(orden) {
+    let proceso = match c.lanzar(orden) {
         Ok(p) => p,
         Err(e) => return AvisoMotor::Fallo(format!("No se pudo abrir el motor: {e}.")),
     };
     if !memoria::limitar(proceso.id, MAXIMO) {
         archivos::anotar("Windows no aceptó el límite de memoria del motor");
     }
-    match conectar(c, &proceso, &datos.join("ws.port")) {
+    match conectar(c, &proceso, direccion, &datos.join("ws.port")) {
         Some((socket, receptor)) => escuchar(c, socket, receptor, avisar),
-        None if !c.apagado() => archivos::anotar("el motor no abrió su puerto"),
+        None if !c.apagado() => {
+            archivos::anotar("el motor no abrió su puerto");
+            SOLO_LA_COMUN.store(true, Ordering::Relaxed);
+        }
         None => {}
     }
     let codigo = proceso.esperar(2000);
@@ -233,12 +255,17 @@ fn funcionar(c: &Control, volumen: u8, igualar: bool, avisar: Avisar) -> AvisoMo
 }
 
 /// Espera a que el motor diga en qué puerto quedó y abre la conexión.
-fn conectar(c: &Control, proceso: &Proceso, archivo: &Path) -> Option<(TcpStream, Receptor)> {
+fn conectar(
+    c: &Control,
+    proceso: &Proceso,
+    direccion: Ipv4Addr,
+    archivo: &Path,
+) -> Option<(TcpStream, Receptor)> {
     let limite = Instant::now() + PLAZO_ARRANQUE;
     while !c.apagado() && Instant::now() < limite && proceso.esperar(60).is_none() {
         let puerto = fs::read_to_string(archivo).ok().and_then(|t| t.trim().parse().ok());
         let Some(puerto) = puerto.filter(|p| *p != 0) else { continue };
-        if let Ok((socket, receptor)) = saludar(puerto) {
+        if let Ok((socket, receptor)) = saludar(SocketAddrV4::new(direccion, puerto)) {
             *c.socket.lock().unwrap() = Some(socket.try_clone().ok()?);
             return Some((socket, receptor));
         }
@@ -246,14 +273,14 @@ fn conectar(c: &Control, proceso: &Proceso, archivo: &Path) -> Option<(TcpStream
     None
 }
 
-fn saludar(puerto: u16) -> io::Result<(TcpStream, Receptor)> {
-    let mut s = TcpStream::connect_timeout(&(Ipv4Addr::LOCALHOST, puerto).into(), Duration::from_secs(2))?;
+fn saludar(servidor: SocketAddrV4) -> io::Result<(TcpStream, Receptor)> {
+    let mut s = TcpStream::connect_timeout(&servidor.into(), Duration::from_secs(2))?;
     s.set_nodelay(true)?;
     s.set_read_timeout(Some(Duration::from_secs(3)))?;
     // Las órdenes se escriben desde el hilo de la ventana, que no puede quedarse esperando.
     s.set_write_timeout(Some(Duration::from_millis(200)))?;
     let clave = azar::<16>();
-    s.write_all(saludo(puerto, &clave).as_bytes())?;
+    s.write_all(saludo(servidor, &clave).as_bytes())?;
     let mut recibido = Vec::new();
     let mut buf = [0; 1024];
     let largo = loop {
@@ -319,7 +346,7 @@ fn guardar_clave(c: &Control, clave: &str) -> AvisoMotor {
         registro: None,
         banderas: SIN_CONSOLA,
     };
-    let mut proceso = match lanzar(orden) {
+    let mut proceso = match c.lanzar(orden) {
         Ok(p) => p,
         Err(e) => return falla(e.to_string()),
     };
@@ -356,7 +383,7 @@ fn instalar(c: &Control, avisar: Avisar) -> AvisoMotor {
         registro: None,
         banderas: 0,
     };
-    let salida = match lanzar(orden) {
+    let salida = match c.lanzar(orden) {
         Ok(mut p) => p.salida.take(),
         Err(e) => return AvisoMotor::Fallo(format!("No se pudo empezar la instalación: {e}.")),
     };
@@ -368,4 +395,19 @@ fn instalar(c: &Control, avisar: Avisar) -> AvisoMotor {
         }
     }
     ultimo
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    #[test]
+    fn el_motor_atiende_donde_nadie_lo_busca() {
+        let varias: Vec<_> = (0..8).map(|_| direccion()).collect();
+        assert!(varias.iter().all(|d| d.is_loopback() && *d != Ipv4Addr::LOCALHOST));
+        assert!(varias.iter().any(|d| *d != varias[0]));
+        // Y el nombre de la dirección llega entero al pedido.
+        let pedido = saludo(SocketAddrV4::new(varias[0], 5000), &azar());
+        assert!(pedido.contains(&format!("Host: {}:5000\r\n", varias[0])));
+    }
 }

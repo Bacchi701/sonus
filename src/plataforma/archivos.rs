@@ -4,7 +4,8 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
-use std::time::{Duration, SystemTime};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime};
 
 pub const AJUSTES: &str = "ajustes.json";
 pub const SESION: &str = "sesion.bin";
@@ -85,15 +86,31 @@ fn fecha(segundos: u64) -> String {
     format!("{ano:04}-{mes:02}-{dia:02} {:02}:{:02}:{:02}Z", s / 3600, s / 60 % 60, s % 60)
 }
 
-/// Borra todo lo que identifica a la persona. El motor instalado se conserva, sin su clave.
-pub fn borrar_datos() {
-    let _ = fs::remove_file(ruta(SESION));
-    let _ = fs::remove_file(ruta(REGISTRO));
-    let _ = fs::remove_dir_all(ruta(CACHE));
-    for sub in ["datos", "cache"] {
-        let _ = fs::remove_dir_all(ruta(MOTOR).join(sub));
+/// Borra todo lo que identifica a la persona. El motor instalado se conserva, sin su clave. Falso si
+/// algo no se pudo borrar.
+pub fn borrar_datos() -> bool {
+    let motor = |nombre| ruta(MOTOR).join(nombre);
+    let todo =
+        [ruta(SESION), ruta(REGISTRO), ruta(CACHE), motor("datos"), motor("cache"), motor("motor.log")];
+    borrar(&todo, Duration::from_secs(2))
+}
+
+/// Insiste un momento, porque el antivirus suele tener abierto lo recién escrito.
+fn borrar(rutas: &[PathBuf], plazo: Duration) -> bool {
+    let limite = Instant::now() + plazo;
+    loop {
+        let quedan = rutas.iter().filter(|r| {
+            let _ = if r.is_dir() { fs::remove_dir_all(r) } else { fs::remove_file(r) };
+            r.exists()
+        });
+        if quedan.count() == 0 {
+            return true;
+        }
+        if Instant::now() >= limite {
+            return false;
+        }
+        thread::sleep(Duration::from_millis(100));
     }
-    let _ = fs::remove_file(ruta(MOTOR).join("motor.log"));
 }
 
 /// Borra las carátulas viejas y, si aún sobran, las que llevan más tiempo sin usarse.
@@ -139,5 +156,26 @@ mod pruebas {
         assert_eq!(leer(&ruta, 2), None, "más grande de lo esperado");
         assert_eq!(fs::read_dir(&carpeta).unwrap().count(), 1);
         fs::remove_dir_all(carpeta).unwrap();
+    }
+
+    #[test]
+    fn borra_carpetas_y_archivos_y_avisa_si_no_puede() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let base = std::env::temp_dir().join(format!("chincol-borrar-{}", std::process::id()));
+        let (carpeta, suelto) = (base.join("datos"), base.join("sesion.bin"));
+        let secreto = carpeta.join("credentials").join("api_key");
+        guardar(&secreto, b"x").unwrap();
+        guardar(&suelto, b"x").unwrap();
+        let todo = [carpeta.clone(), suelto, base.join("no-existe")];
+        let tomado = OpenOptions::new().read(true).share_mode(0).open(&secreto).unwrap();
+        assert!(!borrar(&todo, Duration::ZERO), "otro programa lo tiene abierto");
+        let soltar = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(150));
+            drop(tomado);
+        });
+        assert!(borrar(&todo, Duration::from_secs(5)), "insiste hasta que lo sueltan");
+        soltar.join().unwrap();
+        assert_eq!(fs::read_dir(&base).unwrap().count(), 0);
+        fs::remove_dir_all(base).unwrap();
     }
 }

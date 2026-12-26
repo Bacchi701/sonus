@@ -5,6 +5,7 @@ use std::io;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::Path;
 use std::ptr::{null, null_mut};
+use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::{HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation, WAIT_OBJECT_0};
 use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
@@ -16,9 +17,10 @@ use windows_sys::Win32::System::JobObjects::{
 use windows_sys::Win32::System::Pipes::CreatePipe;
 use windows_sys::Win32::System::Threading::{
     CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT,
-    GetExitCodeProcess, InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST,
+    GetExitCodeProcess, InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST, OpenProcess,
     PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROC_THREAD_ATTRIBUTE_JOB_LIST, PROCESS_INFORMATION,
-    STARTF_USESTDHANDLES, STARTUPINFOEXW, UpdateProcThreadAttribute, WaitForSingleObject,
+    PROCESS_SYNCHRONIZE, STARTF_USESTDHANDLES, STARTUPINFOEXW, UpdateProcThreadAttribute,
+    WaitForSingleObject,
 };
 
 use super::sistema::{ancho, ancho_ruta};
@@ -49,8 +51,16 @@ impl Trabajo {
         }
     }
 
-    pub fn terminar(&self) {
+    /// Cierra todo el grupo. Windows tarda un momento en desarmar cada proceso y mientras tanto sus
+    /// archivos siguen tomados: lo que devuelve sirve para esperarlos.
+    pub fn terminar(&self) -> Salientes {
+        let abrir = |id| unsafe {
+            let p = OpenProcess(PROCESS_SYNCHRONIZE, 0, id);
+            (!p.is_null()).then(|| OwnedHandle::from_raw_handle(p))
+        };
+        let salientes = Salientes(self.procesos().into_iter().filter_map(abrir).collect());
         unsafe { TerminateJobObject(self.mango.as_raw_handle(), 0) };
+        salientes
     }
 
     /// Procesos que siguen vivos dentro del grupo.
@@ -71,6 +81,22 @@ impl Trabajo {
         }
         let cuantos = (buf[0] >> 32).min(buf.len() - 1);
         buf[1..=cuantos].iter().map(|id| *id as u32).collect()
+    }
+}
+
+/// Procesos a los que ya se les ordenó terminar.
+#[derive(Default)]
+pub struct Salientes(Vec<OwnedHandle>);
+
+impl Salientes {
+    /// Espera a que desaparezcan y suelten sus archivos. Falso si alguno no alcanzó.
+    pub fn esperar(&mut self, plazo: Duration) -> bool {
+        let limite = Instant::now() + plazo;
+        self.0.retain(|p| {
+            let resto = limite.saturating_duration_since(Instant::now()).as_millis() as u32;
+            unsafe { WaitForSingleObject(p.as_raw_handle(), resto) != WAIT_OBJECT_0 }
+        });
+        self.0.is_empty()
     }
 }
 
@@ -282,8 +308,9 @@ mod pruebas {
         let entrada = p.entrada.take();
         assert_eq!(p.esperar(100), None);
         assert_eq!(trabajo.procesos(), [p.id]);
-        trabajo.terminar();
-        assert!(p.esperar(5000).is_some());
+        assert!(trabajo.terminar().esperar(Duration::from_secs(5)));
+        // Ya no hay nada que esperar: terminó del todo, no solo salió del grupo.
+        assert_eq!(p.esperar(0), Some(0));
         assert!(trabajo.procesos().is_empty());
         drop(entrada);
     }

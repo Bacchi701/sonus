@@ -72,6 +72,10 @@ impl<T> Fila<T> {
         cosa
     }
 
+    fn con_prisa(&self) -> bool {
+        self.dentro.lock().unwrap().prisa
+    }
+
     fn apurar(&self) -> VecDeque<T> {
         let mut d = self.dentro.lock().unwrap();
         d.prisa = true;
@@ -272,7 +276,7 @@ impl Compartido {
     fn atender_caratulas(&self) {
         let mut http = None;
         while let Some(p) = self.caratulas.sacar(true) {
-            match caratula(&mut http, &p) {
+            match caratula(&mut http, &p, &|| !self.caratulas.con_prisa()) {
                 Ok(imagen) => buzon::dejar(Aviso::Caratula(p.clave, imagen)),
                 Err(_) => {
                     // Sin conexión no tiene sentido probar con las demás. Se devuelven todas y se
@@ -317,8 +321,13 @@ fn nombre_de(f: &FallaApi) -> String {
     }
 }
 
-/// Busca la carátula en el disco o la descarga. `Ok(None)` si no existe o no se puede leer.
-fn caratula(http: &mut Option<Http>, p: &PedidoCaratula) -> Result<Option<Imagen>, http::Falla> {
+/// Busca la carátula en el disco o la descarga. `Ok(None)` si no existe o no se puede leer. Solo deja
+/// una copia si `conviene`: puede que mientras tanto se haya pedido borrar todo.
+fn caratula(
+    http: &mut Option<Http>,
+    p: &PedidoCaratula,
+    conviene: &dyn Fn() -> bool,
+) -> Result<Option<Imagen>, http::Falla> {
     let archivo = archivos::ruta(archivos::CACHE).join(format!("{:016x}.jpg", huella(p.url.as_bytes())));
     if let Some(datos) = archivos::leer(&archivo, CARATULA_MAXIMA as u64) {
         if let Some(imagen) = decodificar(&datos, p.lado) {
@@ -349,7 +358,7 @@ fn caratula(http: &mut Option<Http>, p: &PedidoCaratula) -> Result<Option<Imagen
         return Ok(None);
     }
     let imagen = decodificar(&r.cuerpo, p.lado);
-    if imagen.is_some() {
+    if imagen.is_some() && conviene() {
         let _ = archivos::guardar(&archivo, &r.cuerpo);
     }
     Ok(imagen)

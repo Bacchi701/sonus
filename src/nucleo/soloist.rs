@@ -367,7 +367,6 @@ pub enum Orden {
     Aleatorio(bool),
     Repetir(Repetir),
     Encolar(String),
-    Activar,
 }
 
 impl Orden {
@@ -386,7 +385,6 @@ impl Orden {
             Self::Volumen(v) => orden("set_volume").numero("volume", (*v).min(100) as i64).fin(),
             Self::Aleatorio(si) => interruptor("set_shuffle", *si),
             Self::Encolar(uri) => orden("add_to_queue").texto("uri", uri).fin(),
-            Self::Activar => orden("activate").fin(),
             Self::Repetir(modo) => {
                 return match modo {
                     Repetir::No => {

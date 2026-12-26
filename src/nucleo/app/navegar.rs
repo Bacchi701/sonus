@@ -249,7 +249,6 @@ impl App {
                 }
                 return;
             }
-            Asunto::Perfil => return,
             _ => {}
         }
         self.llego_al_panel(asunto, respuesta);

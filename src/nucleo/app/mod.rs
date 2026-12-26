@@ -127,7 +127,6 @@ pub enum Efecto {
         motor: bool,
     },
     Bandeja,
-    CerrarVentana,
     Salir,
 }
 
@@ -775,6 +774,7 @@ impl App {
         self.caratulas.vaciar();
         self.historial = Vec::new();
         self.efecto(Efecto::GuardarAjustes);
+        self.efecto(Efecto::TeclasMultimedia(self.ajustes.teclas_multimedia));
         self.efecto(Efecto::Bandeja);
         self.mostrar(Panel::nuevo(Destino::Asistente, 0), reloj);
         self.anunciar("Se borraron tu permiso, tu clave y las copias.", reloj);

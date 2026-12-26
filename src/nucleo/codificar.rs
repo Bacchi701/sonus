@@ -128,9 +128,9 @@ pub fn sha1(datos: &[u8]) -> [u8; 20] {
     }
     mensaje.extend_from_slice(&((datos.len() as u64) * 8).to_be_bytes());
 
-    for bloque in mensaje.chunks_exact(64) {
+    for bloque in mensaje.as_chunks::<64>().0 {
         let mut w = [0_u32; 80];
-        for (i, palabra) in bloque.chunks_exact(4).enumerate() {
+        for (i, palabra) in bloque.as_chunks::<4>().0.iter().enumerate() {
             w[i] = u32::from_be_bytes([palabra[0], palabra[1], palabra[2], palabra[3]]);
         }
         for i in 16..80 {
@@ -152,7 +152,7 @@ pub fn sha1(datos: &[u8]) -> [u8; 20] {
         }
     }
     let mut salida = [0; 20];
-    for (trozo, valor) in salida.chunks_exact_mut(4).zip(h) {
+    for (trozo, valor) in salida.as_chunks_mut::<4>().0.iter_mut().zip(h) {
         trozo.copy_from_slice(&valor.to_be_bytes());
     }
     salida

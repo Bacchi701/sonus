@@ -58,10 +58,6 @@ impl ListaPistas {
         self.en_camino.retain(|p| *p != desde / POR_PAGINA_PISTAS);
     }
 
-    pub fn cargando(&self) -> bool {
-        !self.en_camino.is_empty()
-    }
-
     /// Direcciones de las canciones que se pueden reproducir desde `i`, hasta el primer hueco sin
     /// cargar.
     pub fn sueltas_desde(&self, i: usize, maximo: usize) -> Vec<String> {
@@ -70,11 +66,6 @@ impl ListaPistas {
             .filter(|p| p.disponible)
             .filter_map(|p| p.uri.map(|u| u.to_string()))
             .collect()
-    }
-
-    /// Primera canción que se puede reproducir entre las que están cargadas.
-    pub fn primera_disponible(&self) -> Option<usize> {
-        (0..self.total?).take(200).find(|i| self.pista(*i).is_some_and(|p| p.disponible))
     }
 }
 
@@ -107,10 +98,6 @@ impl ListaFichas {
 
     pub fn fallo(&mut self) {
         self.en_camino = false;
-    }
-
-    pub fn cargando(&self) -> bool {
-        self.en_camino
     }
 }
 
@@ -175,7 +162,6 @@ pub mod pruebas {
         let mut l = ListaPistas::default();
         l.recibir(0, pagina(0, 0));
         assert!(l.faltan(0, 50).is_empty());
-        assert_eq!(l.primera_disponible(), None);
     }
 
     #[test]

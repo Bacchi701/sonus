@@ -416,7 +416,7 @@ pub fn escalar(rgb: &[u8], ancho: usize, alto: usize, lado: u32) -> Option<Image
             let (x0, x1) = tramo(x, an, ancho);
             let (mut r, mut g, mut b) = (0_u32, 0_u32, 0_u32);
             for fila in y0..y1 {
-                for p in rgb[(fila * ancho + x0) * 3..(fila * ancho + x1) * 3].chunks_exact(3) {
+                for p in rgb[(fila * ancho + x0) * 3..(fila * ancho + x1) * 3].as_chunks::<3>().0 {
                     r += p[0] as u32;
                     g += p[1] as u32;
                     b += p[2] as u32;
@@ -424,7 +424,7 @@ pub fn escalar(rgb: &[u8], ancho: usize, alto: usize, lado: u32) -> Option<Image
             }
             let n = ((x1 - x0) * (y1 - y0)) as u32;
             let medio = n / 2;
-            pixeles.push(((r + medio) / n) << 16 | ((g + medio) / n) << 8 | (b + medio) / n);
+            pixeles.push(((r + medio) / n) << 16 | ((g + medio) / n) << 8 | ((b + medio) / n));
         }
     }
     Some(Imagen { ancho: an as u32, alto: al as u32, pixeles })

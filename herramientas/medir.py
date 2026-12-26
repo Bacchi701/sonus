@@ -13,6 +13,7 @@ import argparse
 import ctypes
 import json
 import os
+import socket
 import subprocess
 import sys
 import time
@@ -212,9 +213,9 @@ def foto(nombre, con_borde=False, sin_tocar=False):
     ImageGrab.grab(caja).save(CAPTURAS / f"{nombre}.png")
 
 
-def abrir(*argumentos, **entorno):
+def abrir(*argumentos, exe=None, **entorno):
     global APP
-    APP = subprocess.Popen([str(A.app), *argumentos], env=ENTORNO | entorno)
+    APP = subprocess.Popen([str(exe or A.app), *argumentos], env=ENTORNO | entorno)
     if argumentos:
         esperar(lambda: u.FindWindowW(OCULTA, None), 15, "la app")
         return
@@ -340,6 +341,7 @@ def en_oscuro():
 def recorrido():
     abrir()
     preparar()
+    revisar_puerto(CAPTURAS.parent / "datos" / "soloist" / "datos")
     usar()
     clic(56, 275)
     clic(150, 375, 1.2)
@@ -412,6 +414,25 @@ def con_lastre():
     cerrar()
 
 
+def borrar():
+    """Con la música sonando, borra todo y revisa que en el disco no quede nada de la persona."""
+    abrir()
+    esperar(lambda: control("motor")["conectado"], 30, "el motor")
+    tamano(1180, 780)
+    clic(203, 108, 2.5)
+    clic(314, 761, 1)
+    clic(780, 712)
+    foto("18-confirmar")
+    clic(780, 712, 3)
+    foto("19-borrado")
+    datos = CAPTURAS.parent / "datos"
+    quedan = sorted(str(r.relative_to(datos)) for r in datos.rglob("*") if r.is_file())
+    comprobar(quedan == ["ajustes.json"], f"al desconectar se borra todo (quedan {quedan})")
+    ajustes = json.loads((datos / "ajustes.json").read_text(encoding="utf-8"))
+    comprobar(not ajustes["id_cliente"] and "retorno" not in ajustes, "los ajustes olvidan la cuenta y la canción")
+    cerrar()
+
+
 def ventanas_de(ids):
     """Título de las ventanas a la vista de esos procesos."""
     halladas = []
@@ -430,15 +451,40 @@ def ventanas_de(ids):
     return halladas
 
 
+def respuesta_a_una_pagina(direccion, puerto):
+    """Qué contesta el motor si quien llama es una página web. El navegador siempre dice de dónde viene."""
+    pedido = (
+        f"GET / HTTP/1.1\r\nHost: {direccion}:{puerto}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+        "Origin: https://example.com\r\nSec-WebSocket-Key: AAAAAAAAAAAAAAAAAAAAAA==\r\nSec-WebSocket-Version: 13\r\n\r\n"
+    )
+    try:
+        with socket.create_connection((direccion, puerto), 5) as s:
+            s.sendall(pedido.encode())
+            return s.recv(200).split(b"\r\n")[0].decode(errors="replace")
+    except OSError as e:
+        return f"nadie contesta ({type(e).__name__})"
+
+
+def revisar_puerto(datos):
+    """El puerto del motor no se puede encontrar probando los de 127.0.0.1."""
+    direccion, puerto = ((datos / n).read_text().strip() for n in ("ws.addr", "ws.port"))
+    print(f"a una página que supiera la dirección, el motor le contesta: {respuesta_a_una_pagina(direccion, int(puerto))}")
+    contesta = respuesta_a_una_pagina("127.0.0.1", int(puerto))
+    comprobar(direccion != "127.0.0.1" and contesta.startswith("nadie"), f"en 127.0.0.1 {contesta}")
+
+
 def de_verdad():
-    """Descarga el motor de Spotify, revisa su firma y lo enciende. Sin cuenta no puede sonar."""
+    """Sin nada de mentira: descarga el motor de Spotify, revisa su firma y lo enciende.
+
+    Usa la app que se publica. Sin cuenta no puede sonar.
+    """
     global ENTORNO
-    antes, datos = ENTORNO, CAPTURAS.parent / "datos-reales"
-    datos.mkdir(exist_ok=True)
+    antes, perfil = ENTORNO, CAPTURAS.parent / "perfil"
+    datos = perfil / "Chincol"
+    datos.mkdir(parents=True, exist_ok=True)
     (datos / "ajustes.json").write_text('{"con_biblioteca":false}')
-    ENTORNO = {c: v for c, v in antes.items() if c not in ("CHINCOL_SIMULACION", "CHINCOL_MOTOR")}
-    ENTORNO["CHINCOL_DATOS"] = str(datos)
-    abrir()
+    ENTORNO = {c: v for c, v in antes.items() if not c.startswith("CHINCOL_")} | {"LOCALAPPDATA": str(perfil)}
+    abrir(exe=A.publicada)
     time.sleep(1)
     foto("20-instalar")
     escribir("clave-falsa-solo-para-probar")
@@ -455,13 +501,20 @@ def de_verdad():
     comprobar(not ventanas_de(motor()), "el motor no abre ninguna ventana")
     comprobar(m["motor"] < 15, f"el motor en reposo ocupa {m['motor']} MB")
     print((datos / "soloist" / "motor.log").read_text(errors="replace")[:3000], flush=True)
+    revisar_puerto(datos / "soloist" / "datos")
     cerrar()
     registro = datos / "registro.txt"
     print("registro:", registro.read_text(encoding="utf-8") if registro.exists() else "vacío", flush=True)
     ENTORNO = antes
 
 
-PASOS = {"recorrido": recorrido, "inicio": con_windows, "lastre": con_lastre, "real": de_verdad}
+PASOS = {
+    "recorrido": recorrido,
+    "inicio": con_windows,
+    "lastre": con_lastre,
+    "borrar": borrar,
+    "real": de_verdad,
+}
 
 
 def main():
@@ -469,12 +522,13 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--app", type=Path, required=True)
     p.add_argument("--motor", type=Path, required=True)
+    p.add_argument("--publicada", type=Path, help="la app sin simulación, para el paso real")
     p.add_argument("--salida", type=Path, default=Path("medicion"))
     p.add_argument("--puerto", type=int, default=8900)
     p.add_argument("--tls", nargs=2, default=[])
     p.add_argument("--pausa", action="store_true")
     p.add_argument("--rapido", action="store_true")
-    p.add_argument("--pasos", default="recorrido,inicio,lastre")
+    p.add_argument("--pasos", default="recorrido,inicio,lastre,borrar")
     A = p.parse_args()
     import ssl
 

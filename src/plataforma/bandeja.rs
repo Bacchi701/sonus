@@ -93,11 +93,12 @@ fn colorear_menus(oscuro: bool) {
         let elegir = GetProcAddress(temas, ELEGIR_MODO as *const u8);
         let olvidar = GetProcAddress(temas, OLVIDAR_COLORES as *const u8);
         if let (Some(elegir), Some(olvidar)) = (elegir, olvidar) {
+            type Cualquiera = unsafe extern "system" fn() -> isize;
             type Elegir = unsafe extern "system" fn(i32) -> i32;
             type Olvidar = unsafe extern "system" fn();
             // 2 es siempre oscuro y 3 siempre claro.
-            std::mem::transmute::<_, Elegir>(elegir)(if oscuro { 2 } else { 3 });
-            std::mem::transmute::<_, Olvidar>(olvidar)();
+            std::mem::transmute::<Cualquiera, Elegir>(elegir)(if oscuro { 2 } else { 3 });
+            std::mem::transmute::<Cualquiera, Olvidar>(olvidar)();
         }
     }
 }

@@ -346,6 +346,8 @@ fn acomodar_campo() {
                 SetFocus(hwnd);
             }
             ShowWindow(campo, SW_HIDE);
+            // Pudo tener la clave. Cuando vuelva a hacer falta se llena de nuevo.
+            escribir_en_campo("");
             return;
         };
         if let Some(texto) = texto {

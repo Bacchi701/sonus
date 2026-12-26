@@ -146,7 +146,8 @@ impl Obra<'_> {
         let es_lista = !matches!(destino, Destino::Ficha(u) if u.clase == uri::Clase::Artista);
         let mut sigue = fin + hueco;
         if es_lista {
-            if ancho_total(self, &["Reproducir", "Aleatorio"]) <= an {
+            // Tiene que quedar espacio para el botón que sigue, aunque sea sin su nombre.
+            if ancho_total(self, &["Reproducir", "Aleatorio"]) + self.p(36) <= an {
                 sigue = self.boton(
                     limite,
                     sigue,

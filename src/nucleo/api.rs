@@ -40,7 +40,6 @@ impl Grupo {
 /// respuesta ya se está en otra, se descarta.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Asunto {
-    Perfil,
     Estante(Seccion, u32),
     Encabezado { vuelta: u32 },
     Pistas { vuelta: u32, desde: u32 },
@@ -56,7 +55,6 @@ pub enum Asunto {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Datos {
-    Texto(String),
     Ficha(Box<Ficha>),
     Fichas(Pagina<Ficha>),
     Pistas(Pagina<Pista>),
@@ -115,7 +113,6 @@ pub fn interpretar(asunto: &Asunto, estado: u16, cuerpo: &[u8], reintentar: Opti
 
 fn leer(asunto: &Asunto, cuerpo: &[u8]) -> Resultado<Datos> {
     Ok(match asunto {
-        Asunto::Perfil => Datos::Texto(modelo::perfil(cuerpo)?),
         Asunto::Estante(Seccion::Albumes, _) => Datos::Fichas(modelo::albumes_guardados(cuerpo)?),
         Asunto::Estante(Seccion::Artistas, _) => Datos::Fichas(modelo::artistas_seguidos(cuerpo)?),
         Asunto::Estante(Seccion::Listas, _) | Asunto::Catalogo { .. } => {

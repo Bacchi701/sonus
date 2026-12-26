@@ -162,7 +162,6 @@ fn ejecutar(efecto: Efecto) {
         }
         Efecto::SoltarCampo => ventana::soltar_campo(),
         Efecto::EscribirCampo(texto) => ventana::escribir_en_campo(&texto),
-        Efecto::CerrarVentana => cerrar_ventana(),
         Efecto::Navegar(url) => sistema::navegar(&url),
         Efecto::Copiar(texto) => {
             if let Some(h) = con(|a| a.oculta) {
@@ -191,7 +190,12 @@ impl Anfitrion {
                 self.entrada = None;
                 self.red.salir();
                 self.motor.apagar_del_todo();
-                archivos::borrar_datos();
+                if !archivos::borrar_datos() {
+                    let carpeta = archivos::base().display();
+                    let aviso =
+                        format!("Algo quedó sin borrar. Sal de Chincol y borra la carpeta {carpeta}.");
+                    self.app.anunciar(aviso, reloj());
+                }
             }
             Efecto::LeerEstante(seccion) => {
                 let ruta = archivos::ruta(archivos::CACHE).join(seccion.archivo());

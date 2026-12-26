@@ -16,7 +16,7 @@ pub fn miles(n: u32) -> String {
     let cifras = n.to_string();
     let mut salida = String::with_capacity(cifras.len() + 3);
     for (i, c) in cifras.chars().enumerate() {
-        if i > 0 && (cifras.len() - i) % 3 == 0 {
+        if i > 0 && (cifras.len() - i).is_multiple_of(3) {
             salida.push('.');
         }
         salida.push(c);

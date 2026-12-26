@@ -273,7 +273,8 @@ fn pagina<T>(
             "total" => p.total = l.natural()?,
             "cursors" => l.objeto(|l, clave| {
                 if clave == "after" {
-                    p.siguiente = Some(caja(l)?).filter(|s: &Box<str>| !s.is_empty());
+                    let despues = caja(l)?;
+                    p.siguiente = (!despues.is_empty()).then_some(despues);
                     Ok(())
                 } else {
                     l.saltar()
@@ -438,22 +439,6 @@ pub fn dispositivos(datos: &[u8]) -> Resultado<Vec<Dispositivo>> {
             })
         })?;
         Ok(todos)
-    })
-}
-
-/// `/me`: el nombre para mostrar, o el identificador si no tiene.
-pub fn perfil(datos: &[u8]) -> Resultado<String> {
-    completo(datos, |l| {
-        let (mut nombre, mut id) = (String::new(), String::new());
-        l.objeto(|l, clave| {
-            match clave {
-                "display_name" => nombre = l.texto()?.into_owned(),
-                "id" => id = l.texto()?.into_owned(),
-                _ => l.saltar()?,
-            }
-            Ok(())
-        })?;
-        Ok(if nombre.is_empty() { id } else { nombre })
     })
 }
 
@@ -622,14 +607,12 @@ mod pruebas {
     }
 
     #[test]
-    fn lee_cola_dispositivos_y_perfil() {
+    fn lee_cola_dispositivos_y_guardadas() {
         let c = cola(format!(r#"{{"currently_playing":{PISTA},"queue":[{PISTA},null,{PISTA}]}}"#).as_bytes())
             .unwrap();
         assert_eq!(c.len(), 2);
         let d = dispositivos(br#"{"devices":[{"id":null,"name":"Web"},{"id":"abc","is_active":true,"name":"Chincol","type":"Speaker"}]}"#);
         assert_eq!(d.unwrap(), [Dispositivo { id: "abc".into(), nombre: "Chincol".into() }]);
-        assert_eq!(perfil(br#"{"display_name":"Violeta","id":"x"}"#).unwrap(), "Violeta");
-        assert_eq!(perfil(br#"{"display_name":null,"id":"x"}"#).unwrap(), "x");
         assert_eq!(guardadas(b"[true,false]").unwrap(), [true, false]);
     }
 

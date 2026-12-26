@@ -459,6 +459,7 @@ impl App {
             }
             AvisoMotor::ClaveGuardada => {
                 self.tiene_clave = true;
+                self.texto_clave = String::new();
                 self.encender_al_instalar = false;
                 self.encender(reloj);
             }
