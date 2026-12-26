@@ -264,7 +264,7 @@ def comprobar(bien, que):
 
 def preparar():
     foto("1-conectar")
-    clic(560, 328)
+    clic(560, 288)
     escribir("0123456789abcdef0123456789abcdef")
     # Cuando pide la clave, el campo queda vacío y es el del segundo paso.
     esperar(lambda: any("/api/token" in p for p in control("pedidos")), motivo="el inicio de sesión")

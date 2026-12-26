@@ -8,7 +8,15 @@ Una app de escritorio para Windows, de uso personal, que reemplaza a la app ofic
 día a día: biblioteca, buscador, controles y música en segundo plano desde la bandeja. Lo que la
 distingue es que casi no gasta memoria.
 
-Nombre: **Chincol**, por el pájaro chileno. Es pequeño, pesa unos 20 gramos y canta todo el día.
+Nombre: **Sonus**, «sonido» en latín. La versión 1.0 se llamó Chincol y tres cosas conservan ese nombre a
+propósito, porque cambiarlas obligaría a configurar todo otra vez:
+
+- la dirección `http://127.0.0.1:8898/chincol`, que está registrada en el panel de Spotify;
+- el texto con que se cifra el permiso y el identificador con que se presenta el motor;
+- la carpeta `%LOCALAPPDATA%\Chincol`, si ya existía. No se muda porque el permiso del firewall es para el motor en ese
+  lugar. En un equipo nuevo la carpeta es `%LOCALAPPDATA%\Sonus`.
+
+Al abrirse, Sonus cierra Chincol si está abierta y pasa a su nombre el inicio con Windows.
 
 ## Metas
 
@@ -58,7 +66,7 @@ aceleración por GPU, porque cada uno de ellos cuesta más memoria que el presup
 ## Partes
 
 ```
- Chincol.exe                                        soloist.exe (de Spotify)
+ Sonus.exe                                          soloist.exe (de Spotify)
 ┌──────────────────────────────────────┐           ┌──────────────────────┐
 │ hilo principal: ventana, bandeja,    │ WebSocket │ descarga, descifra y │
 │ teclas multimedia, estado            │◄─────────►│ reproduce el audio   │
@@ -115,11 +123,11 @@ registro, que la app lee cada 4 segundos hasta que entra:
 sueltas y solo esa canción.
 
 **El motor se pega.** Si una canción no carga en 25 segundos, o debió terminar hace 10, la app le pregunta al motor
-cómo va y mira su registro, donde anota el avance cada 10 segundos. Si avanza, lo que estaba corrido era la aguja y
-solo la corrige. Si no, lo reinicia y retoma donde se quedó. Si se pega de nuevo en la misma canción, la salta.
+cómo va y mira su registro, donde anota el avance cada 10 segundos. Si avanza, lo que estaba corrido era el reloj de
+la app y solo lo corrige. Si no, lo reinicia y retoma donde se quedó. Si se pega de nuevo en la misma canción, la salta.
 
 **El equipo se suspende.** Windows lo avisa un par de segundos antes: la música se pausa, para que no parta sola al
-abrir el computador, y el tiempo dormido no mueve la aguja. En los portátiles con suspensión moderna Windows solo
+abrir el computador, y el tiempo dormido no cuenta. En los portátiles con suspensión moderna Windows solo
 avisa a quien se lo pide. La app no lo pide, porque ahí el aviso podría llegar también cuando solo se apaga la
 pantalla, y cortaría la música sin razón.
 
@@ -157,20 +165,24 @@ mismo que puedes hacer tú.
 
 ## Aspecto
 
-La app se piensa como el frente de una radio. El elemento propio es **el dial**: la barra de avance es
-una escala con una marca cada diez segundos, un número por minuto y una aguja. No es adorno, porque
-permite ver dónde cae cada minuto y soltar la aguja ahí.
+Blanco y negro, para que el único color de la ventana sea el de las carátulas. El elemento propio es **la barra**: ocupa todo
+el ancho de abajo y es a la vez reproductor y línea de tiempo. Se llena de izquierda a derecha con la canción, una marca
+señala el punto exacto y cualquier parte libre sirve para saltar ahí. Va siempre al revés que la ventana: negra sobre
+claro y clara sobre negro.
 
-| Color | Valor | Uso |
+| Papel | Claro | Oscuro |
 |---|---|---|
-| Cordillera | `#1D2F5E` | Franja del dial |
-| Trigo | `#F2C879` | Números y marcas encendidas |
-| Copihue | `#E0315C` | Aguja y lo que está sonando |
-| Neblina | `#E6EAF1` | Fondo claro |
-| Tinta | `#17213A` | Texto |
+| Biblioteca | `#F4F4F4` | `#000000` |
+| Lista abierta | `#FFFFFF` | `#0B0B0C` |
+| Texto y acento | `#111112` | `#F5F5F5` |
+| Texto secundario | `#5C5C60` | `#A6A6AB` |
+| Barra, lo que falta | `#161617` | `#F1F1F2` |
+| Barra, lo que ya sonó | `#3D3D40` | `#C9C9CC` |
 
-Bahnschrift (la DIN que trae Windows, la letra de los instrumentos) para el dial, los tiempos y los
-títulos. Segoe UI para las listas.
+Sin color, lo que suena se reconoce por la forma: tres barras en lugar del número, y la fila rellena. Los colores siguen
+a Windows, salvo que en los ajustes se elija uno.
+
+Toda la letra es Segoe UI, la de Windows: no hay que cargar otra ni incluirla en el ejecutable.
 
 ## Fuera de alcance
 
