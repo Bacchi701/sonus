@@ -168,7 +168,7 @@ mismo que puedes hacer tú.
 
 ## Reglas de Spotify que marcan el diseño
 
-- Uso personal, sin publicar la app ni redistribuir Soloist.
+- Uso personal y sin fines comerciales, sin redistribuir Soloist ni compartir claves: cada persona crea las suyas.
 - No puede parecerse a Spotify en nombre, colores ni forma.
 - Siempre que suena algo se ven carátula, datos, el logo de Spotify y un enlace para abrirlo allí.
 - Las carátulas no se recortan ni se tapan.

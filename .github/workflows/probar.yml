@@ -1,5 +1,5 @@
 # Compila Sonus en un Windows real, corre todas las pruebas, le pasa el antivirus, lo usa con un Spotify
-# de mentira y mide la RAM. Se lanza a mano: en un repositorio privado los minutos de Windows cuentan doble.
+# de mentira y mide la RAM. Se lanza a mano.
 name: Probar
 
 on:

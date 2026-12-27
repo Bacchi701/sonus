@@ -2,7 +2,7 @@
 
 Una app de escritorio para Windows que reproduce Spotify con tu cuenta Premium y casi no gasta memoria.
 Tiene tu biblioteca, buscador, cola, controles y música en segundo plano desde la bandeja. Está hecha
-desde cero en Rust, pesa 1,1 MB y es solo para uso personal.
+desde cero en Rust, pesa 1,1 MB y es solo para uso personal, sin fines comerciales. No es un producto de Spotify.
 
 ![Sonus con una canción sonando](docs/capturas/sonando.png)
 
@@ -115,7 +115,8 @@ El detalle, con las amenazas que se revisaron, está en [docs/diseno.md](docs/di
   motor se renueva solo. El permiso se vuelve a pedir con un clic.
 - La calidad del sonido la decide Soloist y no se puede elegir. Los ajustes muestran la que está
   sonando.
-- Las reglas de Spotify permiten esto para uso personal. No publiques la app ni compartas el motor.
+- Es solo para uso personal y sin fines comerciales, como piden las reglas de Spotify. No compartas el motor ni tus
+  claves: Sonus descarga el motor desde Spotify en cada equipo, y cada persona crea sus propias claves.
 - No tiene letras, edición de listas, ecualizador ni descarga para escuchar sin conexión.
 
 ## Quitarla
