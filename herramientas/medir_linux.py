@@ -841,6 +841,51 @@ def probar_paso(cortafuegos, consola):
         print(correr(consola, "-c", orden, plazo=30), flush=True)
         quien = saluda()
         comprobar(quien == "Sonus", f"pegada en {consola}, el celular entra y encuentra a «{quien}» ({lo_encuentra()})")
+    return orden
+
+
+def cierres():
+    """Lo que systemd tiene anotado para más tarde."""
+    lista = correr("systemctl", "list-timers", "--all", "--no-legend", "--no-pager")
+    return set(re.findall(r"(run-\S+)\.timer", lista))
+
+
+def llego_la_hora(unidades):
+    """Adelanta esos cierres, en vez de esperar la hora entera."""
+    for unidad in unidades:
+        print(sudo("systemctl", "start", f"{unidad}.service"), flush=True)
+    time.sleep(1.5)
+
+
+def con_ufw():
+    """La orden le abre paso al celular por un rato, y no deja nada abierto pase lo que pase."""
+    # Como lo deja el instalador de CachyOS.
+    for orden in ("default deny incoming", "default allow outgoing", "--force enable"):
+        sudo("ufw", *orden.split())
+    ajenos = cierres()
+    orden = probar_paso("ufw", "fish")
+    if not orden:
+        return
+    puerto = str(puerto_del_motor())
+    print(sudo("iptables", "-S", "ufw-user-input"), flush=True)
+    primero = cierres() - ajenos
+    comprobar(len(primero) == 1, f"queda anotado el cierre ({primero})")
+    comprobar(puerto not in sudo("cat", "/etc/ufw/user.rules", "/etc/ufw/user6.rules"), "y la regla no queda guardada")
+
+    correr("fish", "-c", orden, plazo=30)
+    segundo = cierres() - ajenos - primero
+    llego_la_hora(primero)
+    comprobar(segundo and saluda() == "Sonus", f"pegarla otra vez la alarga ({segundo})")
+    llego_la_hora(segundo)
+    comprobar(puerto not in sudo("iptables", "-S") and saluda() is None, "después el paso se cierra solo")
+
+    correr("fish", "-c", orden, plazo=30)
+    abierto = saluda() == "Sonus"
+    # Lo mismo que al apagar el equipo y encenderlo: ufw parte de lo que tiene guardado.
+    sudo("ufw", "--force", "disable")
+    sudo("ufw", "--force", "enable")
+    comprobar(abierto and saluda() is None, "si el equipo se apaga antes, tampoco queda abierto")
+    sudo("ufw", "--force", "disable")
 
 
 def estrenar(como):
@@ -912,20 +957,7 @@ def de_verdad():
     comprobar(saluda() == "Sonus", f"sin cortafuegos el celular entra ({lo_encuentra()})")
     comprobar(orden_del_asistente() is None, "y la app no le pide nada a la persona")
 
-    # Como lo deja el instalador de CachyOS.
-    for orden in ("default deny incoming", "default allow outgoing", "--force enable"):
-        sudo("ufw", *orden.split())
-    probar_paso("ufw", "fish")
-    print(sudo("ufw", "status"), flush=True)
-    unidades = re.findall(r"(run-\S+)\.timer", correr("systemctl", "list-timers", "--all", "--no-legend", "--no-pager"))
-    comprobar(unidades, f"queda anotado el cierre ({unidades})")
-    for unidad in unidades:
-        # En vez de esperar los diez minutos.
-        sudo("systemctl", "start", f"{unidad}.service")
-    time.sleep(3)
-    comprobar(str(puerto_del_motor()) not in sudo("ufw", "status") and saluda() is None, "después el paso se cierra solo")
-    sudo("ufw", "--force", "disable")
-
+    con_ufw()
     sudo("systemctl", "start", "firewalld")
     print(f"firewalld: {sudo('firewall-cmd', '--state')}, zona {sudo('firewall-cmd', '--get-default-zone')}", flush=True)
     probar_paso("firewalld", "bash")

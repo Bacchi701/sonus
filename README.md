@@ -55,12 +55,14 @@ pasos 2 a 4, con botones que abren cada página.
 3. **Instala el motor de sonido.** Crea tu [clave de Soloist](https://developer.spotify.com/dashboard/soloist)
    y pégala. Sonus descarga el motor desde Spotify. En Windows revisa su firma digital antes de usarlo; el de Linux,
    Spotify no lo firma. Si a tu distribución le falta algo que el motor necesita, Sonus te da la orden que lo instala.
-4. **Empareja.** Abre la app de Spotify en tu celular conectado a la misma red, pon cualquier canción, toca el icono de
-   dispositivos y elige **Sonus**. También se puede desde la app oficial de un computador, aunque la de Linux no siempre
-   conecta.
+4. **Empareja.** Abre la app oficial de Spotify en el mismo computador, o en tu celular conectado a la misma red. Pon
+   cualquier canción, toca el icono de dispositivos y elige **Sonus**. Se hace una sola vez.
    - **Windows:** si pregunta por el firewall, permite las redes privadas.
-   - **Linux:** si el cortafuegos no deja entrar al celular, como pasa en CachyOS recién instalado, Sonus te da una orden
-     para pegar en una terminal. Le abre paso por 10 minutos y después lo cierra sola.
+   - **Linux, desde el celular:** si el cortafuegos no lo deja entrar, como pasa en CachyOS recién instalado, Sonus te da
+     una orden para pegar en una terminal. Le abre paso por una hora y después lo cierra sola.
+   - **Linux, desde el mismo computador:** no hace falta abrir nada. En CachyOS y Arch la app oficial se instala con
+     `sudo pacman -S spotify-launcher`, y en las demás distribuciones como dice
+     [Spotify](https://www.spotify.com/download/linux/).
 
 Después puedes desinstalar la app oficial, porque Sonus no la necesita.
 
@@ -125,7 +127,7 @@ interrumpe. Cuando pulses reproducir, la música pasa a este equipo y sigue en e
 | Qué pasa | Qué hacer |
 |---|---|
 | La página de Spotify da un error en vez de pedirte permiso | El *Client ID* quedó mal copiado, o la *Redirect URI* no es idéntica a la del paso 2 |
-| Sonus no aparece entre los dispositivos | Revisa que el celular esté en la misma red, que el firewall lo deje entrar (paso 4) y que no haya una VPN encendida |
+| Sonus no aparece entre los dispositivos del celular | Revisa que esté en la misma red, que el firewall lo deje entrar (paso 4), que Spotify tenga el permiso «Dispositivos cercanos» (Android) o «Red local» (iPhone) y que no haya una VPN encendida. Si sigue igual, elígelo desde la app de Spotify del mismo computador |
 | «Spotify no aceptó la conexión» al emparejar | La clave de Soloist tiene que ser de la misma cuenta Premium. Pulsa **Cambiar la clave** |
 | «Sin conexión con Spotify, reintentando» | Nada: Sonus insiste solo durante 10 minutos y sigue donde iba |
 | Se salta una canción | Spotify no la entregó en dos intentos. Sonus lo dice y sigue con la próxima |

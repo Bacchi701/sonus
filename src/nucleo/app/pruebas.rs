@@ -1069,6 +1069,28 @@ fn mientras_espera_al_celular_mira_si_el_cortafuegos_lo_deja_entrar() {
 }
 
 #[test]
+fn si_el_motor_vuelve_a_partir_la_orden_que_copiaron_ya_no_sirve() {
+    let ajustes = Ajustes { con_biblioteca: false, motor_fecha: EPOCA / 1000, ..Default::default() };
+    let mut b = Banco::con(ajustes, true, false);
+    b.hacer(|a, r| a.abrir_ventana(MEDIDAS, r));
+    let copiar = Accion::Asistente(BotonAsistente::CopiarOrden);
+    let esperar = |b: &mut Banco, orden: &str| {
+        b.suceso(Suceso::Sesion { conectado: false, activo: Some(false) });
+        b.hacer(|a, r| a.aviso_motor(AvisoMotor::Cortafuegos(Some(orden.into())), r));
+    };
+    esperar(&mut b, "sudo abrir 35919");
+    assert!(!b.app.orden_vencida(), "todavía no copian ninguna");
+    b.hacer(|a, r| a.accionar(copiar, r));
+    assert!(!b.app.orden_vencida());
+    b.hacer(|a, r| a.aviso_motor(AvisoMotor::Cayo, r));
+    assert!(!b.app.orden_vencida(), "no se sabe qué puerto va a tener");
+    esperar(&mut b, "sudo abrir 59563");
+    assert!(b.app.orden_vencida());
+    b.hacer(|a, r| a.accionar(copiar, r));
+    assert!(!b.app.orden_vencida(), "ya tiene la nueva");
+}
+
+#[test]
 fn si_al_motor_le_falta_una_biblioteca_el_asistente_da_la_orden() {
     let ajustes = Ajustes { con_biblioteca: false, ..Default::default() };
     let mut b = Banco::con(ajustes, false, false);
@@ -1087,6 +1109,10 @@ fn si_al_motor_le_falta_una_biblioteca_el_asistente_da_la_orden() {
     b.hacer(|a, r| a.accionar(Accion::Asistente(BotonAsistente::Instalar), r));
     assert_eq!(b.motor, [PedidoMotor::Instalar], "la clave ya estaba escrita");
     assert_eq!(b.app.dependencia, None, "a lo mejor ya la instaló");
+
+    b.hacer(|a, r| a.aviso_motor(AvisoMotor::Instalado { fecha: EPOCA / 1000 }, r));
+    b.hacer(|a, r| a.aviso_motor(AvisoMotor::Cortafuegos(Some("sudo abrir 35919".into())), r));
+    assert!(!b.app.orden_vencida(), "la que copió era otra cosa");
 }
 
 #[test]

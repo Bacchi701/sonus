@@ -155,12 +155,45 @@ fn con_boton_de_copiar(mut app: App, m: Medidas) -> String {
 
 #[test]
 fn si_el_cortafuegos_estorba_el_asistente_da_la_orden_entera() {
-    let orden = "sudo sh -c 'systemd-run --on-active=10m ufw delete allow 42665/tcp && ufw allow 42665/tcp'";
+    let orden = "sudo sh -c 'systemd-run --on-active=1h iptables -D ufw-user-input -p tcp --dport 42665 -j ACCEPT && iptables -I ufw-user-input -p tcp --dport 42665 -j ACCEPT'";
     for m in tamanos() {
         let mut app = emparejando(m);
         app.aviso_motor(AvisoMotor::Cortafuegos(Some(orden.into())), RELOJ);
         let textos = con_boton_de_copiar(app, m);
         assert!(textos.contains(orden), "falta parte de la orden en {m:?}: {textos}");
+        assert!(textos.contains("por una hora"), "{textos}");
+    }
+}
+
+#[test]
+fn si_la_orden_que_copiaron_quedo_vieja_el_asistente_lo_dice() {
+    let m = Medidas { an: 980, al: 700, escala: 1.0 };
+    let mut app = emparejando(m);
+    let vieja = "la orden que copiaste ya no sirve";
+    app.aviso_motor(AvisoMotor::Cortafuegos(Some("sudo abrir 35919".into())), RELOJ);
+    app.accionar(Accion::Asistente(BotonAsistente::CopiarOrden), RELOJ);
+    assert!(!escrito(&ver(&app)).contains(vieja));
+    app.aviso_motor(AvisoMotor::Cortafuegos(Some("sudo abrir 59563".into())), RELOJ);
+    let textos = escrito(&ver(&app));
+    assert!(textos.contains(vieja) && textos.contains("sudo abrir 59563"), "{textos}");
+}
+
+#[test]
+fn el_asistente_dice_que_revisar_si_el_celular_no_lo_muestra() {
+    for m in tamanos() {
+        let mut app = emparejando(m);
+        let mut textos = String::new();
+        for _ in 0..12 {
+            let e = ver(&app);
+            revisar(&e);
+            textos += &escrito(&e);
+            app.rueda(m.an / 2, m.al / 2, -0.6, RELOJ);
+        }
+        // Los permisos se llaman así en los ajustes de Android y de iPhone.
+        for parte in ["«Dispositivos cercanos»", "«Red local»", "VPN", "la app de Spotify de este computador"]
+        {
+            assert!(textos.contains(parte), "falta {parte} en {m:?}: {textos}");
+        }
     }
 }
 

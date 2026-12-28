@@ -216,10 +216,12 @@ impl Obra<'_> {
         let app = self.app;
         let (mut y, mut numero) = (r.y, 1);
         if let Some(orden) = &app.cortafuegos {
-            y = self.instruccion(
-                "1. El cortafuegos de este equipo no deja entrar a tu celular. Copia esta orden y pégala en una terminal: le abre paso por 10 minutos y después lo cierra sola.",
-                r,
-            );
+            let copia = if app.orden_vencida() {
+                "1. Sonus volvió a encenderse y la orden que copiaste ya no sirve. Si vas a usar el celular, copia esta otra y pégala en una terminal: le abre paso por una hora y después lo cierra sola."
+            } else {
+                "1. Si vas a usar el celular, copia esta orden y pégala en una terminal, porque el cortafuegos de este equipo no lo deja entrar. Le abre paso por una hora y después lo cierra sola. La orden cambia cada vez que abres Sonus."
+            };
+            y = self.instruccion(copia, r);
             y = self.instruccion(orden, Rect { y, ..r });
             y = self.botones(
                 Rect { y, ..r },
@@ -231,11 +233,7 @@ impl Obra<'_> {
             y = self.instruccion("1. Si Windows pregunta por el firewall, permite las redes privadas.", r);
             numero = 2;
         }
-        // La app de Spotify para Linux no siempre logra conectarlo.
-        let abre = segun(
-            "Abre la app oficial de Spotify en este computador, o en tu celular conectado a la misma red, y pon cualquier canción.",
-            "Abre Spotify en tu celular, conectado a la misma red que este computador, y pon cualquier canción.",
-        );
+        let abre = "Abre la app oficial de Spotify en este computador, o en tu celular conectado a la misma red, y pon cualquier canción.";
         y = self.instruccion(&format!("{numero}. {abre}"), Rect { y, ..r });
         let elige = "En el icono de dispositivos elige Sonus. La música pasará a este equipo y no tendrás que hacerlo más.";
         y = self.instruccion(&format!("{}. {elige}", numero + 1), Rect { y, ..r });
@@ -250,10 +248,7 @@ impl Obra<'_> {
         };
         y = self.parrafo(&estado, Rect { y, ..r }, Fuente::CuerpoFuerte, self.t.acento) + self.p(18);
         y = self.parrafo(
-            segun(
-                "¿No aparece o no conecta? Prueba desde la otra app, la del celular o la del computador, y revisa que no haya una VPN encendida.",
-                "¿No aparece o no conecta? Revisa que no haya una VPN encendida, o prueba desde la app de Spotify de un computador.",
-            ),
+            "¿No aparece o no conecta? Revisa que no haya una VPN encendida y que Spotify tenga en tu celular el permiso para buscar equipos: «Dispositivos cercanos» en Android, «Red local» en iPhone. Si sigue igual, elígelo desde la app de Spotify de este computador.",
             Rect { y, ..r },
             Fuente::Menuda,
             self.t.suave,

@@ -175,8 +175,14 @@ avisa una vez, y abrirla de nuevo trae la ventana. En pausa termina, para no que
 **El cortafuegos.** La primera vez, el celular busca al motor en la red de la casa y lo llama. En Windows el sistema pregunta
 si lo deja pasar; en Linux los cortafuegos lo bloquean callados, y CachyOS y openSUSE los traen encendidos. El motor atiende
 en un puerto distinto cada vez, así que no sirve dejar una regla fija. Sonus mira si ufw o firewalld están activos y escribe
-la orden exacta, que abre ese puerto por 10 minutos y lo cierra sola. La persona la pega en una terminal y ve lo que hace:
-Sonus nunca pide la contraseña de administrador.
+la orden exacta, que abre ese puerto por una hora y lo cierra sola. La persona la pega en una terminal y ve lo que hace:
+Sonus nunca pide la contraseña de administrador. Si el motor vuelve a partir y cambia de puerto, el asistente dice que la
+orden copiada ya no sirve. Con ufw la regla va directo a la memoria: lo que se abre con `ufw allow` queda guardado, y
+seguiría abierto si el equipo se apaga antes de la hora.
+
+Al emparejar desde la app de Spotify del mismo equipo no hay que abrir nada. El celular además necesita el permiso para
+buscar equipos en la red, que en Android se llama «Dispositivos cercanos» y en iPhone «Red local»: sin él, Sonus no aparece
+en su lista.
 
 **El permiso.** Donde hay un chip TPM, systemd lo usa, y contestar puede tomarle varios segundos. Por eso solo se le pide una
 llave, y una sola vez: con ella la app cifra el permiso cada vez que Spotify lo renueva. Se lee cuando hace falta la primera

@@ -293,6 +293,8 @@ pub struct App {
     pub motor: EstadoMotor,
     /// La orden que le abre el cortafuegos al celular, si hay uno que no lo deja entrar.
     pub cortafuegos: Option<String>,
+    /// La última de esas que copiaron.
+    orden_copiada: Option<String>,
     /// La orden que instala la biblioteca que le faltó al motor en este sistema.
     pub dependencia: Option<String>,
     pub tiene_clave: bool,
@@ -381,6 +383,7 @@ impl App {
             rep,
             motor,
             cortafuegos: None,
+            orden_copiada: None,
             dependencia: None,
             tiene_clave,
             sesion,
@@ -766,8 +769,13 @@ impl App {
             }
             BotonAsistente::Instalar => self.instalar(reloj),
             BotonAsistente::CopiarOrden => {
-                let orden = if self.falta_motor() { &self.dependencia } else { &self.cortafuegos };
-                if let Some(orden) = orden.clone() {
+                let orden = if self.falta_motor() {
+                    self.dependencia.clone()
+                } else {
+                    self.orden_copiada.clone_from(&self.cortafuegos);
+                    self.cortafuegos.clone()
+                };
+                if let Some(orden) = orden {
                     self.efecto(Efecto::Copiar(orden));
                     self.anunciar("Orden copiada. En la terminal se pega con Ctrl+Mayús+V.", reloj);
                 }
@@ -780,6 +788,11 @@ impl App {
             }
         }
         self.ensuciar(Sucio::TODO);
+    }
+
+    /// La orden que copiaron le abría paso a un motor que ya no está: el de ahora atiende en otro puerto.
+    pub fn orden_vencida(&self) -> bool {
+        self.cortafuegos.is_some() && self.orden_copiada.is_some() && self.cortafuegos != self.orden_copiada
     }
 
     /// Con otra clave puede hacer falta emparejar de nuevo. Si no, el motor entra solo y no se nota.

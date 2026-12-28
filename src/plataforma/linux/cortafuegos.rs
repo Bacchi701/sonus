@@ -22,17 +22,22 @@ pub fn orden(procesos: &[u32]) -> Option<String> {
     orden_para(puerto(procesos)?, Path::new("/"), Bus::del_sistema)
 }
 
-/// En los dos casos el paso se cierra solo a los 10 minutos: después de emparejar ya no hace falta.
+/// En los dos casos el paso se cierra solo en una hora, o antes si el equipo se apaga: después de emparejar ya no hace
+/// falta.
 fn orden_para(puerto: u16, raiz: &Path, sistema: impl FnOnce() -> Option<Bus>) -> Option<String> {
     if ufw_bloquea(raiz) {
-        // Primero se deja anotado el cierre. Si eso no se pudiera, tampoco se abre.
-        let regla = format!("allow {puerto}/tcp");
-        return Some(format!("sudo sh -c 'systemd-run --on-active=10m ufw delete {regla} && ufw {regla}'"));
+        // Lo que se abre con «ufw allow» queda guardado, y nadie lo cerraría si el equipo se apaga antes de la hora. Esta
+        // regla va en el mismo lugar que las de ufw, pero solo en la memoria. Pegarla otra vez la alarga: cada cierre
+        // quita una sola copia. Primero se deja anotado el cierre: si eso no se pudiera, tampoco se abre.
+        let regla = format!("ufw-user-input -p tcp --dport {puerto} -j ACCEPT");
+        return Some(format!(
+            "sudo sh -c 'systemd-run --on-active=1h iptables -D {regla} && iptables -I {regla}'"
+        ));
     }
     let zona = zona_de_firewalld(sistema()?)?;
     // A diferencia de ufw, tampoco deja pasar la pregunta que hace el celular para encontrar al motor.
     (!ABIERTAS.contains(&zona.as_str()))
-        .then(|| format!("sudo firewall-cmd --timeout=10m --add-port=5353/udp --add-port={puerto}/tcp"))
+        .then(|| format!("sudo firewall-cmd --timeout=1h --add-port=5353/udp --add-port={puerto}/tcp"))
 }
 
 /// El puerto por el que el motor recibe al celular: el que atiende a toda la red y no solo a este equipo.
@@ -184,16 +189,17 @@ mod pruebas {
         let raiz = con_ufw("orden", Some("ENABLED=yes\n"), None);
         assert_eq!(
             orden_para(42_665, &raiz, || None).as_deref(),
-            Some(
-                "sudo sh -c 'systemd-run --on-active=10m ufw delete allow 42665/tcp && ufw allow 42665/tcp'"
-            )
+            Some(concat!(
+                "sudo sh -c 'systemd-run --on-active=1h iptables -D ufw-user-input -p tcp --dport 42665 -j ACCEPT",
+                " && iptables -I ufw-user-input -p tcp --dport 42665 -j ACCEPT'"
+            ))
         );
         fs::remove_dir_all(&raiz).unwrap();
         assert_eq!(orden_para(42_665, &raiz, || None), None, "sin cortafuegos no hay nada que hacer");
 
         let s = Servidor::nuevo();
         for (zona, orden) in [
-            ("public", Some("sudo firewall-cmd --timeout=10m --add-port=5353/udp --add-port=42665/tcp")),
+            ("public", Some("sudo firewall-cmd --timeout=1h --add-port=5353/udp --add-port=42665/tcp")),
             // Deja entrar por los puertos altos.
             ("FedoraWorkstation", None),
             ("trusted", None),
