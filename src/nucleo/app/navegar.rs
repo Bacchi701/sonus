@@ -146,7 +146,7 @@ impl App {
             return;
         }
         if let Some(peticion) = self.biblioteca.actualizar(seccion, reloj.mono, forzar) {
-            self.pedir(Asunto::Estante(seccion, 0), peticion);
+            self.pedir(Asunto::Estante { seccion, desde: 0, cuenta: self.cuenta }, peticion);
             self.ensuciar(Sucio::BIBLIOTECA);
         }
     }
@@ -223,13 +223,19 @@ impl App {
     }
 
     pub fn respuesta(&mut self, asunto: Asunto, respuesta: Respuesta, reloj: Reloj) {
+        // Venía en camino cuando se borró todo: guardarla devolvería al disco lo que ya no debe estar.
+        if matches!(asunto, Asunto::Estante { cuenta, .. } if cuenta != self.cuenta) {
+            return;
+        }
         if let Err(falla) = &respuesta {
             self.anotar_falla(falla);
         }
         match asunto {
             Asunto::Dispositivos => return self.dispositivos(respuesta, reloj),
             Asunto::Reproducir => return self.respuesta_reproducir(respuesta, reloj),
-            Asunto::Estante(seccion, desde) => return self.llego_estante(seccion, desde, respuesta, reloj),
+            Asunto::Estante { seccion, desde, .. } => {
+                return self.llego_estante(seccion, desde, respuesta, reloj);
+            }
             Asunto::Guardar(uri, valor) => {
                 if let Err(falla) = respuesta {
                     // No se pudo: el botón vuelve a mostrar la verdad.
@@ -260,7 +266,9 @@ impl App {
         }
         match respuesta {
             Ok(Datos::Fichas(pagina)) => match self.biblioteca.recibir(seccion, desde, pagina, reloj.mono) {
-                Paso::Pedir(siguiente, peticion) => self.pedir(Asunto::Estante(seccion, siguiente), peticion),
+                Paso::Pedir(desde, peticion) => {
+                    self.pedir(Asunto::Estante { seccion, desde, cuenta: self.cuenta }, peticion)
+                }
                 Paso::Guardar => {
                     let copia = self.biblioteca.estante(seccion).a_json();
                     self.efecto(Efecto::GuardarEstante(seccion, copia));

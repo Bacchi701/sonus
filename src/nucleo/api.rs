@@ -40,13 +40,33 @@ impl Grupo {
 /// respuesta ya se está en otra, se descarta.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Asunto {
-    Estante(Seccion, u32),
-    Encabezado { vuelta: u32 },
-    Pistas { vuelta: u32, desde: u32 },
-    PistasDeAlbum { vuelta: u32, desde: u32 },
-    Catalogo { vuelta: u32 },
-    Busqueda { vuelta: u32, grupo: Option<Grupo> },
-    Cola { vuelta: u32 },
+    /// `cuenta` es a la biblioteca lo que `vuelta` al panel: lo pedido antes de desconectar se descarta.
+    Estante {
+        seccion: Seccion,
+        desde: u32,
+        cuenta: u32,
+    },
+    Encabezado {
+        vuelta: u32,
+    },
+    Pistas {
+        vuelta: u32,
+        desde: u32,
+    },
+    PistasDeAlbum {
+        vuelta: u32,
+        desde: u32,
+    },
+    Catalogo {
+        vuelta: u32,
+    },
+    Busqueda {
+        vuelta: u32,
+        grupo: Option<Grupo>,
+    },
+    Cola {
+        vuelta: u32,
+    },
     Guardada(Uri),
     Guardar(Uri, bool),
     Dispositivos,
@@ -113,9 +133,13 @@ pub fn interpretar(asunto: &Asunto, estado: u16, cuerpo: &[u8], reintentar: Opti
 
 fn leer(asunto: &Asunto, cuerpo: &[u8]) -> Resultado<Datos> {
     Ok(match asunto {
-        Asunto::Estante(Seccion::Albumes, _) => Datos::Fichas(modelo::albumes_guardados(cuerpo)?),
-        Asunto::Estante(Seccion::Artistas, _) => Datos::Fichas(modelo::artistas_seguidos(cuerpo)?),
-        Asunto::Estante(Seccion::Listas, _) | Asunto::Catalogo { .. } => {
+        Asunto::Estante { seccion: Seccion::Albumes, .. } => {
+            Datos::Fichas(modelo::albumes_guardados(cuerpo)?)
+        }
+        Asunto::Estante { seccion: Seccion::Artistas, .. } => {
+            Datos::Fichas(modelo::artistas_seguidos(cuerpo)?)
+        }
+        Asunto::Estante { seccion: Seccion::Listas, .. } | Asunto::Catalogo { .. } => {
             Datos::Fichas(modelo::fichas(cuerpo)?)
         }
         Asunto::Encabezado { .. } => Datos::Ficha(Box::new(modelo::una_ficha(cuerpo)?)),
@@ -136,7 +160,7 @@ mod pruebas {
 
     #[test]
     fn cada_estado_tiene_su_mensaje() {
-        let a = Asunto::Estante(Seccion::Listas, 0);
+        let a = Asunto::Estante { seccion: Seccion::Listas, desde: 0, cuenta: 0 };
         assert_eq!(interpretar(&a, 401, b"", None), Err(FallaApi::SinPermiso));
         assert_eq!(interpretar(&a, 429, b"", Some(3600)), Err(FallaApi::Espera(3600)));
         assert_eq!(interpretar(&a, 200, b"<html>", None), Err(FallaApi::Ilegible));

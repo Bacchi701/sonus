@@ -331,6 +331,8 @@ pub struct App {
     historial: Vec<Panel>,
     objetivo: Option<Objetivo>,
     vuelta: u32,
+    /// Cambia al desconectar.
+    cuenta: u32,
     caidas: Vec<u64>,
     sospecha: Option<sonido::Sospecha>,
     busqueda_en: Option<u64>,
@@ -400,6 +402,7 @@ impl App {
             historial: Vec::new(),
             objetivo: None,
             vuelta: 0,
+            cuenta: 0,
             caidas: Vec::new(),
             sospecha: None,
             busqueda_en: None,
@@ -815,6 +818,7 @@ impl App {
         self.guardada = None;
         self.dispositivo = None;
         self.biblioteca = Biblioteca::default();
+        self.cuenta += 1;
         self.caratulas.vaciar();
         self.historial = Vec::new();
         self.efecto(Efecto::GuardarAjustes);

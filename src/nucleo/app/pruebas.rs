@@ -680,6 +680,44 @@ fn desconectar_borra_todo() {
 }
 
 #[test]
+fn lo_que_venia_en_camino_no_vuelve_a_guardarse_al_desconectar() {
+    let de_antes = || {
+        let pagina =
+            Pagina { elementos: vec![ficha(1, "Privada")], recibidos: 1, total: 1, ..Default::default() };
+        Ok(Datos::Fichas(pagina))
+    };
+    let de = |s: Seccion| move |a: &Asunto| matches!(a, Asunto::Estante { seccion, .. } if *seccion == s);
+    let guarda = |b: &Banco| b.otros.iter().any(|e| matches!(e, Efecto::GuardarEstante(..)));
+    // Con las tres secciones a medio pedir. Las listas se piden solas al abrir la ventana.
+    let pidiendo = || {
+        let mut b = Banco::listo();
+        b.hacer(|a, r| a.poner_al_dia(Seccion::Albumes, true, r));
+        b.hacer(|a, r| a.poner_al_dia(Seccion::Artistas, true, r));
+        b
+    };
+    let mut b = pidiendo();
+    b.hacer(|a, r| a.desconectar(r));
+    for s in Seccion::TODAS {
+        b.responder(de(s), de_antes());
+        assert!(!guarda(&b), "{s:?} reaparece en el disco");
+        assert!(b.app.biblioteca.estante(s).fichas.is_empty(), "{s:?} reaparece en la ventana");
+    }
+
+    // Tampoco si mientras tanto entró otra cuenta, que además no pierde su permiso por una falla ajena.
+    let mut b = pidiendo();
+    b.hacer(|a, r| a.desconectar(r));
+    b.app.sesion = Sesion::Lista;
+    b.responder(de(Seccion::Listas), de_antes());
+    b.responder(de(Seccion::Albumes), Err(FallaApi::SinPermiso));
+    assert!(!guarda(&b) && b.app.sesion == Sesion::Lista);
+
+    // Lo que pide la cuenta nueva sí se guarda.
+    b.hacer(|a, r| a.poner_al_dia(Seccion::Listas, true, r));
+    b.responder(de(Seccion::Listas), de_antes());
+    assert!(guarda(&b));
+}
+
+#[test]
 fn en_una_sola_columna_se_va_y_se_vuelve() {
     let mut b = Banco::listo();
     b.hacer(|a, r| a.redimensionar(Medidas { an: 500, ..MEDIDAS }, r));
