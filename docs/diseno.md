@@ -183,23 +183,25 @@ llave, y una sola vez: con ella la app cifra el permiso cada vez que Spotify lo 
 lista, con la ventana ya abierta.
 
 **La memoria** es la columna Memoria del Monitor del sistema de Plasma, que los demás monitores llaman PSS: cada parte que
-se comparte con otros programas se divide entre los que la usan. Medida en Plasma 6.8, con música simulada, en MB. Cada cifra
-es la mayor que se vio una vez que se asienta:
+se comparte con otros programas se divide entre los que la usan. Medida en Plasma 6.8 con el mismo archivo que se publica y
+música simulada, en MB. Cada cifra es la mayor que se vio en ese momento:
 
 | Momento | La app |
 |---|---:|
-| Ventana recién usada | 9,0 |
-| **Ventana abierta, con música** | **8,8** |
-| **En la bandeja, con música** | **1,3** |
-| **En pausa más de 10 minutos** | **1,2** |
+| La primera vez, mientras llegan todas las carátulas | 12,8 |
+| Ventana recién usada | 9,9 |
+| **Ventana abierta, con música** | **8,7** |
+| Ventana recién cerrada | 4,3 |
+| **En la bandeja, con música** | **1,4** |
+| **En pausa más de 10 minutos** | **1,4** |
 
-En la bandeja la app casi siempre duerme. Si algo la despierta, como una tecla o un cambio de canción, sube a 3,3 MB por unos
-segundos: cuando lleva 8 sin nada que hacer, suelta las partes del programa que usó. Son copias de lo que está en el disco,
-así que vuelven solas cuando hacen falta. Lo más que se vio ahí fueron 4,0 MB, recién cerrada la ventana.
+En la bandeja, con música o en pausa, la app casi siempre duerme. Si algo la despierta, como una tecla, un cambio de canción
+o apagar el motor, sube hasta 3,3 MB por unos segundos: cuando lleva 8 sin nada que hacer, suelta las partes del programa que
+usó. Son copias de lo que está en el disco, así que vuelven solas cuando hacen falta. Medirse también la despierta, y por eso
+la cifra que ella misma muestra de esos casos es un poco mayor.
 
-De lo que ocupa con la ventana abierta, cerca de 3 MB son el propio programa y otros tantos la imagen de la ventana, que se
-cuenta a medias con el escritorio. Los datos de la app rondan 1 MB. La letra casi no pesa: se lee del archivo que ya usan los
-demás programas.
+De lo que ocupa con la ventana abierta, cerca de 4 MB son el propio programa y 2,6 la imagen de la ventana, que se cuenta a
+medias con el escritorio. Los datos rondan 2 MB. La letra casi no pesa: se lee del archivo que ya usan los demás programas.
 
 El tope que Windows le pone al motor aquí no sirve, porque Linux detiene al programa que lo pasa mientras le busca memoria, y
 la música se cortaría. En vez de eso se recupera lo que no usa. El motor se carga casi entero al partir y después toca una

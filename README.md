@@ -16,9 +16,11 @@ Windows real y en un Plasma 6.8 completo.
 
 | Situación | Meta en total | De eso, la app | La app en Windows | La app en Linux |
 |---|---:|---:|---:|---:|
-| Ventana abierta, con música | 75 | 15 | **2,6** (7,3 recién usada) | **8,8** (9,0 recién usada) |
-| En la bandeja, con música | 66 | 6 | **1,8** | **1,3** (3,3 al cambiar de canción) |
-| En pausa más de 10 minutos | 6 | 6 | **0,5** | **1,2** |
+| Ventana abierta, con música | 75 | 15 | **2,6** (7,3 recién usada) | **8,7** (9,9 recién usada) |
+| En la bandeja, con música | 66 | 6 | **1,8** | **1,4** (3,3 al cambiar de canción) |
+| En pausa más de 10 minutos | 6 | 6 | **0,5** | **1,4** |
+
+La primera vez que la abres, mientras llegan todas las carátulas, la de Linux sube a 12,8 por menos de un minuto.
 
 El sonido lo pone [Soloist](https://developer.spotify.com/documentation/soloist), el motor oficial de
 Spotify, que corre aparte y se apaga a los 10 minutos en pausa. Sin cuenta no puede sonar, así que lo que ocupa mientras
@@ -43,8 +45,8 @@ pasos 2 a 4, con botones que abren cada página.
      autor: si el navegador pregunta, elige **Conservar**, y la primera vez que lo abras, **Más información** y después
      **Ejecutar de todas formas**.
    - **Linux:** [`Sonus`](https://github.com/Bacchi701/sonus/raw/medicion-linux/Sonus). Queda en el
-     menú de aplicaciones. El navegador lo guarda sin permiso para ejecutarse: Plasma te pregunta y se lo da al hacerle
-     doble clic. En otro escritorio, o desde una terminal: `chmod +x Sonus && ./Sonus`.
+     menú de aplicaciones. El navegador lo guarda sin permiso para ejecutarse: Plasma te pregunta dos veces y se lo da al
+     hacerle doble clic. En otro escritorio, o desde una terminal: `chmod +x Sonus && ./Sonus`.
 2. **Conecta tu biblioteca.** Spotify pide que cada persona registre su propia app. En
    [el panel](https://developer.spotify.com/dashboard) elige *Create app*, ponle cualquier nombre y descripción,
    pega `http://127.0.0.1:8898/chincol` en *Redirect URI*, marca *Web API* y guarda. Después copia el
@@ -168,7 +170,7 @@ cargo test --lib                                                       # en Linu
 cargo build --release                                                  # la app, en Windows
 cargo build --release --target x86_64-unknown-linux-musl --bin Sonus   # la app, en Linux
 
-# Contra el Spotify de mentira
+# Contra el Spotify de mentira. `herramientas/simulador/publicada.py` sirve para probar así la que se publica
 cargo build --release --features simulacion --bin Sonus --example soloist_simulado
 python herramientas/medir.py --app target/release/Sonus.exe --motor target/release/examples/soloist_simulado.exe
 python3 herramientas/medir_linux.py --app target/release/Sonus --motor target/release/examples/soloist_simulado
