@@ -1,11 +1,11 @@
 #![windows_subsystem = "windows"]
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 fn main() {
     sonus::plataforma::principal();
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 fn main() {
-    eprintln!("Sonus solo funciona en Windows.");
+    eprintln!("Sonus funciona en Windows y en Linux.");
 }

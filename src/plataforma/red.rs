@@ -105,7 +105,7 @@ pub struct Red(Arc<Compartido>);
 
 fn hilo(nombre: &str, f: impl FnOnce() + Send + 'static) {
     if thread::Builder::new().name(nombre.into()).stack_size(512 * 1024).spawn(f).is_err() {
-        archivos::anotar("Windows no pudo crear un hilo");
+        archivos::anotar("no se pudo crear un hilo");
     }
 }
 

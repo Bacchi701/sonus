@@ -1,21 +1,37 @@
-//! Todo lo que toca Windows. Las decisiones están en `nucleo`; aquí solo se ejecutan.
+//! Todo lo que toca el sistema operativo. Las decisiones están en `nucleo`; aquí solo se ejecutan.
+//!
+//! Los módulos con dos archivos ofrecen lo mismo en cada sistema: el de Windows está en esta carpeta y el de
+//! Linux en `linux`. Los demás son comunes.
 
-mod anfitrion;
 mod archivos;
-mod bandeja;
-mod blindaje;
 mod buzon;
-mod cripto;
-mod dibujo;
 mod http;
-mod instalacion;
 mod instalador;
-mod memoria;
 mod motor;
-mod proceso;
 mod red;
 mod sesion;
+
+#[cfg_attr(target_os = "linux", path = "linux/anfitrion.rs")]
+mod anfitrion;
+#[cfg_attr(target_os = "linux", path = "linux/bandeja.rs")]
+mod bandeja;
+#[cfg_attr(target_os = "linux", path = "linux/blindaje.rs")]
+mod blindaje;
+#[cfg_attr(target_os = "linux", path = "linux/cripto.rs")]
+mod cripto;
+#[cfg_attr(target_os = "linux", path = "linux/dibujo.rs")]
+mod dibujo;
+#[cfg_attr(target_os = "linux", path = "linux/instalacion.rs")]
+mod instalacion;
+#[cfg_attr(target_os = "linux", path = "linux/memoria.rs")]
+mod memoria;
+#[cfg_attr(target_os = "linux", path = "linux/paquete.rs")]
+mod paquete;
+#[cfg_attr(target_os = "linux", path = "linux/proceso.rs")]
+mod proceso;
+#[cfg_attr(target_os = "linux", path = "linux/sistema.rs")]
 mod sistema;
+#[cfg_attr(target_os = "linux", path = "linux/ventana.rs")]
 mod ventana;
 
 /// Lo que hace el ejecutable según cómo lo abrieron.

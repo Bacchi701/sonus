@@ -20,9 +20,19 @@ path = "src/main.rs"
 # El ejecutable que se publica se compila sin esto.
 simulacion = []
 
-[target.'cfg(windows)'.dependencies]
+[target.'cfg(any(windows, target_os = "linux"))'.dependencies]
 zune-core = { version = "=0.5.6", default-features = false, features = ["std"] }
 zune-jpeg = { version = "=0.5.19", default-features = false, features = ["std", "scaled"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+flate2 = "=1.2.0"
+libc = "=0.2.192"
+ring = "=0.17.14"
+rustls = { version = "=0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-native-certs = "=0.8.5"
+ureq = { version = "=3.6.1", default-features = false, features = ["rustls-no-provider", "gzip"] }
+
+[target.'cfg(windows)'.dependencies]
 windows-sys = { version = "=0.101.0", features = [
     "Win32_Foundation",
     "Win32_Graphics_Dwm",
