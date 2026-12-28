@@ -748,12 +748,28 @@ fn pasa_adelante_con_el_permiso_de_quien_lo_pidio() {
 }
 
 #[test]
-fn cuenta_si_esta_oscura() {
+fn cuenta_como_debe_verse_su_barra_de_titulo() {
     let mut p = Prueba::nueva();
-    for (oscura, variante) in [(true, "dark"), (false, "light")] {
-        p.v.vestir(oscura);
+    for (oscura, variante, colores) in
+        [(true, "dark", "/casa/Bibliotéca/oscuro.colors"), (false, "light", "/casa/claro.colors")]
+    {
+        p.v.vestir(oscura, Some(colores));
         p.v.enviar();
         p.v.c.sync().unwrap();
         assert_eq!(p.texto("_GTK_THEME_VARIANT"), variante);
+        // KWin solo la lee si es de este tipo.
+        let esquema = p.propiedad(p.v.ventana, "_KDE_NET_WM_COLOR_SCHEME");
+        assert_eq!((esquema.type_, esquema.format), (AtomEnum::STRING.into(), 8));
+        assert_eq!(esquema.value, colores.as_bytes());
     }
+}
+
+#[test]
+fn sin_archivo_de_colores_no_nombra_ninguno() {
+    let mut p = Prueba::nueva();
+    p.v.vestir(true, None);
+    p.v.enviar();
+    p.v.c.sync().unwrap();
+    assert_eq!(p.texto("_GTK_THEME_VARIANT"), "dark");
+    assert_eq!(p.propiedad(p.v.ventana, "_KDE_NET_WM_COLOR_SCHEME").type_, NONE);
 }

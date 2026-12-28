@@ -35,6 +35,12 @@ use wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1
 use wayland_protocols::xdg::shell::server::xdg_surface::{self, XdgSurface};
 use wayland_protocols::xdg::shell::server::xdg_toplevel::{self, XdgToplevel};
 use wayland_protocols::xdg::shell::server::xdg_wm_base::{self, XdgWmBase};
+use wayland_protocols_plasma::server_decoration_palette::server::org_kde_kwin_server_decoration_palette::{
+    self, OrgKdeKwinServerDecorationPalette,
+};
+use wayland_protocols_plasma::server_decoration_palette::server::org_kde_kwin_server_decoration_palette_manager::{
+    self, OrgKdeKwinServerDecorationPaletteManager,
+};
 use wayland_server::protocol::wl_buffer::WlBuffer;
 use wayland_server::protocol::wl_callback::WlCallback;
 use wayland_server::protocol::wl_compositor::{self, WlCompositor};
@@ -66,6 +72,8 @@ struct Opciones {
     /// Tiene su propio juego de cursores.
     con_cursores: bool,
     escala_fraccionaria: bool,
+    /// Acepta colores para la barra de título.
+    con_colores: bool,
 }
 
 /// Como Plasma.
@@ -75,6 +83,7 @@ const PLASMA: Opciones = Opciones {
     da_permisos: true,
     con_cursores: true,
     escala_fraccionaria: true,
+    con_colores: true,
 };
 
 struct Lienzo {
@@ -283,6 +292,7 @@ ofrece! {
     WpFractionalScaleManagerV1: |_e, _o| {},
     WpCursorShapeManagerV1: |_e, _o| {},
     XdgActivationV1: |_e, _o| {},
+    OrgKdeKwinServerDecorationPaletteManager: |_e, _o| {},
 }
 
 atiende! {
@@ -408,6 +418,15 @@ atiende! {
         xdg_activation_token_v1::Request::SetSerial { serial, .. } => e.anotar(format!("permiso {serial}")),
         xdg_activation_token_v1::Request::Commit => if e.o.da_permisos { ficha.done("abc-123".into()) },
     }
+    OrgKdeKwinServerDecorationPaletteManager, (): |e, _o, _d, inicio| {
+        org_kde_kwin_server_decoration_palette_manager::Request::Create { id, surface } => {
+            assert_eq!(e.superficie.as_ref(), Some(&surface));
+            inicio.init(id, ());
+        },
+    }
+    OrgKdeKwinServerDecorationPalette, (): |e, _o, _d, _inicio| {
+        org_kde_kwin_server_decoration_palette::Request::SetPalette { palette } => e.anotar(format!("colores {palette}")),
+    }
 }
 
 type Orden = Box<dyn FnOnce(&mut Escritorio) + Send>;
@@ -430,6 +449,9 @@ fn servir(socket: UnixStream, o: Opciones, ordenes: Receiver<Orden>) {
     }
     if o.con_cursores {
         mango.create_global::<Escritorio, WpCursorShapeManagerV1, ()>(1, ());
+    }
+    if o.con_colores {
+        mango.create_global::<Escritorio, OrgKdeKwinServerDecorationPaletteManager, ()>(1, ());
     }
     let cliente = mango.insert_client(socket, Arc::new(())).unwrap();
     let mut e = Escritorio {
@@ -609,6 +631,20 @@ fn donde_el_escritorio_no_pone_barra_deja_lugar_para_la_propia() {
     p.haz(|e| e.proponer(900, 600 + marco::ALTO, &[]));
     p.sucesos();
     assert_eq!((p.w.lugar().an, p.w.lugar().al), (900, 600));
+}
+
+#[test]
+fn le_da_al_escritorio_los_colores_de_la_barra_de_titulo() {
+    let mut p = Prueba::nueva(PLASMA);
+    p.pedidos();
+    p.w.vestir(true, Some("/casa/oscuro.colors"));
+    p.w.vestir(false, Some("/casa/claro.colors"));
+    p.w.vestir(true, None);
+    assert_eq!(p.pedidos(), ["colores /casa/oscuro.colors", "colores /casa/claro.colors"]);
+    let mut p = Prueba::nueva(Opciones { con_colores: false, ..PLASMA });
+    p.pedidos();
+    p.w.vestir(true, Some("/casa/oscuro.colors"));
+    assert_eq!(p.pedidos(), [""; 0]);
 }
 
 #[test]

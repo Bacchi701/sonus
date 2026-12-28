@@ -1,10 +1,13 @@
 //! Lo que el escritorio ya sabe de los gustos de la persona: su tipografía y si prefiere lo oscuro.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use super::fuentes;
 use super::sistema::carpeta_xdg;
+use crate::nucleo::geometria::Color;
+use crate::nucleo::tema::Tema;
+use crate::plataforma::archivos;
 
 /// Verdadero en Plasma, que guarda sus ajustes en archivos propios.
 pub fn es_kde() -> bool {
@@ -57,6 +60,37 @@ fn oscuro_en_gtk(ajustes: &str) -> Option<bool> {
     tema.to_lowercase().contains("dark").then_some(true)
 }
 
+/// Deja en un archivo los colores de la barra de título, que es como Plasma los recibe, y dice cuál es. Los demás
+/// escritorios no los piden.
+pub fn paleta(tema: &Tema) -> Option<String> {
+    es_kde().then(|| guardar_paleta(archivos::base(), tema)).flatten()
+}
+
+fn guardar_paleta(carpeta: &Path, tema: &Tema) -> Option<String> {
+    let ruta = carpeta.join(if tema.oscuro { "oscuro.colors" } else { "claro.colors" });
+    let colores = colores(tema);
+    if !fs::read(&ruta).is_ok_and(|c| c == colores.as_bytes()) {
+        archivos::guardar(&ruta, colores.as_bytes()).ok()?;
+    }
+    ruta.into_os_string().into_string().ok()
+}
+
+/// La barra de título sigue los colores de la biblioteca, que queda justo debajo, esté la ventana adelante o no.
+fn colores(tema: &Tema) -> String {
+    let rgb = |c: Color| format!("{},{},{}", c >> 16 & 0xFF, c >> 8 & 0xFF, c & 0xFF);
+    let seccion = |nombre: &str, fondo: Color, letras: Color| {
+        format!("[{nombre}]\nBackgroundNormal={}\nForegroundNormal={}\n\n", rgb(fondo), rgb(letras))
+    };
+    [
+        seccion("Colors:Header", tema.fondo, tema.suave),
+        seccion("Colors:Header][Inactive", tema.fondo, tema.suave),
+        seccion("Colors:Window", tema.fondo, tema.texto),
+        seccion("Colors:View", tema.hoja, tema.texto),
+        "[General]\nName=Sonus\n".into(),
+    ]
+    .concat()
+}
+
 /// Entiende `42,46,50` y `#2a2e32`.
 fn es_oscuro(color: &str) -> Option<bool> {
     let partes: Vec<u32> = match color.strip_prefix('#') {
@@ -98,6 +132,7 @@ fn valor<'a>(texto: &'a str, seccion: &str, clave: &str) -> Option<&'a str> {
 #[cfg(test)]
 mod pruebas {
     use super::*;
+    use crate::nucleo::tema::{CLARO, OSCURO};
 
     const KDEGLOBALS: &str = "\
 [$Version]
@@ -149,6 +184,45 @@ LookAndFeelPackage=org.kde.breezedark.desktop
         assert_eq!(oscuro_en_kde("[Colors:Window]\nBackgroundNormal=239,240\n"), None);
         assert_eq!(oscuro_en_kde("[Colors:Window]\nBackgroundNormal=#2a2e32\n"), Some(true));
         assert_eq!(oscuro_en_kde(""), None);
+    }
+
+    #[test]
+    fn la_barra_de_titulo_lleva_los_colores_de_la_biblioteca() {
+        for (tema, fondo, letras) in [(CLARO, "244,244,244", "92,92,96"), (OSCURO, "0,0,0", "166,166,171")] {
+            let c = colores(&tema);
+            // Con la ventana atrás se ve igual que adelante, como en Windows.
+            for seccion in ["Colors:Header", "Colors:Header][Inactive"] {
+                assert_eq!(valor(&c, seccion, "BackgroundNormal"), Some(fondo), "{seccion}");
+                assert_eq!(valor(&c, seccion, "ForegroundNormal"), Some(letras), "{seccion}");
+            }
+            // Con estos, el escritorio sabe si lo demás que dibuja en la barra va claro u oscuro.
+            for seccion in ["Colors:Window", "Colors:View"] {
+                assert_eq!(oscuro_en(&c, seccion), Some(tema.oscuro), "{seccion}");
+            }
+            assert!(c.lines().all(|l| l.is_empty() || l.starts_with('[') || l.contains('=')), "{c}");
+        }
+    }
+
+    fn oscuro_en(colores: &str, seccion: &str) -> Option<bool> {
+        es_oscuro(valor(colores, seccion, "BackgroundNormal")?)
+    }
+
+    #[test]
+    fn guarda_un_archivo_de_colores_por_tema_y_solo_si_cambia() {
+        let carpeta = std::env::temp_dir().join(format!("sonus-paleta-{}", std::process::id()));
+        let claro = guardar_paleta(&carpeta, &CLARO).unwrap();
+        let oscuro = guardar_paleta(&carpeta, &OSCURO).unwrap();
+        assert_ne!(claro, oscuro);
+        assert_eq!(fs::read_to_string(&claro).unwrap(), colores(&CLARO));
+        assert_eq!(fs::read_to_string(&oscuro).unwrap(), colores(&OSCURO));
+        // El de una versión anterior se pone al día, y el que ya sirve no se toca.
+        fs::write(&claro, "otra cosa").unwrap();
+        assert_eq!(guardar_paleta(&carpeta, &CLARO).as_ref(), Some(&claro));
+        assert_eq!(fs::read_to_string(&claro).unwrap(), colores(&CLARO));
+        let antes = std::os::unix::fs::MetadataExt::ino(&fs::metadata(&claro).unwrap());
+        guardar_paleta(&carpeta, &CLARO).unwrap();
+        assert_eq!(std::os::unix::fs::MetadataExt::ino(&fs::metadata(&claro).unwrap()), antes);
+        fs::remove_dir_all(&carpeta).unwrap();
     }
 
     #[test]

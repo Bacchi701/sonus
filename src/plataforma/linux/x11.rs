@@ -53,6 +53,7 @@ atom_manager! {
         WM_DELETE_WINDOW,
         WM_PROTOCOLS,
         _GTK_THEME_VARIANT,
+        _KDE_NET_WM_COLOR_SCHEME,
         _NET_ACTIVE_WINDOW,
         _NET_STARTUP_ID,
         _NET_STARTUP_INFO,
@@ -423,9 +424,12 @@ impl Superficie for X11 {
         let _ = self.c.change_window_attributes(self.ventana, &ChangeWindowAttributesAux::new().cursor(id));
     }
 
-    fn vestir(&mut self, oscura: bool) {
+    fn vestir(&mut self, oscura: bool, paleta: Option<&str>) {
         let variante = if oscura { "dark" } else { "light" };
         self.poner_texto(self.a._GTK_THEME_VARIANT, self.a.UTF8_STRING, variante);
+        if let Some(ruta) = paleta {
+            self.poner_texto(self.a._KDE_NET_WM_COLOR_SCHEME, AtomEnum::STRING.into(), ruta);
+        }
     }
 
     fn traer(&mut self, permiso: Option<&str>) {

@@ -46,6 +46,8 @@ use wayland_protocols::xdg::decoration::zv1::client::zxdg_toplevel_decoration_v1
 use wayland_protocols::xdg::shell::client::xdg_surface::{self, XdgSurface};
 use wayland_protocols::xdg::shell::client::xdg_toplevel::{self, XdgToplevel};
 use wayland_protocols::xdg::shell::client::xdg_wm_base::{self, XdgWmBase};
+use wayland_protocols_plasma::server_decoration_palette::client::org_kde_kwin_server_decoration_palette::OrgKdeKwinServerDecorationPalette;
+use wayland_protocols_plasma::server_decoration_palette::client::org_kde_kwin_server_decoration_palette_manager::OrgKdeKwinServerDecorationPaletteManager;
 
 use super::cursores;
 use super::marco;
@@ -145,6 +147,8 @@ struct Nucleo {
 
     superficie: WlSurface,
     cima: XdgToplevel,
+    /// Por donde Plasma recibe los colores de la barra de título.
+    colores: Option<OrgKdeKwinServerDecorationPalette>,
     vista: Option<WpViewport>,
     /// El escritorio dice la escala con decimales, así que la entera no se mira.
     con_fraccion: bool,
@@ -217,6 +221,8 @@ impl Wayland {
         if let Some(d) = &decorador {
             d.get_toplevel_decoration(&cima, &qh, ()).set_mode(zxdg_toplevel_decoration_v1::Mode::ServerSide);
         }
+        let paletas: Option<OrgKdeKwinServerDecorationPaletteManager> = globales.bind(&qh, 1..=1, ()).ok();
+        let colores = paletas.map(|p| p.create(&superficie, &qh, ()));
         let vistas: Option<WpViewporter> = globales.bind(&qh, 1..=1, ()).ok();
         let vista = vistas.as_ref().map(|v| v.get_viewport(&superficie, &qh, ()));
         let fracciones: Option<WpFractionalScaleManagerV1> = globales.bind(&qh, 1..=1, ()).ok();
@@ -249,6 +255,7 @@ impl Wayland {
             portapapeles: globales.bind(&qh, 1..=3, ()).ok(),
             superficie,
             cima,
+            colores,
             vista,
             con_fraccion: fracciones.is_some(),
             propuesta: Propuesta { marco_propio: true, ..Propuesta::default() },
@@ -409,7 +416,11 @@ impl Superficie for Wayland {
         self.n.poner_cursor(&self.cola.handle());
     }
 
-    fn vestir(&mut self, _oscura: bool) {}
+    fn vestir(&mut self, _oscura: bool, paleta: Option<&str>) {
+        if let (Some(colores), Some(ruta)) = (&self.n.colores, paleta) {
+            colores.set_palette(ruta.into());
+        }
+    }
 
     fn traer(&mut self, permiso: Option<&str>) {
         if let (Some(a), Some(p)) = (&self.n.activacion, permiso) {
@@ -1296,6 +1307,8 @@ impl Dispatch<WlRegistry, GlobalListContents> for Nucleo {
 delegate_noop!(Nucleo: WlCompositor);
 delegate_noop!(Nucleo: ignore WlShm);
 delegate_noop!(Nucleo: WlShmPool);
+delegate_noop!(Nucleo: OrgKdeKwinServerDecorationPalette);
+delegate_noop!(Nucleo: OrgKdeKwinServerDecorationPaletteManager);
 delegate_noop!(Nucleo: WlDataDeviceManager);
 delegate_noop!(Nucleo: WpCursorShapeManagerV1);
 delegate_noop!(Nucleo: WpCursorShapeDeviceV1);

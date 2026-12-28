@@ -109,8 +109,9 @@ pub trait Superficie {
     /// Tamaño mínimo, en puntos.
     fn minimo(&mut self, an: i32, al: i32);
     fn cursor(&mut self, cursor: Cursor);
-    /// Le cuenta al escritorio si la app está oscura, para que su barra de título combine.
-    fn vestir(&mut self, oscura: bool);
+    /// Para que la barra de título que pone el escritorio combine con la app: si está oscura y, donde lo
+    /// entiendan, el archivo con sus colores.
+    fn vestir(&mut self, oscura: bool, paleta: Option<&str>);
 
     /// La pone adelante. `permiso` es el que entregó quien lo pidió.
     fn traer(&mut self, permiso: Option<&str>);

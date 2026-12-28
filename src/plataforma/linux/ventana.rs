@@ -5,6 +5,7 @@
 
 use super::campo::{Adonde, Edicion};
 use super::dibujo::Taller;
+use super::escritorio;
 use super::marco::{self, Aspecto, BotonDelMarco, Parte};
 use super::menu::{Menu, Renglon, Respuesta};
 use super::superficie::{Boton, Cursor, Estado, Suceso, Superficie, juntar};
@@ -98,7 +99,7 @@ impl Ventana {
     /// `None` si en el equipo no hay ninguna letra que sirva.
     pub fn nueva(mut superficie: Box<dyn Superficie>, tema: Tema) -> Option<Self> {
         let (m, estado) = (superficie.medidas(), superficie.estado());
-        superficie.vestir(tema.oscuro);
+        superficie.vestir(tema.oscuro, escritorio::paleta(&tema).as_deref());
         let mut v = Self {
             taller: Taller::nuevo(m.escala)?,
             superficie,
@@ -174,7 +175,7 @@ impl Ventana {
     pub fn cambiar_tema(&mut self, tema: Tema) {
         if self.tema != tema {
             self.tema = tema;
-            self.superficie.vestir(tema.oscuro);
+            self.superficie.vestir(tema.oscuro, escritorio::paleta(&tema).as_deref());
             self.ensuciar_todo();
         }
     }
@@ -929,7 +930,7 @@ mod pruebas {
         fn cursor(&mut self, cursor: Cursor) {
             self.0.borrow_mut().cursor = cursor;
         }
-        fn vestir(&mut self, oscura: bool) {
+        fn vestir(&mut self, oscura: bool, _: Option<&str>) {
             self.0.borrow_mut().oscura = Some(oscura);
         }
         fn traer(&mut self, _: Option<&str>) {}
