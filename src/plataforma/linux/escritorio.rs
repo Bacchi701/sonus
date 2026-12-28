@@ -3,7 +3,6 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::fuentes;
 use super::sistema::carpeta_xdg;
 use crate::nucleo::geometria::Color;
 use crate::nucleo::tema::Tema;
@@ -19,13 +18,13 @@ fn nombra_a_kde(escritorio: &str) -> bool {
 }
 
 /// Familias en que se escribe, de la preferida a la de respaldo, como las pide fontconfig.
-pub fn familias() -> String {
+pub fn familias() -> [String; 2] {
     if !es_kde() {
-        return "system-ui,sans-serif".into();
+        return ["system-ui", "sans-serif"].map(String::from);
     }
     // Si nadie la cambió no está escrita en ninguna parte: la de Plasma es Noto Sans.
     let elegida = kdeglobals().iter().find_map(|t| familia_de(t));
-    format!("{},sans-serif", fuentes::escapar(elegida.as_deref().unwrap_or("Noto Sans")))
+    [elegida.unwrap_or_else(|| "Noto Sans".into()), "sans-serif".into()]
 }
 
 fn familia_de(kdeglobals: &str) -> Option<String> {

@@ -249,8 +249,9 @@ struct Hallazgo {
     indice: u32,
 }
 
-/// Escribe un nombre de familia sin que sus signos se confundan con los del pedido.
-pub fn escapar(familia: &str) -> String {
+/// Escribe un nombre de familia sin que sus signos se confundan con los del pedido. Por ejemplo, lo que sigue a un
+/// guion sería el tamaño, y fontconfig deja de leer ahí si no lo entiende.
+fn escapar(familia: &str) -> String {
     let mut salida = String::with_capacity(familia.len());
     for c in familia.chars() {
         if matches!(c, '\\' | '-' | ':' | ',') {
@@ -261,8 +262,9 @@ pub fn escapar(familia: &str) -> String {
     salida
 }
 
-fn patron(familias: &str, peso: Peso) -> String {
-    format!("{familias}:weight={}:outline=true", peso.en_fontconfig())
+fn patron(familias: &[String; 2], peso: Peso) -> String {
+    let [primera, segunda] = familias.each_ref().map(|f| escapar(f));
+    format!("{primera},{segunda}:weight={}:outline=true", peso.en_fontconfig())
 }
 
 /// Cómo pedir un signo que falta, de la mejor manera a la última.
@@ -273,7 +275,7 @@ fn patrones(peso: Peso, s: Signo) -> Vec<String> {
     }
     let idioma = s.idioma.map(|i| format!(":lang={i}")).unwrap_or_default();
     // Según cómo esté configurado el equipo, pedir una familia puede pesar más que tener el signo.
-    ["sans-serif", ""].map(|f| format!("{f}:weight={peso}:charset={letra:x}{idioma}")).into()
+    [r"sans\-serif", ""].map(|f| format!("{f}:weight={peso}:charset={letra:x}{idioma}")).into()
 }
 
 /// Hace todas las preguntas a la vez.
@@ -361,16 +363,30 @@ mod pruebas {
         assert_eq!(escapar("Noto Sans"), "Noto Sans");
         assert_eq!(escapar(r"A-b:c,d\e"), r"A\-b\:c\,d\\e");
         assert_eq!(
-            patron("Noto Sans,sans-serif", Peso::Normal),
-            "Noto Sans,sans-serif:weight=80:outline=true"
+            patron(&["Noto Sans", "sans-serif"].map(String::from), Peso::Normal),
+            r"Noto Sans,sans\-serif:weight=80:outline=true"
         );
         let s = Signo { letra: 'さ', dibujo: false, idioma: Some("ja") };
         assert_eq!(
             patrones(Peso::Negrita, s),
-            ["sans-serif:weight=200:charset=3055:lang=ja", ":weight=200:charset=3055:lang=ja"]
+            [r"sans\-serif:weight=200:charset=3055:lang=ja", ":weight=200:charset=3055:lang=ja"]
         );
         let s = Signo { letra: '🔥', dibujo: true, idioma: None };
         assert_eq!(patrones(Peso::Fuerte, s), ["emoji:weight=180:charset=1f525:color=true"]);
+    }
+
+    #[test]
+    fn la_negrita_es_negrita_en_cualquier_escritorio() {
+        for familias in [["Noto Sans", "sans-serif"], ["system-ui", "sans-serif"]] {
+            let pesos = [Peso::Normal, Peso::Negrita].map(|p| {
+                let pedido = patron(&familias.map(String::from), p);
+                let h = preguntar(&[pedido]).remove(0).expect("hace falta fontconfig");
+                let fuente = Font::new(fs::read(h.ruta).unwrap(), h.indice).unwrap();
+                let variable = fuente.axes().get_by_tag(Tag::new(b"wght")).is_some();
+                if variable { p.grosor() } else { fuente.default_attributes().weight.value() }
+            });
+            assert!(pesos[0] < 500.0 && pesos[1] >= 600.0, "{familias:?}: {pesos:?}");
+        }
     }
 
     #[test]

@@ -167,33 +167,52 @@ echo "código de salida ${PIPESTATUS[0]}"
 kill $uno; wait $uno
 
 titulo 'Con páginas grandes siempre, como viene en CachyOS'
+# El vigilante de errores de la copia anterior tarda un poco en soltar la carpeta.
+esperar_carpeta() { for _ in $(seq 50); do pgrep -x soloist > /dev/null || return; sleep 0.2; done; pkill -KILL -x soloist; sleep 1; }
 grandes=/sys/kernel/mm/transparent_hugepage/enabled
 cat $grandes; echo always | sudo tee $grandes
+esperar_carpeta
 arrancar "$raiz/grandes.txt"; sleep 15; memoria 'Con páginas grandes'; kill $motor; wait $motor
+esperar_carpeta
 antes=(python3 -c 'import ctypes, os, sys; ctypes.CDLL(None).prctl(41, 1, 0, 0, 0); os.execv(sys.argv[1], sys.argv[1:])')
 arrancar "$raiz/chicas.txt"; sleep 15; memoria 'Con el permiso apagado para Soloist'; kill $motor; wait $motor
 
 titulo 'Pedirle al núcleo que recupere lo que no usa'
-# Como lo haría la app: Soloist va en un grupo propio dentro de la sesión, y se recupera la memoria de ese grupo.
+# Como lo haría la app: Soloist va en un grupo propio dentro de la sesión, se mira qué toca durante un rato y se
+# recupera lo demás. Primero solo lo que es copia del disco y después también sus datos.
 sudo loginctl enable-linger "$(id -un)"
 sesion=/run/user/$(id -u)
 for _ in $(seq 50); do [ -S "$sesion/bus" ] && break; sleep 0.2; done
 free -m; swapon --show
-for intercambio in si no; do
-    [ $intercambio = no ] && sudo swapoff -a
-    # Lo que ya estaba leído del disco cuenta para otro grupo.
-    dd if=/dev/null of="$exe" oflag=nocache conv=notrunc,fdatasync count=0 status=none
+lista() { cat "$grupo/cgroup.procs"; }
+suma() { for p in $(lista); do awk -v c="^$1:" '$0 ~ c {print $2}' "/proc/$p/smaps_rollup"; done | awk '{n+=$1} END {print n+0}'; }
+estado() {
+    printf '%-28s repartida %6d kB (archivos %d) | cuenta del grupo %6d kB | lecturas del disco %s\n' "$1" "$(suma Pss)" "$(suma Pss_File)" \
+        $(($(cat "$grupo/memory.current") / 1024)) "$(awk '$1 == "pgmajfault" {print $2}' "$grupo/memory.stat")"
+}
+for modo in 'swappiness=0' ''; do
+    esperar_carpeta
+    fincore "$exe"
+    # Lo que ya estaba leído del disco cuenta para otro grupo: se suelta para que lo lea este.
+    dd if="$exe" iflag=nocache count=0 of=/dev/null status=none
+    fincore "$exe"
     antes=(env XDG_RUNTIME_DIR="$sesion" DBUS_SESSION_BUS_ADDRESS="unix:path=$sesion/bus"
         systemd-run --user --scope --quiet --collect -- env XDG_RUNTIME_DIR="$raiz/run")
     arrancar "$raiz/grupo.txt"; sleep 15
     grupo=/sys/fs/cgroup$(cut -d: -f3 /proc/$motor/cgroup)
-    echo "$grupo"; ls -l "$grupo/memory.reclaim"
-    memoria "Antes, con intercambio: $intercambio"
-    cat "$grupo/memory.current"; grep -E '^(anon|file|kernel|file_mapped) ' "$grupo/memory.stat"
-    time echo 500M > "$grupo/memory.reclaim"
-    memoria 'Recién recuperada'
-    sleep 5; memoria 'A los 5 segundos'
-    sleep 25; memoria 'A los 30 segundos'
+    echo "$grupo (${modo:-con el intercambio}): $(lista | tr '\n' ' ')"
+    grep -E '^(anon|file|kernel|file_mapped|swapcached) ' "$grupo/memory.stat" | tr '\n' ' '; echo
+    estado 'Antes'
+    for p in $(lista); do echo 1 > "/proc/$p/clear_refs"; done
+    sleep 5
+    usado=$(suma Referenced); todo=$(suma Rss)
+    echo "en 5 segundos toca $usado kB de $todo"
+    estado 'Tras mirar'
+    pedido="$(((todo - usado) * 1024))${modo:+ $modo}"
+    t0=$(date +%s%N); echo "$pedido" > "$grupo/memory.reclaim"; echo "pide «$pedido»: código $? en $((($(date +%s%N) - t0) / 1000)) µs"
+    estado 'Recién recuperada'
+    for s in 5 25 30; do sleep $s; estado "$s segundos más"; done
+    memoria 'Al final'
     kill $motor; wait $motor; echo "código de salida $?"
 done
 antes=()

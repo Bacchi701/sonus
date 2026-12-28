@@ -643,6 +643,8 @@ def otra_red():
     sudo("ip", "link", "set", "casa0", "up")
     for orden in (f"addr add {CELULAR}/24 dev wlan0", "link set wlan0 up", "link set lo up", "route add 224.0.0.0/4 dev wlan0"):
         desde_el_celular("ip", *orden.split())
+    # El motor se anuncia por donde el sistema mande lo que es para toda la casa.
+    sudo("ip", "route", "add", "224.0.0.0/4", "dev", "casa0")
 
 
 def puerto_del_motor():
@@ -660,16 +662,26 @@ def saluda():
 
 
 PREGUNTA = """
-import socket, struct
+import socket, struct, time
+grupo, yo = "224.0.0.251", "%s"
 s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-s.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton("%s"))
-s.settimeout(3)
+s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind(("", 5353))
+s.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, socket.inet_aton(grupo) + socket.inet_aton(yo))
+s.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton(yo))
+s.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_LOOP, 0)
 nombre = b"".join(bytes([len(p)]) + p for p in (b"_spotify-connect", b"_tcp", b"local")) + b"\\0"
-s.sendto(struct.pack(">6H", 0, 0, 1, 0, 0, 0) + nombre + struct.pack(">2H", 12, 0x8001), ("224.0.0.251", 5353))
-try:
-    print("contesta", s.recvfrom(4096)[1][0])
-except TimeoutError:
-    print("nadie")
+s.sendto(struct.pack(">6H", 0, 0, 1, 0, 0, 0) + nombre + struct.pack(">2H", 12, 1), (grupo, 5353))
+s.settimeout(1)
+limite, quien = time.time() + 4, "nadie"
+while quien == "nadie" and time.time() < limite:
+    try:
+        datos, origen = s.recvfrom(9000)
+        if datos[2] & 0x80 and b"_spotify-connect" in datos:
+            quien = f"contesta {origen[0]}"
+    except TimeoutError:
+        pass
+print(quien)
 """ % CELULAR
 
 
