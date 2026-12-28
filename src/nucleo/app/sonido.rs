@@ -6,7 +6,7 @@ use crate::nucleo::modelo::{Ficha, Pista};
 use crate::nucleo::pedido::{Accion as PorHacer, SUELTAS_MAXIMO, Veredicto, Via};
 use crate::nucleo::reproduccion::{Cambios, Retorno};
 use crate::nucleo::rutas;
-use crate::nucleo::soloist::{Referencia, Repetir};
+use crate::nucleo::soloist::Referencia;
 use crate::nucleo::uri::{Clase, ME_GUSTA};
 
 /// Caídas seguidas que se toleran antes de dejar de insistir.
@@ -230,8 +230,10 @@ impl App {
         self.reproducir(continuar(&r), Some(r.pista), Some(r.opciones), reloj);
     }
 
-    pub(super) fn cambiar_aleatorio(&mut self) {
-        let nuevo = !self.rep.opciones.aleatorio;
+    pub(super) fn fijar_aleatorio(&mut self, nuevo: bool) {
+        if nuevo == self.rep.opciones.aleatorio {
+            return;
+        }
         if self.con_cancion() {
             self.ordenar(Orden::Aleatorio(nuevo));
         } else {
@@ -240,8 +242,10 @@ impl App {
         self.ensuciar(Sucio::BANDA);
     }
 
-    pub(super) fn cambiar_repetir(&mut self) {
-        let nuevo: Repetir = self.rep.opciones.repetir.siguiente();
+    pub(super) fn fijar_repetir(&mut self, nuevo: Repetir) {
+        if nuevo == self.rep.opciones.repetir {
+            return;
+        }
         if self.con_cancion() {
             self.ordenar(Orden::Repetir(nuevo));
         } else {

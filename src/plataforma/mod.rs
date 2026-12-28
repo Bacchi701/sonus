@@ -42,6 +42,12 @@ mod campo;
 #[path = "linux/cursores.rs"]
 mod cursores;
 #[cfg(target_os = "linux")]
+#[path = "linux/dbus.rs"]
+mod dbus;
+#[cfg(target_os = "linux")]
+#[path = "linux/enlace.rs"]
+mod enlace;
+#[cfg(target_os = "linux")]
 #[path = "linux/escritorio.rs"]
 mod escritorio;
 #[cfg(target_os = "linux")]
@@ -56,6 +62,12 @@ mod marco;
 #[cfg(target_os = "linux")]
 #[path = "linux/menu.rs"]
 mod menu;
+#[cfg(target_os = "linux")]
+#[path = "linux/mpris.rs"]
+mod mpris;
+#[cfg(target_os = "linux")]
+#[path = "linux/pantalla.rs"]
+mod pantalla;
 #[cfg(target_os = "linux")]
 #[path = "linux/superficie.rs"]
 mod superficie;

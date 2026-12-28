@@ -21,7 +21,7 @@ use super::panel::{Ajuste, Contenido, Destino, Panel};
 use super::pedido::Pedido;
 use super::reproduccion::{Reloj, Reproduccion};
 use super::rutas::Peticion;
-use super::soloist::{Entidad, Marcha, Opciones, Orden, Registro, Suceso};
+use super::soloist::{Entidad, Marcha, Opciones, Orden, Registro, Repetir, Suceso};
 use super::uri::Uri;
 
 /// Dirección a la que vuelve el navegador después de dar permiso. Hay que registrarla tal cual.
@@ -142,13 +142,20 @@ pub enum Efecto {
     Salir,
 }
 
-/// Algo que se puede pedir desde un menú, una tecla multimedia o la bandeja.
+/// Algo que se puede pedir desde un menú, una tecla multimedia, la bandeja o los controles del escritorio.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Comando {
     Alternar,
+    /// Que suene aquí. Si ya suena, o viene en camino, sigue igual.
+    Seguir,
     Detener,
     Siguiente,
     Anterior,
+    /// Lleva la aguja a ese milisegundo.
+    Ir(u32),
+    Volumen(u8),
+    Aleatorio(bool),
+    Repetir(Repetir),
     AbrirVentana,
     InicioConWindows,
     Salir,

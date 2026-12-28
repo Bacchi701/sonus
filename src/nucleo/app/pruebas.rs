@@ -6,7 +6,7 @@ use crate::nucleo::api::Datos;
 use crate::nucleo::listas::pruebas::{pagina, pista};
 use crate::nucleo::modelo::{Dispositivo, Ficha, Imagenes, Pagina, Resultados};
 use crate::nucleo::panel::Fila;
-use crate::nucleo::soloist::{Ancla, Foto, Repetir};
+use crate::nucleo::soloist::{Ancla, Foto};
 use crate::nucleo::uri::ME_GUSTA;
 
 const EPOCA: i64 = 1_798_300_000_000;
@@ -318,6 +318,41 @@ fn a_los_diez_minutos_en_pausa_se_apaga_y_despues_retoma() {
     b.suena(&uri(7), LISTA, 30_000);
     assert!(b.motor.contains(&PedidoMotor::Enviar(Orden::Aleatorio(true))));
     assert!(b.motor.contains(&PedidoMotor::Enviar(Orden::Repetir(Repetir::Lista))));
+}
+
+#[test]
+fn los_controles_del_escritorio_piden_un_estado_y_no_un_cambio() {
+    let mut b = Banco::listo();
+    b.llenar();
+    b.hacer(|a, r| a.doble_clic(Some(Accion::Fila(6)), r));
+    b.hacer(|a, r| a.comando(Comando::Seguir, r));
+    assert!(b.app.esperando(), "pedir que suene lo que ya viene en camino no lo cancela");
+
+    b.dispositivo();
+    b.suena(&uri(5), ME_GUSTA, 10_000);
+    b.motor.clear();
+    for igual in
+        [Comando::Seguir, Comando::Aleatorio(false), Comando::Repetir(Repetir::No), Comando::Volumen(50)]
+    {
+        b.hacer(|a, r| a.comando(igual, r));
+    }
+    assert_eq!(b.ordenes(), [], "todo eso ya estaba así");
+    for nuevo in [
+        Comando::Aleatorio(true),
+        Comando::Repetir(Repetir::Pista),
+        Comando::Volumen(75),
+        Comando::Ir(90_000),
+    ] {
+        b.hacer(|a, r| a.comando(nuevo, r));
+    }
+    let ordenes =
+        [Orden::Aleatorio(true), Orden::Repetir(Repetir::Pista), Orden::Volumen(75), Orden::Ir(90_000)];
+    assert_eq!(b.ordenes(), ordenes);
+    assert_eq!(b.app.posicion(b.ms), 90_000);
+
+    b.marcha(Marcha::Pausada);
+    b.hacer(|a, r| a.comando(Comando::Seguir, r));
+    assert_eq!(b.ordenes(), [Orden::Seguir]);
 }
 
 #[test]

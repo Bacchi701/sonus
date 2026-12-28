@@ -47,13 +47,13 @@ enum Agarre {
 }
 
 /// Cómo quedó la ventana después de atender lo que llegó.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum Vida {
     Sigue,
     /// La persona pidió cerrarla.
     Cerrar,
-    /// El escritorio ya no está.
-    Perdida,
+    /// El escritorio la cortó, y por qué.
+    Perdida(String),
 }
 
 struct Clic {
@@ -458,7 +458,7 @@ impl Ventana {
 
     pub fn atender(&mut self, app: &mut App, reloj: Reloj) -> Vida {
         let mut sucesos = Vec::new();
-        let vivo = self.superficie.atender(&mut sucesos).is_ok();
+        let vivo = self.superficie.atender(&mut sucesos);
         for suceso in sucesos {
             if self.suceso(app, suceso, reloj) == Vida::Cerrar {
                 return Vida::Cerrar;
@@ -469,7 +469,7 @@ impl Ventana {
         {
             self.ensuciar_parte(c.r);
         }
-        if vivo { Vida::Sigue } else { Vida::Perdida }
+        vivo.map_or_else(|e| Vida::Perdida(e.to_string()), |()| Vida::Sigue)
     }
 
     fn suceso(&mut self, app: &mut App, suceso: Suceso, reloj: Reloj) -> Vida {
@@ -1141,7 +1141,7 @@ mod pruebas {
         assert_eq!(p.e.borrow().sucias, [Rect::nuevo(0, 0, 980, 700)]);
         assert_eq!(p.llega([Suceso::Cerrar]), Vida::Cerrar);
         p.e.borrow_mut().roto = true;
-        assert_eq!(p.llega([]), Vida::Perdida);
+        assert!(matches!(p.llega([]), Vida::Perdida(_)));
     }
 
     // ---- Teclado -----------------------------------------------------------------------------

@@ -38,8 +38,10 @@ impl Servidor {
     }
 
     fn teclado(&self, distribucion: &str) {
-        let hecho =
-            Command::new("setxkbmap").args(["-display", &self.pantalla]).args(distribucion.split(' ')).status();
+        let hecho = Command::new("setxkbmap")
+            .args(["-display", &self.pantalla])
+            .args(distribucion.split(' '))
+            .status();
         assert!(hecho.expect("falta instalar setxkbmap").success());
     }
 }
@@ -218,7 +220,9 @@ impl Prueba {
 
     fn escuchar_raiz(&self) {
         let mascara = EventMask::PROPERTY_CHANGE | EventMask::SUBSTRUCTURE_NOTIFY;
-        self.c.change_window_attributes(self.raiz, &ChangeWindowAttributesAux::new().event_mask(mascara)).unwrap();
+        self.c
+            .change_window_attributes(self.raiz, &ChangeWindowAttributesAux::new().event_mask(mascara))
+            .unwrap();
         self.c.sync().unwrap();
     }
 
@@ -658,8 +662,7 @@ fn pega_lo_que_copio_otro_programa() {
     for (sabe, entrega) in [(moderno, "Señal".as_bytes()), (antiguo, b"Se\xF1al")] {
         p.v.pegar();
         loop {
-            let pedido =
-                p.oir(|e| if let Event::SelectionRequest(r) = e { Some(*r) } else { None });
+            let pedido = p.oir(|e| if let Event::SelectionRequest(r) = e { Some(*r) } else { None });
             let bien = pedido.target == sabe;
             if bien {
                 p.c.change_property8(PropMode::REPLACE, pedido.requestor, pedido.property, sabe, entrega)

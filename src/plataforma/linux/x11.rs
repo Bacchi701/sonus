@@ -22,9 +22,7 @@ use x11rb::{NONE, atom_manager};
 
 use super::cursores;
 use super::sistema::{ID, reloj};
-use super::superficie::{
-    Borde, Boton, Cursor, Estado, Pedido, Pintor, Suceso, Superficie, TITULO, oido,
-};
+use super::superficie::{Borde, Boton, Cursor, Estado, Pedido, Pintor, Suceso, Superficie, TITULO, oido};
 use super::teclado::{Modos, Teclado};
 use crate::nucleo::ajustes::Marco;
 use crate::nucleo::distribucion::{ALTO_INICIAL, ALTO_MINIMO, ANCHO_INICIAL, ANCHO_MINIMO, Medidas};
@@ -331,7 +329,8 @@ fn visual_comun(setup: &Setup, pantalla: &Screen) -> Option<Visualid> {
     let sirve = formato.bits_per_pixel == 32 && setup.image_byte_order == ImageOrder::LSB_FIRST;
     let visuales = pantalla.allowed_depths.iter().filter(|p| p.depth == PROFUNDIDAD).flat_map(|p| &p.visuals);
     let mut buenos = visuales.filter(|v| {
-        v.class == VisualClass::TRUE_COLOR && (v.red_mask, v.green_mask, v.blue_mask) == (0xFF0000, 0xFF00, 0xFF)
+        v.class == VisualClass::TRUE_COLOR
+            && (v.red_mask, v.green_mask, v.blue_mask) == (0xFF0000, 0xFF00, 0xFF)
     });
     let primero = buenos.clone().next().filter(|_| sirve)?;
     Some(buenos.find(|v| v.visual_id == pantalla.root_visual).unwrap_or(primero).visual_id)
