@@ -34,6 +34,17 @@ mod sistema;
 #[cfg_attr(target_os = "linux", path = "linux/ventana.rs")]
 mod ventana;
 
+// Solo de Linux: en Windows lo resuelve el sistema.
+#[cfg(target_os = "linux")]
+#[path = "linux/escritorio.rs"]
+mod escritorio;
+#[cfg(target_os = "linux")]
+#[path = "linux/fuentes.rs"]
+mod fuentes;
+#[cfg(target_os = "linux")]
+#[path = "linux/letras.rs"]
+mod letras;
+
 /// Lo que hace el ejecutable según cómo lo abrieron.
 pub fn principal() {
     blindaje::activar();

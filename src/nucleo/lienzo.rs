@@ -291,6 +291,119 @@ impl Cobertura {
     }
 }
 
+/// Letra ya convertida en opacidades. `x` e `y` dicen cuánto se corre respecto de su origen.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Mancha {
+    pub x: i32,
+    pub y: i32,
+    pub ancho: u32,
+    pub alto: u32,
+    pub alfa: Box<[u8]>,
+}
+
+/// Dibujo a color con transparencia, como un emoji: `0xAARRGGBB` ya multiplicado por su opacidad.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Estampa {
+    pub x: i32,
+    pub y: i32,
+    pub ancho: u32,
+    pub alto: u32,
+    pub pixeles: Box<[u32]>,
+}
+
+/// Recorre el contorno de una letra, en píxeles y con la vertical hacia abajo, y lo convierte en mancha.
+#[derive(Default)]
+pub struct Pluma {
+    tramos: Vec<[(f32, f32); 2]>,
+    inicio: (f32, f32),
+    punto: (f32, f32),
+}
+
+impl Pluma {
+    /// Lo más que una curva puede apartarse de las rectas que la reemplazan, en píxeles.
+    const ERROR: f32 = 0.05;
+    /// Ninguna letra de la app se acerca a este tamaño: más grande es un archivo dañado.
+    const TOPE: f32 = 1024.0;
+
+    pub fn mover(&mut self, x: f32, y: f32) {
+        self.cerrar();
+        self.inicio = (x, y);
+        self.punto = (x, y);
+    }
+
+    pub fn linea(&mut self, x: f32, y: f32) {
+        self.tramos.push([self.punto, (x, y)]);
+        self.punto = (x, y);
+    }
+
+    pub fn curva2(&mut self, c: (f32, f32), fin: (f32, f32)) {
+        let p = self.punto;
+        let n = Self::pasos(0.25, p, c, fin);
+        for i in 1..=n {
+            let t = i as f32 / n as f32;
+            let u = 1.0 - t;
+            let (a, b, d) = (u * u, 2.0 * u * t, t * t);
+            self.linea(a * p.0 + b * c.0 + d * fin.0, a * p.1 + b * c.1 + d * fin.1);
+        }
+    }
+
+    pub fn curva3(&mut self, c1: (f32, f32), c2: (f32, f32), fin: (f32, f32)) {
+        let p = self.punto;
+        let n = Self::pasos(0.75, p, c1, c2).max(Self::pasos(0.75, c1, c2, fin));
+        for i in 1..=n {
+            let t = i as f32 / n as f32;
+            let u = 1.0 - t;
+            let (a, b, c, d) = (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t);
+            self.linea(
+                a * p.0 + b * c1.0 + c * c2.0 + d * fin.0,
+                a * p.1 + b * c1.1 + c * c2.1 + d * fin.1,
+            );
+        }
+    }
+
+    pub fn cerrar(&mut self) {
+        if self.punto != self.inicio {
+            self.linea(self.inicio.0, self.inicio.1);
+        }
+    }
+
+    /// Rectas que hacen falta según cuánto se dobla la curva.
+    fn pasos(factor: f32, a: (f32, f32), b: (f32, f32), c: (f32, f32)) -> usize {
+        let doblez = (a.0 - 2.0 * b.0 + c.0).hypot(a.1 - 2.0 * b.1 + c.1);
+        ((factor * doblez / Self::ERROR).sqrt().ceil() as usize).clamp(1, 32)
+    }
+
+    /// `None` si no encierra nada, como un espacio.
+    pub fn manchar(mut self) -> Option<Mancha> {
+        self.cerrar();
+        let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+        for &(x, y) in self.tramos.iter().flatten() {
+            if x.abs().max(y.abs()) > Self::TOPE || x.is_nan() || y.is_nan() {
+                return None;
+            }
+            (x0, y0) = (x0.min(x), y0.min(y));
+            (x1, y1) = (x1.max(x), y1.max(y));
+        }
+        if x0 >= x1 || y0 >= y1 {
+            return None;
+        }
+        let (x, y) = (x0.floor(), y0.floor());
+        let mut c = Cobertura::nueva((x1.ceil() - x) as usize, (y1.ceil() - y) as usize);
+        for [a, b] in &self.tramos {
+            c.borde((a.0 - x, a.1 - y), (b.0 - x, b.1 - y));
+        }
+        let mut alfa = Vec::with_capacity(c.ancho * c.alto);
+        for fila in c.area.chunks_exact(c.ancho + 2) {
+            let mut suma = 0.0;
+            alfa.extend(fila[..c.ancho].iter().map(|area| {
+                suma += area;
+                (suma.abs().min(1.0) * 255.0 + 0.5) as u8
+            }));
+        }
+        Some(Mancha { x: x as i32, y: y as i32, ancho: c.ancho as u32, alto: c.alto as u32, alfa: alfa.into() })
+    }
+}
+
 pub struct Lienzo<'a> {
     pixeles: &'a mut [Color],
     /// Zona de la ventana que representa este búfer.
@@ -385,6 +498,41 @@ impl<'a> Lienzo<'a> {
                     *p = mezclar(*p, color, alfa);
                 }
             }
+        }
+    }
+
+    /// Pone una letra de un color, con su origen en `(x, y)`.
+    pub fn mancha(&mut self, m: &Mancha, x: i32, y: i32, color: Color) {
+        let r = Rect::nuevo(x + m.x, y + m.y, m.ancho as i32, m.alto as i32);
+        self.calcar(r, &m.alfa, |p, alfa| match alfa {
+            0 => {}
+            255 => *p = color,
+            _ => *p = mezclar(*p, color, alfa as u32),
+        });
+    }
+
+    /// Pone un dibujo a color, con su origen en `(x, y)`.
+    pub fn estampa(&mut self, e: &Estampa, x: i32, y: i32) {
+        let r = Rect::nuevo(x + e.x, y + e.y, e.ancho as i32, e.alto as i32);
+        self.calcar(r, &e.pixeles, |p, encima| {
+            let alfa = encima >> 24;
+            let inverso = 256 - (alfa + (alfa >> 7));
+            let rb = (*p & 0xFF00FF) * inverso >> 8 & 0xFF00FF;
+            let g = (*p & 0x00FF00) * inverso >> 8 & 0x00FF00;
+            *p = (rb | g) + (encima & 0xFFFFFF);
+        });
+    }
+
+    /// Aplica cada punto de `origen`, que llena `r`, sobre el píxel que le toca.
+    fn calcar<T: Copy>(&mut self, r: Rect, origen: &[T], poner: impl Fn(&mut Color, T)) {
+        let v = r.cruce(&self.recorte);
+        if v.vacio() || origen.len() < (r.an * r.al) as usize {
+            return;
+        }
+        for py in v.y..v.abajo() {
+            let inicio = ((py - r.y) * r.an + (v.x - r.x)) as usize;
+            let destino = self.fila(py, v.x, v.an);
+            destino.iter_mut().zip(&origen[inicio..]).for_each(|(p, o)| poner(p, *o));
         }
     }
 
@@ -543,6 +691,110 @@ mod pruebas {
             l.figura(&Trazo::nuevo().circulo(0.0, 0.0, 40.0), 0.0, 0.0, 1.0, BLANCO);
         });
         assert_eq!(p.iter().filter(|c| **c != 0).count(), 25);
+    }
+
+    #[test]
+    fn la_pluma_mancha_lo_que_encierra() {
+        // Un cuadro de 10 con un hueco de 4 trazado al revés, corrido un cuarto de punto.
+        let mut pluma = Pluma::default();
+        for (lado, desde, vuelta) in [(10.0, 0.25, false), (4.0, 3.25, true)] {
+            let mut esquinas =
+                [(desde, desde), (desde + lado, desde), (desde + lado, desde + lado), (desde, desde + lado)];
+            if vuelta {
+                esquinas.reverse();
+            }
+            pluma.mover(esquinas[0].0, esquinas[0].1);
+            for e in &esquinas[1..] {
+                pluma.linea(e.0, e.1);
+            }
+            pluma.cerrar();
+        }
+        let m = pluma.manchar().unwrap();
+        assert_eq!((m.x, m.y, m.ancho, m.alto), (0, 0, 11, 11));
+        let total: f32 = m.alfa.iter().map(|a| *a as f32 / 255.0).sum();
+        assert!((total - 84.0).abs() < 0.3, "{total}");
+        assert_eq!(m.alfa[5 * 11 + 5], 0, "el centro está hueco");
+        assert_eq!(m.alfa[2 * 11 + 5], 255);
+        assert_eq!(m.alfa[2 * 11], 191, "tres cuartos de punto");
+    }
+
+    #[test]
+    fn la_pluma_sigue_las_curvas() {
+        // Un disco de radio 10 hecho con cuatro curvas de cada tipo, con el centro en negativo.
+        let k = 0.552_284_8 * 10.0;
+        let mut cubica = Pluma::default();
+        cubica.mover(0.0, -20.0);
+        cubica.curva3((k, -20.0), (10.0, -10.0 - k), (10.0, -10.0));
+        cubica.curva3((10.0, -10.0 + k), (k, 0.0), (0.0, 0.0));
+        cubica.curva3((-k, 0.0), (-10.0, -10.0 + k), (-10.0, -10.0));
+        cubica.curva3((-10.0, -10.0 - k), (-k, -20.0), (0.0, -20.0));
+        cubica.cerrar();
+        let m = cubica.manchar().unwrap();
+        assert_eq!((m.x, m.y, m.ancho, m.alto), (-10, -20, 20, 20));
+        let total: f32 = m.alfa.iter().map(|a| *a as f32 / 255.0).sum();
+        assert!((total - 314.2).abs() < 2.0, "{total}");
+
+        // Una parábola de base 12 y altura 6 encierra dos tercios de su caja.
+        let mut cuadrada = Pluma::default();
+        cuadrada.mover(0.0, 6.0);
+        cuadrada.curva2((6.0, -6.0), (12.0, 6.0));
+        cuadrada.cerrar();
+        let m = cuadrada.manchar().unwrap();
+        assert_eq!((m.x, m.y, m.ancho, m.alto), (0, 0, 12, 6));
+        let total: f32 = m.alfa.iter().map(|a| *a as f32 / 255.0).sum();
+        assert!((total - 48.0).abs() < 0.5, "{total}");
+    }
+
+    #[test]
+    fn la_pluma_no_mancha_lo_que_no_tiene_area() {
+        assert!(Pluma::default().manchar().is_none());
+        let mut raya = Pluma::default();
+        raya.mover(1.0, 1.0);
+        raya.linea(9.0, 1.0);
+        raya.cerrar();
+        assert!(raya.manchar().is_none());
+        // Una letra dañada no puede pedir memoria sin límite.
+        for lejos in [1.0e9, f32::NAN, f32::INFINITY] {
+            let mut enorme = Pluma::default();
+            enorme.mover(0.0, 0.0);
+            enorme.linea(lejos, 0.0);
+            enorme.linea(lejos, lejos);
+            enorme.cerrar();
+            assert!(enorme.manchar().is_none(), "{lejos}");
+        }
+    }
+
+    #[test]
+    fn las_manchas_se_ponen_con_su_color_y_respetan_el_recorte() {
+        let m = Mancha { x: -1, y: 2, ancho: 3, alto: 2, alfa: Box::new([255, 0, 128, 255, 255, 255]) };
+        let p = pintar(8, 8, |l| l.mancha(&m, 3, 1, 0xF2C879));
+        assert_eq!((p[3 * 8 + 2], p[3 * 8 + 3]), (0xF2C879, 0));
+        assert_eq!(p[3 * 8 + 4], mezclar(0, 0xF2C879, 128));
+        assert_eq!(p.iter().filter(|c| **c != 0).count(), 5);
+        let p = pintar(8, 8, |l| {
+            l.recortar(Rect::nuevo(3, 4, 1, 4));
+            l.mancha(&m, 3, 1, BLANCO);
+        });
+        assert_eq!(p.iter().filter(|c| **c != 0).count(), 1);
+        assert_eq!(p[4 * 8 + 3], BLANCO);
+        // Asomada por cada borde de la ventana, o entera fuera.
+        for (x, y) in [(0, -3), (7, 5), (100, 0), (0, -100)] {
+            pintar(8, 8, |l| l.mancha(&m, x, y, BLANCO));
+        }
+    }
+
+    #[test]
+    fn las_estampas_llevan_su_propia_transparencia() {
+        // Opaco, medio transparente (ya multiplicado) y transparente.
+        let e = Estampa { x: 0, y: 0, ancho: 3, alto: 1, pixeles: Box::new([0xFF102030, 0x80400000, 0]) };
+        let p = pintar(4, 2, |l| {
+            l.rellenar(Rect::nuevo(0, 0, 4, 2), 0x808080);
+            l.estampa(&e, 0, 1);
+        });
+        assert_eq!(p[..4], [0x808080; 4]);
+        assert_eq!(p[4], 0x102030);
+        assert_eq!(p[5], 0x7F3F3F, "la mitad del fondo más el rojo");
+        assert_eq!(p[6..], [0x808080; 2]);
     }
 
     #[test]
