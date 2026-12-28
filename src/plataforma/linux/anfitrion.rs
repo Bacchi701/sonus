@@ -29,6 +29,9 @@ const ESTANTE_MAXIMO: u64 = 8 * 1024 * 1024;
 const AJUSTES_MAXIMO: u64 = 256 * 1024;
 /// Si el motor pasa de su parte aunque ya se recuperó lo que no usaba, no sirve pedirlo a cada rato.
 const ENTRE_RECUPERACIONES: Duration = Duration::from_secs(600);
+/// Sin ventana, cuánto tiene que pasar sin que ocurra nada para soltar lo que se usó en lo último que ocurrió. Alcanza
+/// para que termine antes `memoria::recuperar`, que también usa memoria.
+const CALMA_MS: u64 = 8000;
 
 struct Anfitrion {
     app: App,
@@ -325,20 +328,28 @@ impl Anfitrion {
     // ---- Espera ------------------------------------------------------------------------------
 
     fn correr(&mut self, avisos: libc::pollfd, senales: libc::pollfd) {
+        let mut calma = self.proxima_calma(reloj());
         while !self.terminada {
             let ahora = reloj();
             let de_la_app = self.app.proximo(ahora).map(|ms| ahora.mono + ms);
             let de_la_ventana = self.ventana.as_ref().and_then(|v| v.plazo(ahora.mono));
-            let plazo = [de_la_app, de_la_ventana].into_iter().flatten().min();
+            let en_calma = calma.take_if(|p| *p <= ahora.mono).is_some();
+            let plazo = [de_la_app, de_la_ventana, calma].into_iter().flatten().min();
             let mut oidos = vec![avisos, senales];
             let unica = agregar(&mut oidos, self.unica.oido());
             let testigo = agregar(&mut oidos, self.testigo.as_ref().map(Testigo::oido));
             let enlace = agregar(&mut oidos, self.enlace.oidos());
             let ventana = agregar(&mut oidos, self.ventana.iter().flat_map(Ventana::oidos));
+            if en_calma {
+                // Justo antes de dormir, para no traer de nuevo lo que acaba de soltar.
+                memoria::adelgazar();
+            }
             esperar(&mut oidos, plazo.map(|p| p.saturating_sub(ahora.mono)));
 
             let ahora = reloj();
             let sono = |cuales: Range<usize>| oidos[cuales].iter().any(|o| o.revents != 0);
+            let vencio = |plazo: Option<u64>| plazo.is_some_and(|p| ahora.mono >= p);
+            let paso_algo = sono(0..oidos.len()) || vencio(de_la_app) || vencio(de_la_ventana);
             if sono(1..2) && leer_senales(senales.fd) {
                 self.despedirse(ahora);
                 break;
@@ -363,11 +374,10 @@ impl Anfitrion {
                     self.cumplir(encargo, ahora);
                 }
             }
-            if de_la_app.is_some_and(|p| ahora.mono >= p) {
+            if vencio(de_la_app) {
                 self.app.tic(ahora);
             }
-            let vencida = de_la_ventana.is_some_and(|p| ahora.mono >= p);
-            if (vencida || sono(ventana))
+            if (vencio(de_la_ventana) || sono(ventana))
                 && let Some(v) = &mut self.ventana
             {
                 match v.atender(&mut self.app, ahora) {
@@ -386,7 +396,15 @@ impl Anfitrion {
             if !self.terminada {
                 self.atender();
             }
+            if paso_algo {
+                calma = self.proxima_calma(ahora);
+            }
         }
+    }
+
+    /// Cuándo soltar lo que se usó hasta ahora, si no ocurre nada más. Con la ventana abierta lo decide la app.
+    fn proxima_calma(&self, ahora: Reloj) -> Option<u64> {
+        self.ventana.is_none().then_some(ahora.mono + CALMA_MS)
     }
 }
 
@@ -468,9 +486,7 @@ pub fn correr(en_bandeja: bool, novedad: Option<&str>) {
         bandeja_atrasada: false,
         terminada: false,
     };
-    if en_bandeja {
-        memoria::adelgazar();
-    } else {
+    if !en_bandeja {
         if let Err(motivo) = a.abrir_ventana(permiso.as_deref()) {
             archivos::anotar(motivo);
             eprintln!("Sonus: {motivo}");

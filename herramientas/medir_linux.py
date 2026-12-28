@@ -476,6 +476,7 @@ def recorrido():
     asentar(30)
     medir("2. en la bandeja, con música", 10, app=6, total=66)
     comprobar(control("motor")["estado"] == "playing", "la música sigue con la ventana cerrada")
+    en_calma()
     if A.pausa:
         control("orden?command=pause")
         inicio = time.time()
@@ -492,6 +493,20 @@ def recorrido():
         m = control("motor")
         comprobar(m["estado"] == "playing" and m["posicion"] > 20_000, f"retoma donde iba ({m['posicion']} ms)")
     cerrar()
+
+
+def en_calma():
+    """En la bandeja, atender algo trae a la RAM partes del programa. Cuando ya no pasa nada más, la app las suelta."""
+    for _ in range(2):
+        tecla_multimedia()
+        time.sleep(1.5)
+    ocupada = ahora = memoria(APP.pid)["pss"]
+    inicio = time.time()
+    while ahora > 2 and time.time() - inicio < 15:
+        time.sleep(0.5)
+        ahora = memoria(APP.pid)["pss"]
+    demora = f"a los {time.time() - inicio:.0f} s de usar el teclado"
+    comprobar(ahora <= 2, f"en la bandeja, {demora} baja de {ocupada:.1f} a {ahora:.1f} MB")
 
 
 def con_el_sistema():
