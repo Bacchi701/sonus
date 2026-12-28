@@ -57,6 +57,7 @@ use wayland_server::protocol::wl_surface::{self, WlSurface};
 use wayland_server::{Client, DataInit, Dispatch, Display, DisplayHandle, GlobalDispatch, New, Resource};
 
 use super::*;
+use crate::plataforma::superficie::DONDE_SEA;
 use crate::plataforma::teclado::{Modos, Simbolo};
 
 // ---- El escritorio de mentira --------------------------------------------------------------------
@@ -607,7 +608,8 @@ fn vuelve_a_abrir_como_estaba() {
             Suceso::Tamano(Medidas { an: 1920, al: 1000, escala: 1.0 })
         ]
     );
-    assert_eq!(p.w.lugar(), Marco { x: 0, y: 0, an: 1100, al: 640, maximizada: true });
+    // Wayland no dice dónde quedó: se recuerda lo último que se supo en una sesión de X11.
+    assert_eq!(p.w.lugar(), Marco { x: 5, y: 6, an: 1100, al: 640, maximizada: true });
     p.haz(|e| e.proponer(0, 0, &[State::Activated]));
     assert_eq!(
         p.sucesos(),
@@ -615,11 +617,11 @@ fn vuelve_a_abrir_como_estaba() {
     );
     p.haz(|e| e.proponer(900, 600, &[State::Activated]));
     p.sucesos();
-    assert_eq!(p.w.lugar(), Marco { x: 0, y: 0, an: 900, al: 600, maximizada: false });
+    assert_eq!(p.w.lugar(), Marco { x: 5, y: 6, an: 900, al: 600, maximizada: false });
     // Pegada a un lado no es su tamaño propio.
     p.haz(|e| e.proponer(700, 1000, &[State::TiledLeft]));
     p.sucesos();
-    assert_eq!(p.w.lugar(), Marco { x: 0, y: 0, an: 900, al: 600, maximizada: false });
+    assert_eq!(p.w.lugar(), Marco { x: 5, y: 6, an: 900, al: 600, maximizada: false });
 }
 
 #[test]
@@ -627,7 +629,7 @@ fn donde_el_escritorio_no_pone_barra_deja_lugar_para_la_propia() {
     let mut p = Prueba::nueva(Opciones { decora: false, ..PLASMA });
     assert!(p.w.estado().marco_propio);
     assert_eq!((p.w.medidas().an, p.w.medidas().al), (980, 700 + marco::ALTO));
-    assert_eq!(p.w.lugar(), Marco { x: 0, y: 0, an: 980, al: 700, maximizada: false });
+    assert_eq!(p.w.lugar(), Marco { x: DONDE_SEA, y: DONDE_SEA, an: 980, al: 700, maximizada: false });
     p.haz(|e| e.proponer(900, 600 + marco::ALTO, &[]));
     p.sucesos();
     assert_eq!((p.w.lugar().an, p.w.lugar().al), (900, 600));

@@ -13,8 +13,8 @@ pub const RUTA_ICONO: &str = "/StatusNotifierItem";
 pub const RUTA_MENU: &str = "/MenuBar";
 const ICONO: &str = "org.kde.StatusNotifierItem";
 const MENU: &str = "com.canonical.dbusmenu";
-/// Tamaños en que se manda dibujado, por si el escritorio no encuentra el instalado.
-const LADOS: [i32; 3] = [22, 32, 48];
+/// Tamaños en que se manda dibujado. Son los que usan los paneles, a escala normal y al doble.
+const LADOS: [i32; 5] = [16, 22, 32, 48, 64];
 
 pub struct Bandeja {
     leyenda: String,
@@ -170,7 +170,8 @@ impl Bandeja {
                     ("Title", NOMBRE.into()),
                     ("Status", "Active".into()),
                     ("WindowId", Valor::I32(0)),
-                    ("IconName", ID.into()),
+                    // Con el nombre del instalado, algunos no mirarían el dibujo aunque no lo encuentren.
+                    ("IconName", "".into()),
                     ("IconPixmap", Valor::Lista("(iiay)".into(), LADOS.map(dibujo).into())),
                     ("IconThemePath", "".into()),
                     ("OverlayIconName", "".into()),
@@ -258,10 +259,13 @@ mod pruebas {
     }
 
     #[test]
-    fn el_icono_va_dibujado_por_si_no_esta_instalado() {
+    fn el_icono_va_dibujado_y_sin_nombre() {
+        // La bandeja de Ubuntu, si le dan un nombre, no mira el dibujo aunque el nombre no esté en ninguna parte.
+        assert_eq!(propiedad(&mut bandeja(true), "IconName"), "".into());
         let Valor::Lista(_, dibujos) = propiedad(&mut bandeja(true), "IconPixmap") else { panic!() };
-        assert_eq!(dibujos.len(), LADOS.len());
-        let Valor::Grupo(partes) = &dibujos[0] else { panic!() };
+        let lado = |d: &Valor| if let Valor::Grupo(p) = d { p[0].clone() } else { panic!() };
+        assert_eq!(dibujos.iter().map(lado).collect::<Vec<_>>(), LADOS.map(Valor::I32));
+        let Valor::Grupo(partes) = &dibujos[1] else { panic!() };
         let [Valor::I32(22), Valor::I32(22), Valor::Bytes(b)] = &partes[..] else { panic!("{partes:?}") };
         assert_eq!(b.len(), 22 * 22 * 4);
         let pixel = |x: usize, y: usize| &b[(y * 22 + x) * 4..][..4];

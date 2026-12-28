@@ -172,7 +172,7 @@ esperar_carpeta() { for _ in $(seq 50); do pgrep -x soloist > /dev/null || retur
 grandes=/sys/kernel/mm/transparent_hugepage/enabled
 cat $grandes; echo always | sudo tee $grandes
 esperar_carpeta
-arrancar "$raiz/grandes.txt"; sleep 15; memoria 'Con páginas grandes'; kill $motor; wait $motor
+arrancar "$raiz/grandes.txt"; sleep 15; memoria 'Con páginas grandes'; kill $motor || cat "$raiz/grandes.txt"; wait $motor
 esperar_carpeta
 antes=(python3 -c 'import ctypes, os, sys; ctypes.CDLL(None).prctl(41, 1, 0, 0, 0); os.execv(sys.argv[1], sys.argv[1:])')
 arrancar "$raiz/chicas.txt"; sleep 15; memoria 'Con el permiso apagado para Soloist'; kill $motor; wait $motor

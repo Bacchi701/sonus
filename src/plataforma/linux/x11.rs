@@ -22,10 +22,12 @@ use x11rb::{NONE, atom_manager};
 
 use super::cursores;
 use super::sistema::{ID, reloj};
-use super::superficie::{Borde, Boton, Cursor, Estado, Pedido, Pintor, Suceso, Superficie, TITULO, oido};
+use super::superficie::{
+    Borde, Boton, Cursor, Estado, MARCO_INICIAL, Pedido, Pintor, Suceso, Superficie, TITULO, oido,
+};
 use super::teclado::{Modos, Teclado};
 use crate::nucleo::ajustes::Marco;
-use crate::nucleo::distribucion::{ALTO_INICIAL, ANCHO_INICIAL, Medidas};
+use crate::nucleo::distribucion::Medidas;
 use crate::nucleo::geometria::{Color, Rect};
 use crate::nucleo::iconos;
 
@@ -137,13 +139,7 @@ impl X11 {
         let recursos = new_from_default(&c)?;
         let escala = escala_de(&recursos).unwrap_or(1.0);
 
-        let marco = pedido.marco.unwrap_or(Marco {
-            x: i32::MAX,
-            y: i32::MAX,
-            an: ANCHO_INICIAL,
-            al: ALTO_INICIAL,
-            maximizada: false,
-        });
+        let marco = pedido.marco.unwrap_or(MARCO_INICIAL);
         let pixeles = |puntos: i32, tope: u16| ((puntos as f32 * escala).round() as i32).min(tope as i32);
         let an = pixeles(marco.an.max(pedido.minimo.0), pantalla.width_in_pixels);
         let al = pixeles(marco.al.max(pedido.minimo.1), pantalla.height_in_pixels);

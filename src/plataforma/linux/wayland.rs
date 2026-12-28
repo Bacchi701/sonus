@@ -53,11 +53,12 @@ use super::cursores;
 use super::marco;
 use super::sistema::{ID, reloj};
 use super::superficie::{
-    Borde, Boton, Cursor, Estado, PUNTOS_POR_PASO, Pedido, Pintor, Suceso, Superficie, TITULO, juntar, oido,
+    Borde, Boton, Cursor, Estado, MARCO_INICIAL, PUNTOS_POR_PASO, Pedido, Pintor, Suceso, Superficie, TITULO,
+    juntar, oido,
 };
 use super::teclado::Teclado;
 use crate::nucleo::ajustes::Marco;
-use crate::nucleo::distribucion::{ALTO_INICIAL, ANCHO_INICIAL, Medidas};
+use crate::nucleo::distribucion::Medidas;
 use crate::nucleo::geometria::{Color, Rect};
 
 /// Lo que se espera por la primera respuesta del escritorio, y por un permiso.
@@ -158,6 +159,8 @@ struct Nucleo {
     /// Se aceptó algo que el escritorio aplica recién con la próxima confirmación.
     por_confirmar: bool,
     puntos: (i32, i32),
+    /// Dónde la dejó la última sesión de X11, porque Wayland no dice en qué parte de la pantalla está.
+    donde: (i32, i32),
     /// Tamaño de la escena cuando no está maximizada, en puntos.
     flotante: (i32, i32),
     aumento: u32,
@@ -231,13 +234,7 @@ impl Wayland {
             f.get_fractional_scale(&superficie, &qh, ());
         }
 
-        let marco = pedido.marco.unwrap_or(Marco {
-            x: 0,
-            y: 0,
-            an: ANCHO_INICIAL,
-            al: ALTO_INICIAL,
-            maximizada: false,
-        });
+        let marco = pedido.marco.unwrap_or(MARCO_INICIAL);
         if marco.maximizada {
             cima.set_maximized();
         }
@@ -262,6 +259,7 @@ impl Wayland {
             configurada: false,
             por_confirmar: false,
             puntos: (0, 0),
+            donde: (marco.x, marco.y),
             flotante: (marco.an.max(pedido.minimo.0), marco.al.max(pedido.minimo.1)),
             aumento: SIN_AUMENTO,
             estado: Estado::default(),
@@ -486,9 +484,8 @@ impl Superficie for Wayland {
     }
 
     fn lugar(&self) -> Marco {
-        // Wayland no dice en qué parte de la pantalla está.
-        let (an, al) = self.n.flotante;
-        Marco { x: 0, y: 0, an, al, maximizada: self.n.estado.maximizada }
+        let ((x, y), (an, al)) = (self.n.donde, self.n.flotante);
+        Marco { x, y, an, al, maximizada: self.n.estado.maximizada }
     }
 }
 

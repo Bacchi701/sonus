@@ -9,6 +9,7 @@ use x11rb::protocol::xfixes::ConnectionExt as _;
 use x11rb::protocol::xtest::ConnectionExt as _;
 
 use super::*;
+use crate::nucleo::distribucion::{ALTO_INICIAL, ANCHO_INICIAL};
 use crate::plataforma::teclado::{Pulsacion, Simbolo};
 
 const ANCHO: i32 = 1280;

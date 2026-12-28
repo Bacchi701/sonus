@@ -6,10 +6,11 @@
 use std::io;
 use std::ops::Range;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::time::{Duration, Instant};
 
 use super::buzon::{self, Aviso};
 use super::enlace::{Encargo, Enlace};
-use super::motor::{self, Motor};
+use super::motor::{self, MAXIMO, Motor};
 use super::pantalla::Testigo;
 use super::red::Red;
 use super::sesion::{Credencial, Entrada};
@@ -26,6 +27,8 @@ use crate::nucleo::tema::{self, ModoTema, Tema};
 
 const ESTANTE_MAXIMO: u64 = 8 * 1024 * 1024;
 const AJUSTES_MAXIMO: u64 = 256 * 1024;
+/// Si el motor pasa de su parte aunque ya se recuperó lo que no usaba, no sirve pedirlo a cada rato.
+const ENTRE_RECUPERACIONES: Duration = Duration::from_secs(600);
 
 struct Anfitrion {
     app: App,
@@ -40,6 +43,8 @@ struct Anfitrion {
     enlace: Enlace,
     /// Avisa cuando la sesión termina.
     testigo: Option<Testigo>,
+    /// Última vez que se recuperó memoria del motor por pasar de su parte.
+    recuperada: Option<Instant>,
     /// Si el escritorio prefiere lo oscuro.
     oscuro: bool,
     /// Lo que muestra la bandeja ya no es lo que pasa en la app.
@@ -141,10 +146,21 @@ impl Anfitrion {
             Efecto::TeclasMultimedia(si) => self.enlace.poner_controles(si),
             Efecto::Medir => {
                 let app = memoria::propia().privada;
-                let motor = memoria::de_procesos(&self.motor.procesos()).privada;
+                let procesos = self.motor.procesos();
+                let motor = memoria::de_procesos(&procesos).privada;
+                if motor > MAXIMO as u64 && self.recuperada.is_none_or(|t| t.elapsed() > ENTRE_RECUPERACIONES)
+                {
+                    self.recuperada = Some(Instant::now());
+                    memoria::recuperar(procesos);
+                }
                 self.app.medida(app, motor, reloj());
             }
-            Efecto::Adelgazar { .. } => memoria::adelgazar(),
+            Efecto::Adelgazar { motor } => {
+                if motor {
+                    memoria::recuperar(self.motor.procesos());
+                }
+                memoria::adelgazar();
+            }
             Efecto::Bandeja => {
                 self.bandeja_atrasada = true;
                 self.poner_titulo();
@@ -445,6 +461,7 @@ pub fn correr(en_bandeja: bool, novedad: Option<&str>) {
         unica,
         enlace,
         testigo: Testigo::nuevo(),
+        recuperada: None,
         oscuro: escritorio::oscuro().unwrap_or(false),
         bandeja_atrasada: false,
         terminada: false,

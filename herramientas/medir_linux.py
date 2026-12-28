@@ -256,9 +256,9 @@ def motores():
     return lista
 
 
-def cerrar():
+def cerrar(exe=None):
     """Pide salir del todo, como desde el menú de la aplicación."""
-    correr(A.app, "--salir", entorno=ENTORNO)
+    correr(exe or A.app, "--salir", entorno=ENTORNO)
     inicio = time.time()
     codigo = APP.wait(15)
     while motores() and time.time() - inicio < 5:
@@ -701,6 +701,21 @@ def orden_del_asistente():
     return None
 
 
+def abrir_en_su_grupo(programa):
+    """Como abren los programas Plasma y GNOME: cada uno en un grupo de procesos propio, dentro de la sesión."""
+    global APP
+    sesion = f"/run/user/{os.getuid()}"
+    if not Path(sesion, "bus").exists():
+        sudo("loginctl", "enable-linger", os.getuid())
+        esperar(lambda: Path(sesion, "bus").exists(), 20, "la sesión de systemd")
+    grupo = ("systemd-run", "--user", "--scope", "--quiet", "--collect")
+    escritorio = [f"{c}={ENTORNO[c]}" for c in ("XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS")]
+    de_la_sesion = {"XDG_RUNTIME_DIR": sesion, "DBUS_SESSION_BUS_ADDRESS": f"unix:path={sesion}/bus"}
+    APP = lanzar(*grupo, "env", *escritorio, programa, entorno=ENTORNO | de_la_sesion)
+    esperar(ventana, 15, "la ventana")
+    time.sleep(0.6)
+
+
 def probar_paso(cortafuegos, consola):
     esperar(lambda: puerto_del_motor(), 20, "el puerto del motor")
     comprobar(saluda() is None, f"{cortafuegos} no deja entrar al celular (lo busca: {lo_encuentra()})")
@@ -728,7 +743,7 @@ def de_verdad():
     descargada = Path(ENTORNO["HOME"]) / "Sonus"
     shutil.copy(A.publicada, descargada)
     otra_red()
-    abrir(exe=descargada)
+    abrir_en_su_grupo(descargada)
     comprobar(exe() == lugares()["programa"], f"la que se publica se instala ({exe()})")
     time.sleep(1)
     foto("23-instalar")
@@ -768,6 +783,16 @@ def de_verdad():
     time.sleep(4)
     comprobar(abierto and "4321" not in sudo("firewall-cmd", "--list-ports"), "firewalld cierra solo lo que se abre por un rato")
     sudo("systemctl", "stop", "firewalld")
+
+    cerrar(lugares()["programa"])
+    abrir_en_su_grupo(lugares()["programa"])
+    print(Path(f"/proc/{APP.pid}/cgroup").read_text().strip(), flush=True)
+    esperar(lambda: len(motores()) >= 2, 30, "el motor otra vez")
+    medir("motor real, recién encendido")
+    # A los 8 segundos de abrir la ventana se mira por otros 5 qué está usando, y se devuelve lo demás.
+    time.sleep(10)
+    queda = medir("motor real, después de devolver lo que no usa")["motor"]
+    comprobar(queda < 12 and saluda() == "Sonus", f"el motor devuelve la memoria que no usa ({queda} MB) y sigue atendiendo")
 
     registro = datos / "soloist/motor.log"
     print("--- registro del motor\n" + registro.read_text(errors="replace")[:3000], flush=True)

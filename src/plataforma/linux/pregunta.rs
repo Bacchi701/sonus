@@ -2,7 +2,7 @@
 //! cada escritorio trae un programa distinto para eso, o ninguno.
 
 use super::dibujo::Taller;
-use super::superficie::{self, Boton, Cursor, Pedido, Suceso, Superficie, esperar};
+use super::superficie::{self, Boton, Cursor, DONDE_SEA, Pedido, Suceso, Superficie, esperar};
 use super::teclado::Simbolo;
 use super::{escritorio, sistema};
 use crate::nucleo::ajustes::Marco;
@@ -21,8 +21,7 @@ pub fn preguntar(texto: &str, botones: &[&str]) -> Option<usize> {
     let m = Medidas { an: ANCHO, al: 0, escala: 1.0 };
     let alto = componer(&Taller::nuevo(m.escala)?, &m, &tema, texto, botones, 0, None).alto;
     let permiso = sistema::permiso_de_inicio();
-    // Como no estuvo antes en ninguna parte, sale al centro.
-    let marco = Marco { x: i32::MAX, y: i32::MAX, an: ANCHO, al: alto, maximizada: false };
+    let marco = Marco { x: DONDE_SEA, y: DONDE_SEA, an: ANCHO, al: alto, maximizada: false };
     let pedido = Pedido { marco: Some(marco), minimo: (ANCHO, alto), permiso: permiso.as_deref() };
     Some(Pregunta::nueva(superficie::abrir(&pedido)?, texto, botones, tema)?.esperar())
 }

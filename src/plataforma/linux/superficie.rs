@@ -10,8 +10,15 @@ use super::teclado::{Modos, Pulsacion};
 use super::wayland::Wayland;
 use super::x11::X11;
 use crate::nucleo::ajustes::Marco;
-use crate::nucleo::distribucion::{ALTO_MINIMO, ANCHO_MINIMO, Medidas};
+use crate::nucleo::distribucion::{ALTO_INICIAL, ALTO_MINIMO, ANCHO_INICIAL, ANCHO_MINIMO, Medidas};
 use crate::nucleo::geometria::{Color, Rect};
+
+/// En un marco, el lugar que no se sabe. La ventana queda al medio.
+pub const DONDE_SEA: i32 = i32::MAX;
+
+/// Cómo se abre la primera vez.
+pub const MARCO_INICIAL: Marco =
+    Marco { x: DONDE_SEA, y: DONDE_SEA, an: ANCHO_INICIAL, al: ALTO_INICIAL, maximizada: false };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Boton {

@@ -5,6 +5,16 @@
 
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader};
+use std::os::fd::AsRawFd;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
+use std::time::Duration;
+
+/// Cuánto se mira qué usan los programas antes de decidir qué les sobra.
+const VISTAZO: Duration = Duration::from_secs(5);
+/// Por menos que esto no vale la pena molestar.
+const SOBRANTE_MINIMO: u64 = 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Medida {
@@ -24,16 +34,18 @@ impl std::ops::AddAssign for Medida {
     }
 }
 
+/// Un renglón de `/proc/<id>/smaps_rollup`, en bytes.
+fn renglon(texto: &str, clave: &str) -> Option<u64> {
+    let linea = texto.lines().find_map(|l| l.strip_prefix(clave)?.strip_prefix(':'))?;
+    Some(linea.trim().strip_suffix("kB")?.trim().parse::<u64>().ok()? * 1024)
+}
+
 /// Entiende `/proc/<id>/smaps_rollup`.
 fn leer(texto: &str) -> Option<Medida> {
-    let valor = |clave: &str| {
-        let linea = texto.lines().find_map(|l| l.strip_prefix(clave)?.strip_prefix(':'))?;
-        Some(linea.trim().strip_suffix("kB")?.trim().parse::<u64>().ok()? * 1024)
-    };
     Some(Medida {
-        privada: valor("Pss")?,
-        total: valor("Rss")?,
-        reservada: valor("Anonymous")? + valor("Swap").unwrap_or(0),
+        privada: renglon(texto, "Pss")?,
+        total: renglon(texto, "Rss")?,
+        reservada: renglon(texto, "Anonymous")? + renglon(texto, "Swap").unwrap_or(0),
     })
 }
 
@@ -97,8 +109,98 @@ fn iguales_al_disco(lineas: impl Iterator<Item = String>) -> Vec<(usize, usize)>
     lista
 }
 
+// ---- La memoria del motor ---------------------------------------------------------------------
+//
+// Un programa no puede soltar memoria de otro. Pero el escritorio pone cada programa que abre en un grupo (un cgroup),
+// con todo lo que ese programa lance, y a la persona dueña del grupo el núcleo le acepta que recupere su memoria.
+
+/// Hace que el sistema recupere lo que el motor y la app tienen en la RAM sin usarlo. Es sobre todo el programa del
+/// motor, que se carga casi entero al partir y después usa solo una parte. Lo que haga falta vuelve a leerse del disco.
+pub fn recuperar(motor: Vec<u32>) {
+    static MIRANDO: AtomicBool = AtomicBool::new(false);
+    if motor.is_empty() || MIRANDO.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    let tarea = move || {
+        let procesos: Vec<_> = motor.into_iter().chain([std::process::id()]).collect();
+        if let Some(grupo) = grupo() {
+            recuperar_en(&grupo, &procesos, VISTAZO);
+        }
+        MIRANDO.store(false, Ordering::Relaxed);
+    };
+    if thread::Builder::new().name("memoria".into()).stack_size(64 * 1024).spawn(tarea).is_err() {
+        MIRANDO.store(false, Ordering::Relaxed);
+    }
+}
+
+fn recuperar_en(grupo: &Path, procesos: &[u32], vistazo: Duration) {
+    procesos.iter().for_each(|id| empezar_a_mirar(*id));
+    thread::sleep(vistazo);
+    let usado = procesos.iter().filter_map(|id| usada(*id)).sum();
+    let estado = fs::read_to_string(grupo.join("memory.stat")).unwrap_or_default();
+    if let Some(cuanto) = sobrante(&estado, usado).filter(|_| esta_solo(grupo, procesos)) {
+        // El cero es para que solo suelte copias de lo que está en el disco: nada va a dar al intercambio. Los núcleos
+        // anteriores al 6.9 no lo entienden, y ahí todo queda como estaba.
+        let _ = fs::write(grupo.join("memory.reclaim"), format!("{cuanto} swappiness=0"));
+    }
+}
+
+fn grupo() -> Option<PathBuf> {
+    carpeta_del_grupo(&fs::read_to_string("/proc/self/cgroup").ok()?)
+}
+
+/// Entiende `/proc/self/cgroup`. El renglón del cero es el del árbol común a todos los recursos.
+fn carpeta_del_grupo(texto: &str) -> Option<PathBuf> {
+    Some(Path::new("/sys/fs/cgroup").join(texto.lines().find_map(|l| l.strip_prefix("0::/"))?))
+}
+
+/// Si en el grupo no hay otros programas. Los habría, por ejemplo, si la app se abrió desde una consola.
+fn esta_solo(grupo: &Path, procesos: &[u32]) -> bool {
+    fs::read_to_string(grupo.join("cgroup.procs"))
+        .is_ok_and(|lista| lista.lines().all(|l| l.parse().is_ok_and(|id| procesos.contains(&id))))
+}
+
+/// Olvida qué partes de su memoria tocó un proceso, para saber cuáles toca desde ahora.
+fn empezar_a_mirar(id: u32) {
+    let _ = fs::write(format!("/proc/{id}/clear_refs"), "1");
+}
+
+/// Cuánta memoria tocó un proceso desde que se lo empezó a mirar.
+fn usada(id: u32) -> Option<u64> {
+    renglon(&fs::read_to_string(format!("/proc/{id}/smaps_rollup")).ok()?, "Referenced")
+}
+
+/// Cuánto se puede recuperar según `memory.stat`: lo leído del disco, menos todo lo que se está usando.
+fn sobrante(estado: &str, usado: u64) -> Option<u64> {
+    let valor = |clave: &str| {
+        estado.lines().find_map(|l| l.strip_prefix(clave)?.strip_prefix(' ')?.trim().parse::<u64>().ok())
+    };
+    // Las imágenes que se comparten con el escritorio cuentan como archivos, pero no están en el disco.
+    let del_disco = valor("file")?.saturating_sub(valor("shmem")?);
+    Some(del_disco.saturating_sub(usado)).filter(|n| *n >= SOBRANTE_MINIMO)
+}
+
+/// Suelta la copia que el sistema guarda en la RAM del programa del motor, si nadie lo está usando. Al leerse de nuevo
+/// se le cuenta a este grupo, que es la única manera de poder recuperarla después: lo que se leyó antes de abrir la app
+/// se le cuenta a otro.
+pub fn leer_de_nuevo(programa: &Path) {
+    if grupo().is_some_and(|g| esta_solo(&g, &[std::process::id()])) {
+        soltar_copia(programa);
+    }
+}
+
+fn soltar_copia(ruta: &Path) {
+    if let Ok(f) = File::open(ruta) {
+        unsafe { libc::posix_fadvise(f.as_raw_fd(), 0, 0, libc::POSIX_FADV_DONTNEED) };
+    }
+}
+
 #[cfg(test)]
 mod pruebas {
+    use std::io::Write;
+    use std::process::{Child, Command, Stdio};
+    use std::ptr;
+
     use super::*;
 
     #[test]
@@ -136,6 +238,117 @@ mod pruebas {
         let mapas = File::open("/proc/self/smaps").unwrap();
         assert!(!iguales_al_disco(BufReader::new(mapas).lines().map_while(Result::ok)).is_empty());
         assert!(antes > 0);
+    }
+
+    #[test]
+    fn encuentra_el_grupo_en_que_la_puso_el_escritorio() {
+        let propio = "/user.slice/user-1000.slice/user@1000.service/app.slice/app-sonus@4f.service";
+        let ruta = Path::new("/sys/fs/cgroup").join(&propio[1..]);
+        assert_eq!(carpeta_del_grupo(&format!("0::{propio}\n")), Some(ruta.clone()));
+        // Las distribuciones de antes tenían además un árbol por cada recurso.
+        assert_eq!(carpeta_del_grupo(&format!("9:memory:/otro\n0::{propio}\n")), Some(ruta));
+        assert_eq!(carpeta_del_grupo("9:memory:/otro\n"), None);
+    }
+
+    #[test]
+    fn solo_sobra_lo_que_esta_tambien_en_el_disco_y_nadie_toca() {
+        let mb = 1024 * 1024;
+        let estado = format!("anon {}\nfile {}\nshmem {}\nfile_mapped 5\n", 9 * mb, 24 * mb, 3 * mb);
+        assert_eq!(sobrante(&estado, 2 * mb), Some(19 * mb));
+        assert_eq!(sobrante(&estado, 21 * mb - 1), None, "por tan poco no vale la pena");
+        assert_eq!(sobrante(&estado, 30 * mb), None);
+        assert_eq!(sobrante("", 0), None);
+    }
+
+    /// Un programa que ya usó más de 4 MB y no los va a tocar más.
+    struct Dormido(Child);
+
+    impl Dormido {
+        fn nuevo() -> Self {
+            let guion = "x=$(head -c 4194304 /dev/zero | tr '\\0' x); echo ${#x}; read y";
+            let (entrada, salida) = (Stdio::piped(), Stdio::piped());
+            let mut otro =
+                Command::new("sh").args(["-c", guion]).stdin(entrada).stdout(salida).spawn().unwrap();
+            let mut linea = String::new();
+            BufReader::new(otro.stdout.take().unwrap()).read_line(&mut linea).unwrap();
+            assert_eq!(linea, "4194304\n");
+            Self(otro)
+        }
+
+        fn id(&self) -> u32 {
+            self.0.id()
+        }
+    }
+
+    impl Drop for Dormido {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    /// Lo que el grupo de mentira dice que leyó del disco.
+    const LEIDO: u64 = 1 << 32;
+
+    /// Un grupo de mentira, con los archivos que pone el sistema en uno de verdad.
+    fn grupo_de_mentira(nombre: &str, procesos: &[u32]) -> PathBuf {
+        let carpeta = std::env::temp_dir().join(format!("sonus-grupo-{nombre}-{}", std::process::id()));
+        fs::create_dir_all(&carpeta).unwrap();
+        let lista: String = procesos.iter().map(|id| format!("{id}\n")).collect();
+        fs::write(carpeta.join("cgroup.procs"), lista).unwrap();
+        fs::write(carpeta.join("memory.stat"), format!("file {LEIDO}\nshmem 0\n")).unwrap();
+        fs::write(carpeta.join("memory.reclaim"), "").unwrap();
+        carpeta
+    }
+
+    #[test]
+    fn le_pide_al_nucleo_lo_que_no_se_uso_en_un_rato() {
+        let otro = Dormido::nuevo();
+        let carpeta = grupo_de_mentira("propio", &[otro.id()]);
+        let antes = usada(otro.id()).unwrap();
+        recuperar_en(&carpeta, &[otro.id()], Duration::from_millis(20));
+        let pedido = fs::read_to_string(carpeta.join("memory.reclaim")).unwrap();
+        let cuanto = pedido.strip_suffix(" swappiness=0").and_then(|n| n.parse::<u64>().ok());
+        let usado = LEIDO - cuanto.unwrap_or_else(|| panic!("{pedido:?}"));
+        assert!(antes > 4 << 20 && usado < antes / 2, "{antes} {usado}");
+        fs::remove_dir_all(carpeta).unwrap();
+    }
+
+    #[test]
+    fn no_toca_un_grupo_donde_hay_otros_programas() {
+        let yo = std::process::id();
+        // Por ejemplo, si se abrió desde una consola.
+        let carpeta = grupo_de_mentira("ajeno", &[yo, 1]);
+        recuperar_en(&carpeta, &[yo], Duration::ZERO);
+        assert_eq!(fs::read_to_string(carpeta.join("memory.reclaim")).unwrap(), "");
+        fs::remove_dir_all(carpeta).unwrap();
+    }
+
+    #[test]
+    fn suelta_la_copia_que_el_sistema_guarda_de_un_archivo() {
+        // En la carpeta temporal no sirve: en muchas distribuciones vive en la RAM.
+        let ruta = Path::new("/var/tmp").join(format!("sonus-copia-{}", std::process::id()));
+        let mut f = File::create(&ruta).unwrap();
+        f.write_all(&vec![7; 4 << 20]).unwrap();
+        f.sync_all().unwrap();
+        assert!(en_la_ram(&ruta) > 1000);
+        soltar_copia(&ruta);
+        assert_eq!(en_la_ram(&ruta), 0);
+        fs::remove_file(ruta).unwrap();
+    }
+
+    /// Páginas de un archivo que están en la RAM, las use quien las use.
+    fn en_la_ram(ruta: &Path) -> usize {
+        let f = File::open(ruta).unwrap();
+        let largo = f.metadata().unwrap().len() as usize;
+        let mut paginas = vec![0_u8; largo.div_ceil(4096)];
+        unsafe {
+            let m = libc::mmap(ptr::null_mut(), largo, libc::PROT_READ, libc::MAP_SHARED, f.as_raw_fd(), 0);
+            assert_ne!(m, libc::MAP_FAILED);
+            assert_eq!(libc::mincore(m, largo, paginas.as_mut_ptr()), 0);
+            libc::munmap(m, largo);
+        }
+        paginas.iter().filter(|p| **p & 1 != 0).count()
     }
 
     #[test]
