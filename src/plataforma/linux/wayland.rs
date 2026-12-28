@@ -57,7 +57,7 @@ use super::superficie::{
 };
 use super::teclado::Teclado;
 use crate::nucleo::ajustes::Marco;
-use crate::nucleo::distribucion::{ALTO_INICIAL, ALTO_MINIMO, ANCHO_INICIAL, ANCHO_MINIMO, Medidas};
+use crate::nucleo::distribucion::{ALTO_INICIAL, ANCHO_INICIAL, Medidas};
 use crate::nucleo::geometria::{Color, Rect};
 
 /// Lo que se espera por la primera respuesta del escritorio, y por un permiso.
@@ -262,7 +262,7 @@ impl Wayland {
             configurada: false,
             por_confirmar: false,
             puntos: (0, 0),
-            flotante: (marco.an.max(ANCHO_MINIMO), marco.al.max(ALTO_MINIMO)),
+            flotante: (marco.an.max(pedido.minimo.0), marco.al.max(pedido.minimo.1)),
             aumento: SIN_AUMENTO,
             estado: Estado::default(),
             dicho: (Estado::default(), Medidas { an: 0, al: 0, escala: 1.0 }),

@@ -260,7 +260,7 @@ impl Ventana {
             let zona_de_escena = en_escena(zona);
             for parte in partes {
                 let visible = en_escena(*parte);
-                taller.pintar(pixeles, zona_de_escena, escena, visible);
+                taller.pintar(pixeles, zona_de_escena, &escena.trazadas, visible);
                 let mut lienzo = Lienzo::nuevo(pixeles, zona_de_escena);
                 if let Some(c) = campo.filter(|c| c.r.toca(&visible)) {
                     let letras = &taller.letras;
@@ -850,7 +850,7 @@ fn tecla_de(p: &Pulsacion) -> Option<Tecla> {
 }
 
 #[cfg(test)]
-mod pruebas {
+pub mod pruebas {
     use std::cell::RefCell;
     use std::io;
     use std::rc::Rc;
@@ -861,26 +861,26 @@ mod pruebas {
     use crate::nucleo::tema::{CLARO, OSCURO};
     use crate::plataforma::superficie::{Borde, Pintor};
 
-    const SIN_PINTAR: Color = 0x00FF00;
+    pub const SIN_PINTAR: Color = 0x00FF00;
 
     /// Un escritorio de mentira: entrega los sucesos que se le ponen y anota lo que se le pide.
     #[derive(Default)]
-    struct Escritorio {
-        llegan: Vec<Suceso>,
-        estado: Estado,
-        ocupada: bool,
-        roto: bool,
-        pixeles: Vec<Color>,
-        sucias: Vec<Rect>,
-        cursor: Cursor,
-        titulo: String,
-        copiado: String,
-        pedidos: Vec<&'static str>,
-        minimo: (i32, i32),
-        oscura: Option<bool>,
+    pub struct Escritorio {
+        pub llegan: Vec<Suceso>,
+        pub estado: Estado,
+        pub ocupada: bool,
+        pub roto: bool,
+        pub pixeles: Vec<Color>,
+        pub sucias: Vec<Rect>,
+        pub cursor: Cursor,
+        pub titulo: String,
+        pub copiado: String,
+        pub pedidos: Vec<&'static str>,
+        pub minimo: (i32, i32),
+        pub oscura: Option<bool>,
     }
 
-    struct Falsa(Rc<RefCell<Escritorio>>, Medidas);
+    pub struct Falsa(pub Rc<RefCell<Escritorio>>, pub Medidas);
 
     impl Superficie for Falsa {
         fn medidas(&self) -> Medidas {
@@ -893,7 +893,8 @@ mod pruebas {
             Vec::new()
         }
         fn plazo(&self) -> Option<u64> {
-            None
+            let e = self.0.borrow();
+            (e.roto || !e.llegan.is_empty()).then_some(0)
         }
         fn atender(&mut self, sucesos: &mut Vec<Suceso>) -> io::Result<()> {
             let mut e = self.0.borrow_mut();

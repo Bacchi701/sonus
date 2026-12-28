@@ -133,8 +133,8 @@ impl Bandeja {
 
     fn nodo(&self, id: i32, con_hijos: bool) -> Option<Valor> {
         let rasgos = Valor::ficha(self.rasgos(id)?);
-        let hijos = if id == 0 && con_hijos { 1..=self.opciones.len() as i32 } else { 1..=0 };
-        let hijos = hijos.filter_map(|i| self.nodo(i, false)).map(Valor::variante).collect();
+        let hijos = if id == 0 && con_hijos { self.opciones.len() as i32 } else { 0 };
+        let hijos = (1..=hijos).filter_map(|i| self.nodo(i, false)).map(Valor::variante).collect();
         Some(Valor::Grupo(vec![Valor::I32(id), rasgos, Valor::Lista("v".into(), hijos)]))
     }
 
@@ -326,7 +326,7 @@ mod pruebas {
     fn un_clic_abre_la_ventana_con_su_permiso() {
         let mut b = bandeja(true);
         let xy = || vec![Valor::I32(5), Valor::I32(6)];
-        llamar(&mut b, "ProvideXdgActivationToken", vec!["pase".into()]);
+        assert_eq!(llamar(&mut b, "ProvideXdgActivationToken", vec!["pase".into()]), (Ok(vec![]), None));
         assert_eq!(
             llamar(&mut b, "Activate", xy()),
             (Ok(vec![]), Some(Encargo::Mostrar(Some("pase".into()))))
@@ -344,7 +344,7 @@ mod pruebas {
         for id in [2, 0, 6, -1, i32::MIN] {
             assert_eq!(llamar(&mut b, "Event", clic(id)).1, None, "{id}");
         }
-        llamar(&mut b, "ProvideXdgActivationToken", vec!["pase".into()]);
+        assert_eq!(llamar(&mut b, "ProvideXdgActivationToken", vec!["pase".into()]), (Ok(vec![]), None));
         assert_eq!(llamar(&mut b, "Event", clic(1)).1, Some(Encargo::Mostrar(Some("pase".into()))));
         let abrir = vec![Valor::I32(0), "opened".into(), Valor::Variante(Box::new("".into())), Valor::U32(0)];
         assert_eq!(llamar(&mut b, "Event", abrir.clone()).1, None);

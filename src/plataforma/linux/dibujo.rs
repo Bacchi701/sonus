@@ -4,7 +4,6 @@ use super::letras::Letras;
 use crate::nucleo::escena::{Fuente, Medidor, Trazada};
 use crate::nucleo::geometria::{Color, Rect};
 use crate::nucleo::lienzo::Lienzo;
-use crate::nucleo::pantalla::Escena;
 
 /// Lo que hace falta para dibujar a una escala.
 pub struct Taller {
@@ -17,12 +16,12 @@ impl Taller {
         Some(Self { letras: Letras::nuevas(escala)? })
     }
 
-    /// Dibuja la parte `sucia` de la escena en `pixeles`, que representan la `zona` de la ventana.
-    pub fn pintar(&self, pixeles: &mut [Color], zona: Rect, escena: &Escena, sucia: Rect) {
+    /// Dibuja la parte `sucia` de una escena en `pixeles`, que representan la `zona` de la ventana.
+    pub fn pintar(&self, pixeles: &mut [Color], zona: Rect, trazadas: &[Trazada], sucia: Rect) {
         let sucia = sucia.cruce(&zona);
         let mut lienzo = Lienzo::nuevo(pixeles, zona);
         let mut recorte = zona;
-        for t in &escena.trazadas {
+        for t in trazadas {
             if let Trazada::Recorte(r) = t {
                 recorte = *r;
                 continue;
@@ -71,14 +70,14 @@ mod pruebas {
         let zona = Rect::nuevo(0, -30, m.an, m.al + 30);
         let nuevo = || vec![0x00FF00; (zona.an * zona.al) as usize];
         let mut entera = nuevo();
-        taller.pintar(&mut entera, zona, &escena, Rect::nuevo(0, 0, m.an, m.al));
+        taller.pintar(&mut entera, zona, &escena.trazadas, Rect::nuevo(0, 0, m.an, m.al));
         assert!(entera[..30 * 720].iter().all(|p| *p == 0x00FF00));
         assert!(entera[30 * 720..].iter().all(|p| *p != 0x00FF00), "queda algo sin pintar");
 
         let mut partes = nuevo();
         for y in (0..m.al).rev().step_by(37) {
             for x in (0..m.an).step_by(101) {
-                taller.pintar(&mut partes, zona, &escena, Rect::nuevo(x, y - 36, 101, 37));
+                taller.pintar(&mut partes, zona, &escena.trazadas, Rect::nuevo(x, y - 36, 101, 37));
             }
         }
         assert!(entera == partes);

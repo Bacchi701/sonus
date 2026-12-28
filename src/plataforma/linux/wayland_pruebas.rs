@@ -254,7 +254,7 @@ macro_rules! ofrece {
 }
 
 macro_rules! atiende {
-    ($($tipo:ty, $dato:ty: |$e:ident, $objeto:ident, $datos:ident, $inicio:ident| {$($caso:pat => $cuerpo:expr),* $(,)?})*) => {$(
+    ($($tipo:ty, $dato:ty: |$e:ident, $objeto:ident, $datos:ident, $inicio:ident| {$($caso:pat $(if $si:expr)? => $cuerpo:expr),* $(,)?})*) => {$(
         impl Dispatch<$tipo, $dato> for Escritorio {
             fn request(
                 $e: &mut Self,
@@ -267,7 +267,7 @@ macro_rules! atiende {
             ) {
                 #[allow(unreachable_patterns)]
                 match pedido {
-                    $($caso => $cuerpo,)*
+                    $($caso $(if $si)? => $cuerpo,)*
                     _ => {}
                 }
             }
@@ -416,7 +416,7 @@ atiende! {
     }
     XdgActivationTokenV1, (): |e, ficha, _d, _inicio| {
         xdg_activation_token_v1::Request::SetSerial { serial, .. } => e.anotar(format!("permiso {serial}")),
-        xdg_activation_token_v1::Request::Commit => if e.o.da_permisos { ficha.done("abc-123".into()) },
+        xdg_activation_token_v1::Request::Commit if e.o.da_permisos => ficha.done("abc-123".into()),
     }
     OrgKdeKwinServerDecorationPaletteManager, (): |e, _o, _d, inicio| {
         org_kde_kwin_server_decoration_palette_manager::Request::Create { id, surface } => {

@@ -103,6 +103,17 @@ impl Trazo {
         self.linea(&puntos, grosor)
     }
 
+    /// Los contornos como la ruta de un SVG, agrandados y corridos hasta (x, y).
+    pub fn como_svg(&self, x: f32, y: f32, escala: f32) -> String {
+        let punto = |i: usize, p: &(f32, f32)| {
+            let orden = if i == 0 { 'M' } else { 'L' };
+            format!("{orden}{:.2} {:.2}", x + p.0 * escala, y + p.1 * escala)
+        };
+        let contorno =
+            |c: &Vec<(f32, f32)>| c.iter().enumerate().map(|(i, p)| punto(i, p)).collect::<String>();
+        self.contornos.iter().map(|c| contorno(c) + "Z").collect()
+    }
+
     /// Lee la ruta de un SVG. Solo entiende las órdenes que usan los iconos incluidos.
     pub fn svg(mut self, ruta: &str) -> Self {
         let mut n = Numeros { resto: ruta };
@@ -520,8 +531,8 @@ impl<'a> Lienzo<'a> {
         self.calcar(r, &e.pixeles, |p, encima| {
             let alfa = encima >> 24;
             let inverso = 256 - (alfa + (alfa >> 7));
-            let rb = (*p & 0xFF00FF) * inverso >> 8 & 0xFF00FF;
-            let g = (*p & 0x00FF00) * inverso >> 8 & 0x00FF00;
+            let rb = ((*p & 0xFF00FF) * inverso) >> 8 & 0xFF00FF;
+            let g = ((*p & 0x00FF00) * inverso) >> 8 & 0x00FF00;
             *p = (rb | g) + (encima & 0xFFFFFF);
         });
     }

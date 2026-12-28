@@ -7,8 +7,10 @@ use std::io;
 use std::os::fd::RawFd;
 
 use super::teclado::{Modos, Pulsacion};
+use super::wayland::Wayland;
+use super::x11::X11;
 use crate::nucleo::ajustes::Marco;
-use crate::nucleo::distribucion::Medidas;
+use crate::nucleo::distribucion::{ALTO_MINIMO, ANCHO_MINIMO, Medidas};
 use crate::nucleo::geometria::{Color, Rect};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -69,12 +71,20 @@ pub enum Suceso {
 }
 
 /// Cómo hay que abrirla.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy)]
 pub struct Pedido<'a> {
     /// Como quedó la última vez.
     pub marco: Option<Marco>,
+    /// Lo más chica que puede ser, en puntos.
+    pub minimo: (i32, i32),
     /// Lo entrega quien pidió abrirla, para que salga adelante de las demás.
     pub permiso: Option<&'a str>,
+}
+
+impl Default for Pedido<'_> {
+    fn default() -> Self {
+        Self { marco: None, minimo: (ANCHO_MINIMO, ALTO_MINIMO), permiso: None }
+    }
 }
 
 /// Con qué título parte, mientras no suena nada.
@@ -159,6 +169,33 @@ pub fn juntar(partes: &mut Vec<Rect>, r: Rect) {
 /// Descriptor para esperar lecturas, y escrituras si quedó algo por mandar.
 pub fn oido(fd: RawFd, escribir: bool) -> libc::pollfd {
     libc::pollfd { fd, events: libc::POLLIN | if escribir { libc::POLLOUT } else { 0 }, revents: 0 }
+}
+
+/// Primero Wayland. En una sesión de X11, o si falla, la ventana de siempre.
+pub fn abrir(pedido: &Pedido) -> Option<Box<dyn Superficie>> {
+    if let Some(w) = Wayland::abrir(pedido) {
+        return Some(Box::new(w));
+    }
+    Some(Box::new(X11::abrir(pedido)?))
+}
+
+/// Duerme hasta que uno de los oídos tenga algo o se cumpla el plazo, en milisegundos.
+pub fn esperar(oidos: &mut [libc::pollfd], plazo: Option<u64>) {
+    let ms = plazo.map_or(-1, |p| p.min(86_400_000) as i32);
+    // En los plazos largos Linux puede juntar este aviso con otros y ahorrar batería. Cero es lo de siempre.
+    let holgura = |ns: libc::c_ulong| unsafe { libc::prctl(libc::PR_SET_TIMERSLACK, ns, 0, 0, 0) };
+    let flexible = ms >= 500;
+    if flexible {
+        holgura((ms as libc::c_ulong * 50_000).min(1_000_000_000));
+    }
+    let n = unsafe { libc::poll(oidos.as_mut_ptr(), oidos.len() as libc::nfds_t, ms) };
+    if flexible {
+        holgura(0);
+    }
+    if n < 0 {
+        // Una señal la interrumpió: lo que tenga que decir llega por su propio oído.
+        oidos.iter_mut().for_each(|o| o.revents = 0);
+    }
 }
 
 #[cfg(test)]

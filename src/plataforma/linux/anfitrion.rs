@@ -14,11 +14,9 @@ use super::pantalla::Testigo;
 use super::red::Red;
 use super::sesion::{Credencial, Entrada};
 use super::sistema::{self, reloj};
-use super::superficie::{Pedido, Superficie, oido};
+use super::superficie::{self, Pedido, esperar, oido};
 use super::unica::{self, Recado, Unica};
 use super::ventana::{Ventana, Vida};
-use super::wayland::Wayland;
-use super::x11::X11;
 use super::{archivos, escritorio, memoria};
 use crate::nucleo::ajustes::Ajustes;
 use crate::nucleo::app::{App, Comando, Efecto, Sucio};
@@ -234,8 +232,8 @@ impl Anfitrion {
             v.traer(permiso);
             return Ok(());
         }
-        let pedido = Pedido { marco: self.app.ajustes.marco, permiso };
-        let superficie = abrir_superficie(&pedido)
+        let pedido = Pedido { marco: self.app.ajustes.marco, permiso, ..Pedido::default() };
+        let superficie = superficie::abrir(&pedido)
             .ok_or("no hay un escritorio donde abrir la ventana: ni Wayland ni X11")?;
         let v = Ventana::nueva(superficie, self.tema())
             .ok_or("no hay ninguna letra instalada con que escribir en la ventana")?;
@@ -383,33 +381,6 @@ fn agregar(oidos: &mut Vec<libc::pollfd>, mas: impl IntoIterator<Item = libc::po
     desde..oidos.len()
 }
 
-/// Primero Wayland. En una sesión de X11, o si falla, la ventana de siempre.
-fn abrir_superficie(pedido: &Pedido) -> Option<Box<dyn Superficie>> {
-    if let Some(w) = Wayland::abrir(pedido) {
-        return Some(Box::new(w));
-    }
-    Some(Box::new(X11::abrir(pedido)?))
-}
-
-/// Duerme hasta que uno de los oídos tenga algo o se cumpla el plazo, en milisegundos.
-fn esperar(oidos: &mut [libc::pollfd], plazo: Option<u64>) {
-    let ms = plazo.map_or(-1, |p| p.min(86_400_000) as i32);
-    // En los plazos largos Linux puede juntar este aviso con otros y ahorrar batería. Cero es lo de siempre.
-    let holgura = |ns: libc::c_ulong| unsafe { libc::prctl(libc::PR_SET_TIMERSLACK, ns, 0, 0, 0) };
-    let flexible = ms >= 500;
-    if flexible {
-        holgura((ms as libc::c_ulong * 50_000).min(1_000_000_000));
-    }
-    let n = unsafe { libc::poll(oidos.as_mut_ptr(), oidos.len() as libc::nfds_t, ms) };
-    if flexible {
-        holgura(0);
-    }
-    if n < 0 {
-        // Una señal la interrumpió: lo que tenga que decir llega por su propio oído.
-        oidos.iter_mut().for_each(|o| o.revents = 0);
-    }
-}
-
 /// Las señales que piden terminar llegan como una lectura más. Va antes de crear cualquier hilo.
 fn escuchar_senales() -> io::Result<OwnedFd> {
     unsafe {
@@ -430,17 +401,6 @@ fn leer_senales(fd: i32) -> bool {
     unsafe { libc::read(fd, s.as_mut_ptr() as *mut libc::c_void, largo) == largo as isize }
 }
 
-/// Lo que entregó quien abrió la app para que su ventana salga adelante. No lo heredan los demás programas.
-fn permiso_de_inicio() -> Option<String> {
-    let mut permiso = None;
-    for variable in ["XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID"] {
-        permiso = permiso.or(std::env::var(variable).ok().filter(|p| !p.is_empty()));
-        // Todavía no hay otros hilos que puedan estar leyendo las variables.
-        unsafe { std::env::remove_var(variable) };
-    }
-    permiso
-}
-
 fn leer_ajustes() -> (Ajustes, u64) {
     let datos = archivos::leer(&archivos::ruta(archivos::AJUSTES), AJUSTES_MAXIMO).unwrap_or_default();
     let mut ajustes = Ajustes::leer(&datos);
@@ -454,7 +414,7 @@ fn leer_ajustes() -> (Ajustes, u64) {
 /// Abre la app y no vuelve hasta que se cierra. Con una novedad, la cuenta al abrir la ventana.
 pub fn correr(en_bandeja: bool, novedad: Option<&str>) {
     archivos::preparar();
-    let permiso = permiso_de_inicio();
+    let permiso = sistema::permiso_de_inicio();
     let unica = match Unica::tomar() {
         Some(u) => u,
         None if en_bandeja || unica::llamar(&Recado::Mostrar(permiso.clone())) => return,

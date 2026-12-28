@@ -210,7 +210,6 @@ pub struct Orden<'a> {
 
 pub struct Proceso {
     hijo: Arc<Hijo>,
-    pub id: u32,
     pub entrada: Option<File>,
     pub salida: Option<File>,
 }
@@ -259,7 +258,7 @@ pub fn lanzar(orden: Orden) -> io::Result<Proceso> {
     let hijo = Arc::new(Hijo { id, fd, codigo: Mutex::new(None) });
     orden.trabajo.hijos.lock().unwrap().push(hijo.clone());
     let entrada = nacido.stdin.take().map(|e| File::from(OwnedFd::from(e)));
-    Ok(Proceso { hijo, id, entrada, salida })
+    Ok(Proceso { hijo, entrada, salida })
 }
 
 /// Abre un programa que sigue su vida aparte, como el navegador: ni termina con la app ni queda a su nombre.
@@ -321,7 +320,7 @@ mod pruebas {
         // Uno que espera para siempre muere con el grupo.
         let p = lanzar(orden(&trabajo, "sleep", &["1000"])).unwrap();
         assert_eq!(p.esperar(50), None);
-        assert_eq!(trabajo.procesos(), [p.id]);
+        assert_eq!(trabajo.procesos(), [p.hijo.id]);
         assert!(trabajo.terminar().esperar(Duration::from_secs(5)));
         assert_eq!(p.esperar(0), Some(128 + libc::SIGTERM as u32));
         assert!(trabajo.procesos().is_empty());
@@ -359,7 +358,7 @@ mod pruebas {
         let mut listo = [0; 6];
         p.salida.as_mut().unwrap().read_exact(&mut listo).unwrap();
         let todos = trabajo.procesos();
-        assert_eq!((todos.len(), todos[0]), (2, p.id));
+        assert_eq!((todos.len(), todos[0]), (2, p.hijo.id));
         let otro = Trabajo::nuevo().unwrap();
         assert!(otro.procesos().is_empty(), "los de otro grupo no se mezclan");
         assert!(trabajo.terminar().esperar(Duration::from_secs(5)));

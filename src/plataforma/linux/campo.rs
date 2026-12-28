@@ -140,7 +140,7 @@ impl Edicion {
         let caben = (r.an - grosor).max(0) * 64;
         self.corrida = self.corrida.clamp(x_del_cursor - caben, x_del_cursor).min(ancho - caben).max(0);
         let corrida = self.corrida;
-        let en_pantalla = |x: i32| r.x + (x - corrida + 32 >> 6);
+        let en_pantalla = |x: i32| r.x + ((x - corrida + 32) >> 6);
         if desde < hasta {
             let (a, b) = (self.distancia(letras, desde), self.distancia(letras, hasta));
             let (a, b) = (en_pantalla(a.min(b)), en_pantalla(a.max(b)));

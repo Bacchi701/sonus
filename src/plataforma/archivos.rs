@@ -107,6 +107,11 @@ pub fn guardar(ruta: &Path, datos: &[u8]) -> io::Result<()> {
     fs::rename(&temporal, ruta)
 }
 
+/// Verdadero si las dos rutas llevan al mismo archivo.
+pub fn misma(a: &Path, b: &Path) -> bool {
+    matches!((fs::canonicalize(a), fs::canonicalize(b)), (Ok(a), Ok(b)) if a == b)
+}
+
 /// Deja una línea en el registro. Nunca lleva permisos, claves ni lo que se escucha.
 pub fn anotar(texto: &str) {
     let ruta = ruta(REGISTRO);

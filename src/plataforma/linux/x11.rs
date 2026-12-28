@@ -25,7 +25,7 @@ use super::sistema::{ID, reloj};
 use super::superficie::{Borde, Boton, Cursor, Estado, Pedido, Pintor, Suceso, Superficie, TITULO, oido};
 use super::teclado::{Modos, Teclado};
 use crate::nucleo::ajustes::Marco;
-use crate::nucleo::distribucion::{ALTO_INICIAL, ALTO_MINIMO, ANCHO_INICIAL, ANCHO_MINIMO, Medidas};
+use crate::nucleo::distribucion::{ALTO_INICIAL, ANCHO_INICIAL, Medidas};
 use crate::nucleo::geometria::{Color, Rect};
 use crate::nucleo::iconos;
 
@@ -145,8 +145,8 @@ impl X11 {
             maximizada: false,
         });
         let pixeles = |puntos: i32, tope: u16| ((puntos as f32 * escala).round() as i32).min(tope as i32);
-        let an = pixeles(marco.an.max(ANCHO_MINIMO), pantalla.width_in_pixels);
-        let al = pixeles(marco.al.max(ALTO_MINIMO), pantalla.height_in_pixels);
+        let an = pixeles(marco.an.max(pedido.minimo.0), pantalla.width_in_pixels);
+        let al = pixeles(marco.al.max(pedido.minimo.1), pantalla.height_in_pixels);
         // Pudo quedar en una pantalla que ya no está. La barra de título tiene que quedar al alcance.
         let (tope_x, tope_y) = (pantalla.width_in_pixels as i32, pantalla.height_in_pixels as i32);
         let a_la_vista = (100 - an..tope_x - 100).contains(&marco.x) && (0..tope_y - 100).contains(&marco.y);
@@ -254,7 +254,7 @@ impl X11 {
         let icono: Vec<u32> = [lado, lado].into_iter().chain(iconos::placa(LADO_DEL_ICONO)).collect();
         self.poner_numeros(a._NET_WM_ICON, AtomEnum::CARDINAL, &icono);
         WmHints { input: Some(true), ..WmHints::new() }.set(c, *ventana)?;
-        self.pistas(ANCHO_MINIMO, ALTO_MINIMO)?;
+        self.pistas(pedido.minimo.0, pedido.minimo.1)?;
         if pedido.marco.is_some_and(|m| m.maximizada) {
             let estados = [a._NET_WM_STATE_MAXIMIZED_HORZ, a._NET_WM_STATE_MAXIMIZED_VERT];
             self.poner_numeros(a._NET_WM_STATE, AtomEnum::ATOM, &estados);

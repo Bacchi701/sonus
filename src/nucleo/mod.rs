@@ -13,6 +13,7 @@ pub mod distribucion;
 pub mod escena;
 pub mod geometria;
 pub mod iconos;
+pub mod instalacion;
 pub mod json;
 pub mod lienzo;
 pub mod listas;

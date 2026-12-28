@@ -50,6 +50,7 @@ pub struct Signo {
     pub idioma: Option<&'static str>,
 }
 
+#[cfg(test)]
 impl Signo {
     pub const fn simple(letra: char) -> Self {
         Self { letra, dibujo: false, idioma: None }
@@ -153,12 +154,12 @@ impl Fuentes {
         if let Some(r) = conocida {
             return Some(r.cara);
         }
-        if self.ausentes.insert((peso, signo)) {
-            if let Some(cara) = self.buscar(peso, signo) {
-                self.ausentes.remove(&(peso, signo));
-                self.respaldos.push(Respaldo { peso, dibujo: signo.dibujo, idioma: signo.idioma, cara });
-                return Some(cara);
-            }
+        if self.ausentes.insert((peso, signo))
+            && let Some(cara) = self.buscar(peso, signo)
+        {
+            self.ausentes.remove(&(peso, signo));
+            self.respaldos.push(Respaldo { peso, dibujo: signo.dibujo, idioma: signo.idioma, cara });
+            return Some(cara);
         }
         // Sin letra de dibujos, el mismo signo en un color.
         if signo.dibujo { self.para(peso, Signo { dibujo: false, ..signo }) } else { None }

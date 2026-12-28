@@ -273,7 +273,7 @@ fn se_presenta_con_su_nombre_y_su_icono() {
 #[test]
 fn respeta_el_tamano_minimo_y_vuelve_a_su_lugar() {
     let marco = Marco { x: 100, y: 50, an: 1000, al: 720, maximizada: false };
-    let mut p = Prueba::con(&Pedido { marco: Some(marco), permiso: None });
+    let mut p = Prueba::con(&Pedido { marco: Some(marco), ..Pedido::default() });
     p.v.minimo(720, 480);
     p.v.enviar();
     p.v.c.sync().unwrap();
@@ -294,7 +294,7 @@ fn respeta_el_tamano_minimo_y_vuelve_a_su_lugar() {
 #[test]
 fn no_se_abre_fuera_de_la_pantalla() {
     let marco = Marco { x: 3000, y: -900, an: 1000, al: 720, maximizada: false };
-    let p = Prueba::con(&Pedido { marco: Some(marco), permiso: None });
+    let p = Prueba::con(&Pedido { marco: Some(marco), ..Pedido::default() });
     let pistas = WmSizeHints::get_normal_hints(&p.c, p.v.ventana).unwrap().reply().unwrap().unwrap();
     assert!(pistas.position.is_none());
     let lugar = p.v.lugar();
@@ -305,7 +305,7 @@ fn no_se_abre_fuera_de_la_pantalla() {
 #[test]
 fn maximizada_recuerda_el_tamano_de_antes() {
     let marco = Marco { x: 10, y: 20, an: 1000, al: 720, maximizada: true };
-    let mut p = Prueba::con(&Pedido { marco: Some(marco), permiso: None });
+    let mut p = Prueba::con(&Pedido { marco: Some(marco), ..Pedido::default() });
     let pedidos = p.numeros("_NET_WM_STATE");
     let [ancho, alto] = ["_NET_WM_STATE_MAXIMIZED_HORZ", "_NET_WM_STATE_MAXIMIZED_VERT"];
     assert!([ancho, alto].iter().all(|a| pedidos.contains(&p.atomo(a))));
@@ -539,7 +539,7 @@ fn pone_el_cursor_que_corresponde() {
     p.sucesos();
     p.c.xfixes_query_version(5, 0).unwrap().reply().unwrap();
     let cual = |p: &Prueba| p.c.xfixes_get_cursor_image().unwrap().reply().unwrap().cursor_serial;
-    let mut puesto = |p: &mut Prueba, c| {
+    let puesto = |p: &mut Prueba, c| {
         p.v.cursor(c);
         p.sucesos();
         cual(p)
@@ -717,7 +717,7 @@ fn presenta_el_permiso_con_que_la_abrieron() {
         let mascara = EventMask::PROPERTY_CHANGE | EventMask::SUBSTRUCTURE_NOTIFY;
         c.change_window_attributes(raiz, &ChangeWindowAttributesAux::new().event_mask(mascara)).unwrap();
         c.sync().unwrap();
-        let v = X11::con(s.conectar(), 0, &Pedido { marco: None, permiso: Some(id) }).unwrap();
+        let v = X11::con(s.conectar(), 0, &Pedido { permiso: Some(id), ..Pedido::default() }).unwrap();
         Prueba { v, c, raiz, s }
     };
     assert_eq!(p.texto("_NET_STARTUP_ID"), id);

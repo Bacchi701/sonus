@@ -69,6 +69,17 @@ fn es_segura(url: &str) -> bool {
         && url.bytes().all(|b| b.is_ascii_graphic() && !matches!(b, b'"' | b'\'' | b'\\'))
 }
 
+/// Lo que entregó quien abrió la app para que su ventana salga adelante. No lo heredan los demás programas.
+pub fn permiso_de_inicio() -> Option<String> {
+    let mut permiso = None;
+    for variable in ["XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID"] {
+        permiso = permiso.or(std::env::var(variable).ok().filter(|p| !p.is_empty()));
+        // Todavía no hay otros hilos que puedan estar leyendo las variables.
+        unsafe { std::env::remove_var(variable) };
+    }
+    permiso
+}
+
 // ---- Fichas de escritorio ------------------------------------------------------------------------
 
 /// Escribe una ruta como la pide `Exec` en una ficha de escritorio: entre comillas y con sus escapes.

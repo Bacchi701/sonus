@@ -122,6 +122,7 @@ fn agente(local: bool) -> Result<Agent, Falla> {
     let configuracion = if local {
         configuracion.proxy(None)
     } else {
+        #[expect(deprecated, reason = "solo le falta resistir a los computadores cuánticos, y pesa menos")]
         let cifrado = Arc::new(rustls::crypto::ring::default_provider());
         configuracion.tls_config(
             TlsConfig::builder()

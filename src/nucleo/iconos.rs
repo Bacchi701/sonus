@@ -150,6 +150,19 @@ pub fn placa(lado: i32) -> Vec<u32> {
     mezcla.collect()
 }
 
+/// La misma placa como un SVG, para los tamaños que no se dibujan píxel a píxel.
+pub fn placa_svg() -> String {
+    let s = Icono::Sonus.trazo().como_svg(11.0, 11.0, 3.25);
+    format!(
+        concat!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">"#,
+            r##"<rect width="100" height="100" rx="22" fill="#{:06x}"/><path fill="#{:06x}" d="{}"/></svg>"##,
+            "\n"
+        ),
+        OSCURO.tinta, OSCURO.barra, s
+    )
+}
+
 fn placa_sobre(lado: i32, fondo: Color) -> Vec<Color> {
     let mut pixeles = vec![fondo; (lado * lado) as usize];
     let todo = Rect::nuevo(0, 0, lado, lado);
@@ -173,5 +186,29 @@ mod pruebas {
         assert_eq!((p.len(), en(0, 0) >> 24, en(47, 47) >> 24), (48 * 48, 0, 0));
         assert_eq!(en(24, 2), 0xFF000000 | OSCURO.tinta, "la placa llega hasta el borde");
         assert!(p.contains(&(0xFF000000 | OSCURO.barra)), "se ve la S");
+    }
+
+    #[test]
+    fn la_placa_en_svg_es_la_misma() {
+        let svg = placa_svg();
+        let valor = |marca: &str| svg.split_once(marca).unwrap().1.split_once('"').unwrap().0;
+        assert!(
+            svg.starts_with("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\">"),
+            "{svg}"
+        );
+        assert!(svg.ends_with("</svg>\n"));
+        // Se dibuja de nuevo con lo que dice el archivo, y tiene que quedar igual.
+        let lado = 100;
+        let mut pixeles = vec![0xFFFFFF; (lado * lado) as usize];
+        let todo = Rect::nuevo(0, 0, lado, lado);
+        let mut lienzo = Lienzo::nuevo(&mut pixeles, todo);
+        let color = |hex: &str| Color::from_str_radix(hex, 16).unwrap();
+        lienzo.redondeado(todo, valor(" rx=\"").parse().unwrap(), color(valor(" fill=\"#")));
+        let trazo = svg.split_once("<path").unwrap().1;
+        let color_de_la_s = color(trazo.split_once("fill=\"#").unwrap().1.split_once('"').unwrap().0);
+        lienzo.figura(&Trazo::nuevo().svg(valor(" d=\"")), 0.0, 0.0, 1.0, color_de_la_s);
+        let distintos = placa_sobre(lado, 0xFFFFFF).iter().zip(&pixeles).filter(|(a, b)| a != b).count();
+        // Las coordenadas del archivo van redondeadas, así que en un borde puede cambiar un tono.
+        assert!(distintos < 100, "{distintos}");
     }
 }

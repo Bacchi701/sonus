@@ -69,6 +69,9 @@ mod mpris;
 #[path = "linux/pantalla.rs"]
 mod pantalla;
 #[cfg(target_os = "linux")]
+#[path = "linux/pregunta.rs"]
+mod pregunta;
+#[cfg(target_os = "linux")]
 #[path = "linux/superficie.rs"]
 mod superficie;
 #[cfg(target_os = "linux")]
@@ -84,6 +87,8 @@ mod wayland;
 #[path = "linux/x11.rs"]
 mod x11;
 
+use crate::nucleo::instalacion::{DESINSTALAR, novedad};
+
 /// Lo que hace el ejecutable según cómo lo abrieron.
 pub fn principal() {
     blindaje::activar();
@@ -95,11 +100,13 @@ pub fn principal() {
     let argumento = |i: usize| argumentos.get(i).map(String::as_str);
     match argumento(0) {
         Some(instalador::ARGUMENTO) => instalador::correr(),
-        Some(instalacion::DESINSTALAR) => instalacion::desinstalar(argumento(1)),
+        Some(DESINSTALAR) => instalacion::desinstalar(argumento(1)),
+        #[cfg(target_os = "linux")]
+        Some(instalacion::SALIR) => _ = unica::llamar(&unica::Recado::Salir),
         otro => {
             let en_bandeja = otro == Some("--bandeja");
             if !instalacion::ceder(en_bandeja) {
-                anfitrion::correr(en_bandeja, otro.and_then(instalacion::novedad));
+                anfitrion::correr(en_bandeja, otro.and_then(novedad));
             }
         }
     }
