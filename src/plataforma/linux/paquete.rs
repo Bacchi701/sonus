@@ -7,10 +7,12 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, ErrorKind, Read};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
+use std::process::{Command, Stdio};
 
 use flate2::read::MultiGzDecoder;
 
 use super::archivos;
+use super::instalador::Tropiezo;
 
 pub const RUTA: &str = "/soloist_release_x86_64.tar.gz";
 pub const ARCHIVO: &str = "soloist.tar.gz";
@@ -78,38 +80,46 @@ fn octal(campo: &[u8]) -> Option<u64> {
 }
 
 /// Dice qué hacer cuando el sistema no puede abrir el programa. `None` si no se sabe.
-pub fn explicar(queja: &str) -> Option<String> {
+pub fn explicar(queja: &str) -> Option<Tropiezo> {
     let distribucion = fs::read_to_string("/etc/os-release").unwrap_or_default();
-    explicar_en(queja, &distribucion)
+    explicar_en(queja, &distribucion, glibc())
 }
 
-fn explicar_en(queja: &str, distribucion: &str) -> Option<String> {
-    if let Some(resto) = queja.split_once("error while loading shared libraries: ") {
+/// La que pide el motor.
+const GLIBC: (u32, u32) = (2, 38);
+
+/// La de este sistema. La app no la usa, así que hay que preguntar.
+fn glibc() -> Option<(u32, u32)> {
+    let salida = Command::new("getconf").arg("GNU_LIBC_VERSION").stdin(Stdio::null()).output().ok()?;
+    let texto = String::from_utf8(salida.stdout).ok()?;
+    let (mayor, menor) = texto.trim().strip_prefix("glibc ")?.split_once('.')?;
+    Some((mayor.parse().ok()?, menor.parse().ok()?))
+}
+
+fn explicar_en(queja: &str, distribucion: &str, glibc: Option<(u32, u32)>) -> Option<Tropiezo> {
+    let vieja = glibc.is_some_and(|v| v < GLIBC);
+    if let Some(resto) = queja.split_once("error while loading shared libraries: ").filter(|_| !vieja) {
         let falta = resto.1.split(':').next().unwrap_or_default();
-        let como = match orden_para(falta, distribucion) {
-            Some(orden) => format!("Instálala con “{orden}” y vuelve a intentarlo."),
-            None => "Instálala con el programa de paquetes de tu sistema y vuelve a intentarlo.".into(),
-        };
-        return Some(format!("Al motor de Spotify le falta una biblioteca del sistema: {falta}. {como}"));
-    }
-    if queja.contains("GLIBC_") {
-        return Some(
-            "El motor de Spotify pide un sistema más nuevo, con glibc 2.38 o posterior. Hay que actualizar la \
-             distribución."
-                .into(),
-        );
+        return Some(match orden_para(falta, distribucion) {
+            Some(orden) => Tropiezo::Falta(orden.into()),
+            None => Tropiezo::Motivo(format!(
+                "Al motor de Spotify le falta una biblioteca de tu sistema: {falta}. Instálala con el programa de \
+                 paquetes de tu sistema y vuelve a intentarlo."
+            )),
+        });
     }
     let numero = |n: i32| queja.contains(&format!("(os error {n})"));
-    if numero(libc::ENOENT) {
+    let motivo = if vieja || queja.contains("GLIBC_") {
+        "El motor de Spotify pide un sistema más nuevo, con glibc 2.38 o posterior. Hay que actualizar la distribución."
+    } else if numero(libc::ENOENT) {
         // El archivo está, y lo que no se encuentra es el cargador de glibc.
-        return Some(
-            "El motor de Spotify solo abre en distribuciones con glibc, y esta usa otra cosa.".into(),
-        );
-    }
-    if numero(libc::EACCES) {
-        return Some("Tu sistema no deja abrir programas guardados en tu carpeta personal.".into());
-    }
-    None
+        "El motor de Spotify solo abre en distribuciones con glibc, y esta usa otra cosa."
+    } else if numero(libc::EACCES) {
+        "Tu sistema no deja abrir programas guardados en tu carpeta personal."
+    } else {
+        return None;
+    };
+    Some(Tropiezo::Motivo(motivo.into()))
 }
 
 /// Cómo se instala esa biblioteca en esta distribución, según lo que dice de sí misma.
@@ -232,24 +242,55 @@ mod pruebas {
         let casos = [
             ("NAME=\"Ubuntu\"\nID=ubuntu\nID_LIKE=debian\n", "sudo apt install libatomic1"),
             ("ID=linuxmint\nID_LIKE=\"ubuntu debian\"\n", "sudo apt install libatomic1"),
-            ("ID=fedora\n", "sudo dnf install libatomic”"),
+            ("ID=fedora\n", "sudo dnf install libatomic"),
             ("ID=\"opensuse-tumbleweed\"\nID_LIKE=\"opensuse suse\"\n", "sudo zypper install libatomic1"),
-            ("ID=cachyos\nID_LIKE=arch\n", "sudo pacman -S libatomic”"),
-            ("ID=otra\n", "con el programa de paquetes de tu sistema"),
-            ("", "libatomic.so.1"),
+            ("ID=cachyos\nID_LIKE=arch\n", "sudo pacman -S libatomic"),
         ];
-        for (distribucion, esperado) in casos {
-            let texto = explicar_en(queja, distribucion).unwrap();
-            assert!(texto.contains(esperado), "{distribucion:?}: {texto}");
+        for (distribucion, orden) in casos {
+            assert_eq!(
+                explicar_en(queja, distribucion, AL_DIA),
+                Some(Tropiezo::Falta(orden.into())),
+                "{distribucion:?}"
+            );
+        }
+        for otra in ["ID=otra\n", ""] {
+            let texto = motivo(queja, otra);
+            assert!(texto.contains("libatomic.so.1") && texto.contains("programa de paquetes"), "{texto}");
+        }
+        let otra = queja.replace("libatomic.so.1", "libasound.so.2");
+        assert!(motivo(&otra, "ID=fedora\n").contains("libasound.so.2"));
+    }
+
+    #[test]
+    fn en_un_sistema_viejo_no_pide_instalar_algo_que_no_va_a_servir() {
+        let queja =
+            "soloist: error while loading shared libraries: libatomic.so.1: cannot open shared object file";
+        let texto = match explicar_en(queja, "ID=debian\n", Some((2, 36))) {
+            Some(Tropiezo::Motivo(texto)) => texto,
+            otro => panic!("{otro:?}"),
+        };
+        assert!(texto.contains("glibc 2.38"), "{texto}");
+        // Si no se sabe qué versión tiene, se intenta igual.
+        assert!(matches!(explicar_en(queja, "ID=debian\n", None), Some(Tropiezo::Falta(_))));
+        assert_eq!(glibc().map(|v| v.0), Some(2), "la de este equipo");
+    }
+
+    const AL_DIA: Option<(u32, u32)> = Some((2, 38));
+
+    /// Lo que se le dice a la persona cuando no hay una orden que darle.
+    fn motivo(queja: &str, distribucion: &str) -> String {
+        match explicar_en(queja, distribucion, AL_DIA) {
+            Some(Tropiezo::Motivo(texto)) => texto,
+            otro => panic!("{otro:?}"),
         }
     }
 
     #[test]
     fn explica_los_demas_tropiezos() {
         let vieja = "./soloist: /lib/x86_64-linux-gnu/libc.so.6: version `GLIBC_2.38' not found (required by ./soloist)";
-        assert!(explicar_en(vieja, "").unwrap().contains("glibc 2.38"));
-        assert!(explicar_en("No such file or directory (os error 2)", "").unwrap().contains("glibc"));
-        assert!(explicar_en("Permission denied (os error 13)", "").unwrap().contains("carpeta personal"));
-        assert_eq!(explicar_en("soloist 2.1.1.16", ""), None);
+        assert!(motivo(vieja, "ID=debian\n").contains("glibc 2.38"));
+        assert!(motivo("No such file or directory (os error 2)", "").contains("glibc"));
+        assert!(motivo("Permission denied (os error 13)", "").contains("carpeta personal"));
+        assert_eq!(explicar_en("soloist 2.1.1.16", "", AL_DIA), None);
     }
 }

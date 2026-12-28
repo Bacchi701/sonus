@@ -653,10 +653,10 @@ def puerto_del_motor():
     return int(puertos[0]) if puertos else None
 
 
-def saluda():
+def saluda(desde=desde_el_celular, direccion=CASA):
     """Lo primero que hace el celular al encontrar un equipo: preguntarle quién es."""
     puerto = puerto_del_motor()
-    r = desde_el_celular("curl", "-sS", "-m", 4, f"http://{CASA}:{puerto}/zc?action=getInfo")
+    r = desde("curl", "-sS", "-m", 4, f"http://{direccion}:{puerto}/zc?action=getInfo")
     nombre = re.search(r'"remoteName"\s*:\s*"([^"]*)"', r)
     return nombre[1] if nombre else None
 
@@ -690,10 +690,10 @@ def lo_encuentra():
     return desde_el_celular("python3", "-c", PREGUNTA)
 
 
-def orden_del_asistente():
+def orden_del_asistente(desde=150, hasta=260):
     """Aprieta «Copiar la orden» y devuelve lo que quedó copiado."""
     subprocess.run(["xclip", "-selection", "clipboard"], input=b"nada", env=ESCRITORIO, stdout=REGISTRO, stderr=REGISTRO)
-    for y in range(150, 260, 14):
+    for y in range(desde, hasta, 14):
         clic(415, y, 0.3)
         copiado = correr("xclip", "-o", "-selection", "clipboard")
         if copiado.startswith("sudo "):
@@ -729,6 +729,55 @@ def probar_paso(cortafuegos, consola):
         comprobar(quien == "Sonus", f"pegada en {consola}, el celular entra y encuentra a «{quien}» ({lo_encuentra()})")
 
 
+def estrenar(como):
+    """Abre la app que se publica tal como se descarga, y le da una clave para que baje el motor de Spotify."""
+    global ENTORNO
+    ENTORNO = {c: v for c, v in ENTORNO.items() if not c.startswith("SONUS_")}
+    datos = Path(ENTORNO["HOME"]) / f".local/share/{ID}"
+    datos.mkdir(parents=True, exist_ok=True)
+    (datos / "ajustes.json").write_text('{"con_biblioteca":false}')
+    descargada = Path(ENTORNO["HOME"]) / "Sonus"
+    shutil.copy(A.publicada, descargada)
+    como(descargada)
+    comprobar(exe() == lugares()["programa"], f"la que se publica se instala ({exe()})")
+    time.sleep(1)
+    foto("23-instalar")
+    clic(560, 258)
+    escribir("clave-falsa-solo-para-probar")
+    return datos
+
+
+def con_motor():
+    """El motor de Spotify en esta distribución. Si le falta algo, la app tiene que decir cómo se arregla."""
+    global ENTORNO
+    antes = ENTORNO
+    datos = estrenar(lambda programa: abrir(exe=programa))
+    registro = datos / "registro.txt"
+    tropiezo = lambda: re.findall(r"instalación: (\w+): (.*)", registro.read_text() if registro.exists() else "")
+    esperar(lambda: len(motores()) >= 2 or tropiezo(), 120, "el motor de verdad")
+    if tropiezo() and tropiezo()[-1][0] == "falta":
+        time.sleep(1)
+        foto("30-falta-una-biblioteca")
+        orden = orden_del_asistente(290, 560)
+        comprobar(orden == tropiezo()[-1][1], f"falta una biblioteca y la app da la orden: {orden}")
+        print(correr("bash", "-c", f"yes | {orden}", plazo=300)[-600:], flush=True)
+        clic(560, 258)
+        tecla("Return")
+        esperar(lambda: len(motores()) >= 2, 120, "el motor, después de instalar lo que faltaba")
+    glibc = tuple(int(n) for n in os.confstr("CS_GNU_LIBC_VERSION").split()[1].split("."))
+    if glibc < (2, 38):
+        comprobar("glibc 2.38" in tropiezo()[-1][1], f"con glibc {glibc} la app dice por qué no se puede: {tropiezo()}")
+        foto("31-sistema-viejo")
+    else:
+        time.sleep(5)
+        foto("31-motor")
+        quien = saluda(correr, "127.0.0.1")
+        comprobar(quien == "Sonus", f"con glibc {glibc} el motor de Spotify anda y se presenta como «{quien}»")
+    print("--- registro de la app\n" + (registro.read_text() if registro.exists() else "vacío"), flush=True)
+    desinstalar(lugares())
+    ENTORNO = antes
+
+
 def de_verdad():
     """Sin nada de mentira: se instala, descarga el motor de Spotify, lo enciende y le abre paso al celular.
 
@@ -736,19 +785,8 @@ def de_verdad():
     """
     global ENTORNO
     antes = ENTORNO
-    ENTORNO = {c: v for c, v in antes.items() if not c.startswith("SONUS_")}
-    datos = Path(ENTORNO["HOME"]) / f".local/share/{ID}"
-    datos.mkdir(parents=True, exist_ok=True)
-    (datos / "ajustes.json").write_text('{"con_biblioteca":false}')
-    descargada = Path(ENTORNO["HOME"]) / "Sonus"
-    shutil.copy(A.publicada, descargada)
     otra_red()
-    abrir_en_su_grupo(descargada)
-    comprobar(exe() == lugares()["programa"], f"la que se publica se instala ({exe()})")
-    time.sleep(1)
-    foto("23-instalar")
-    clic(560, 258)
-    escribir("clave-falsa-solo-para-probar")
+    datos = estrenar(abrir_en_su_grupo)
     time.sleep(1)
     foto("24-descargando")
     inicio = time.time()
@@ -810,6 +848,7 @@ PASOS = {
     "sin_bandeja": sin_bandeja,
     "instalacion": instalacion,
     "borrar": borrar,
+    "motor": con_motor,
     "real": de_verdad,
 }
 
@@ -821,7 +860,7 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--app", type=Path, required=True)
     p.add_argument("--motor", type=Path, required=True)
-    p.add_argument("--publicada", type=Path, help="la app sin simulación, para el paso real")
+    p.add_argument("--publicada", type=Path, help="la app sin simulación, para los pasos motor y real")
     p.add_argument("--salida", type=Path, default=Path("medicion-linux"))
     p.add_argument("--puerto", type=int, default=8920)
     p.add_argument("--x11", action="store_true")
@@ -861,7 +900,7 @@ def main():
         for paso in A.pasos.split(","):
             print(f"--- {paso}", flush=True)
             inicio = time.time()
-            if paso not in ("recorrido", "real"):
+            if paso not in ("recorrido", "motor", "real"):
                 con_cuenta()
             PASOS[paso]()
             print(f"({paso}: {time.time() - inicio:.0f} s)", flush=True)

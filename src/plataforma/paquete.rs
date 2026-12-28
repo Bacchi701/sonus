@@ -21,6 +21,7 @@ use windows_sys::Win32::Security::WinTrust::{
 };
 
 use super::archivos;
+use super::instalador::Tropiezo;
 use super::proceso::{Orden, SIN_CONSOLA, Trabajo, lanzar};
 use super::sistema::{ancho_ruta, carpeta_de_windows};
 
@@ -49,7 +50,7 @@ pub fn abrir(zip: &Path, nuevo: &Path) -> Result<(), String> {
 }
 
 /// En Windows el motor no depende de nada que pueda faltar.
-pub fn explicar(_queja: &str) -> Option<String> {
+pub fn explicar(_queja: &str) -> Option<Tropiezo> {
     None
 }
 

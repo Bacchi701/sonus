@@ -109,6 +109,8 @@ pub enum AvisoMotor {
     Cayo,
     /// Esta versión ya no sirve.
     Vencido,
+    /// No se instaló porque al sistema le falta una biblioteca. Se arregla con esta orden.
+    FaltaBiblioteca(String),
     Fallo(String),
 }
 
@@ -291,6 +293,8 @@ pub struct App {
     pub motor: EstadoMotor,
     /// La orden que le abre el cortafuegos al celular, si hay uno que no lo deja entrar.
     pub cortafuegos: Option<String>,
+    /// La orden que instala la biblioteca que le faltó al motor en este sistema.
+    pub dependencia: Option<String>,
     pub tiene_clave: bool,
     pub sesion: Sesion,
     pub biblioteca: Biblioteca,
@@ -377,6 +381,7 @@ impl App {
             rep,
             motor,
             cortafuegos: None,
+            dependencia: None,
             tiene_clave,
             sesion,
             biblioteca: Biblioteca::default(),
@@ -761,7 +766,8 @@ impl App {
             }
             BotonAsistente::Instalar => self.instalar(reloj),
             BotonAsistente::CopiarOrden => {
-                if let Some(orden) = self.cortafuegos.clone() {
+                let orden = if self.falta_motor() { &self.dependencia } else { &self.cortafuegos };
+                if let Some(orden) = orden.clone() {
                     self.efecto(Efecto::Copiar(orden));
                     self.anunciar("Orden copiada. En la terminal se pega con Ctrl+Mayús+V.", reloj);
                 }
@@ -806,6 +812,7 @@ impl App {
         }
         self.clave_por_guardar = Some(clave).filter(|c| !c.is_empty());
         self.encender_al_instalar = true;
+        self.dependencia = None;
         if self.ajustes.motor_fecha == 0 {
             self.motor = EstadoMotor::Instalando { hecho: 0, total: 0 };
             self.efecto(Efecto::Motor(PedidoMotor::Instalar));

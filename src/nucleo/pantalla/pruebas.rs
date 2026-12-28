@@ -138,23 +138,43 @@ fn emparejando(m: Medidas) -> App {
     app
 }
 
+/// Recorre el asistente y devuelve lo que dice. Tiene que haber un botón para copiar la orden.
+fn con_boton_de_copiar(mut app: App, m: Medidas) -> String {
+    let (mut textos, mut boton) = (String::new(), false);
+    for _ in 0..12 {
+        let e = ver(&app);
+        revisar(&e);
+        textos += &escrito(&e);
+        let copiar = Accion::Asistente(BotonAsistente::CopiarOrden);
+        boton |= e.zonas.iter().any(|z| z.accion == copiar && z.r.al == m.p(36));
+        app.rueda(m.an / 2, m.al / 2, -0.6, RELOJ);
+    }
+    assert!(boton, "no se alcanza el botón en {m:?}");
+    textos
+}
+
 #[test]
 fn si_el_cortafuegos_estorba_el_asistente_da_la_orden_entera() {
     let orden = "sudo sh -c 'systemd-run --on-active=10m ufw delete allow 42665/tcp && ufw allow 42665/tcp'";
     for m in tamanos() {
         let mut app = emparejando(m);
         app.aviso_motor(AvisoMotor::Cortafuegos(Some(orden.into())), RELOJ);
-        let (mut textos, mut boton) = (String::new(), false);
-        for _ in 0..12 {
-            let e = ver(&app);
-            revisar(&e);
-            textos += &escrito(&e);
-            let copiar = Accion::Asistente(BotonAsistente::CopiarOrden);
-            boton |= e.zonas.iter().any(|z| z.accion == copiar && z.r.al == m.p(36));
-            app.rueda(m.an / 2, m.al / 2, -0.6, RELOJ);
-        }
-        assert!(boton, "no se alcanza el botón en {m:?}");
+        let textos = con_boton_de_copiar(app, m);
         assert!(textos.contains(orden), "falta parte de la orden en {m:?}: {textos}");
+    }
+}
+
+#[test]
+fn si_falta_una_biblioteca_el_asistente_da_la_orden_entera() {
+    let orden = "sudo zypper install libatomic1";
+    for m in tamanos() {
+        let mut app =
+            App::nueva(Ajustes { con_biblioteca: false, ..Default::default() }, false, false, RELOJ);
+        app.abrir_ventana(m, RELOJ);
+        app.aviso_motor(AvisoMotor::FaltaBiblioteca(orden.into()), RELOJ);
+        let textos = con_boton_de_copiar(app, m);
+        assert!(textos.contains(orden), "falta parte de la orden en {m:?}: {textos}");
+        assert!(textos.contains("le falta una biblioteca"), "{textos}");
     }
 }
 

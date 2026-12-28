@@ -144,11 +144,11 @@ PY
 memoria 'Con un cliente que se fue'
 
 titulo 'Veces que despierta en 10 segundos'
-antes=$(cat /proc/$motor/task/*/status | awk '/ctxt_switches/ {n+=$2} END {print n}')
+despiertos() { cat /proc/$motor/task/*/status | awk '/ctxt_switches/ {n+=$2} END {print n}'; }
+d0=$(despiertos)
 cpu() { awk '{print $14+$15}' "/proc/$motor/stat"; }
 c0=$(cpu); sleep 10
-despues=$(cat /proc/$motor/task/*/status | awk '/ctxt_switches/ {n+=$2} END {print n}')
-echo "$(((despues - antes) / 10)) por segundo, $(($(cpu) - c0)) centésimas de CPU en 10 s"
+echo "$((($(despiertos) - d0) / 10)) por segundo, $(($(cpu) - c0)) centésimas de CPU en 10 s"
 
 titulo 'Cierre ordenado con SIGTERM'
 t0=$(date +%s%N); kill -TERM $motor; wait $motor; c=$?; t1=$(date +%s%N)

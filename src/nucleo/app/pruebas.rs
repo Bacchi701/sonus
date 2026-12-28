@@ -1069,6 +1069,38 @@ fn mientras_espera_al_celular_mira_si_el_cortafuegos_lo_deja_entrar() {
 }
 
 #[test]
+fn si_al_motor_le_falta_una_biblioteca_el_asistente_da_la_orden() {
+    let ajustes = Ajustes { con_biblioteca: false, ..Default::default() };
+    let mut b = Banco::con(ajustes, false, false);
+    b.hacer(|a, r| a.abrir_ventana(MEDIDAS, r));
+    b.hacer(|a, r| a.escribio(Cual::Clave, "una-clave-larga", r));
+    b.hacer(|a, r| a.accionar(Accion::Asistente(BotonAsistente::Instalar), r));
+    let orden = "sudo dnf install libatomic";
+    b.hacer(|a, r| a.aviso_motor(AvisoMotor::FaltaBiblioteca(orden.into()), r));
+    assert_eq!(b.app.motor, EstadoMotor::SinInstalar);
+    assert_eq!(b.app.dependencia.as_deref(), Some(orden));
+    assert!(b.app.anuncio.is_none(), "queda escrito en el paso, así que no hace falta un aviso que se va");
+    b.hacer(|a, r| a.accionar(Accion::Asistente(BotonAsistente::CopiarOrden), r));
+    assert_eq!(b.otros.last(), Some(&Efecto::Copiar(orden.into())));
+
+    b.motor.clear();
+    b.hacer(|a, r| a.accionar(Accion::Asistente(BotonAsistente::Instalar), r));
+    assert_eq!(b.motor, [PedidoMotor::Instalar], "la clave ya estaba escrita");
+    assert_eq!(b.app.dependencia, None, "a lo mejor ya la instaló");
+}
+
+#[test]
+fn si_al_renovarlo_le_falta_una_biblioteca_lo_avisa_y_sigue_con_el_que_habia() {
+    let mut b = Banco::listo();
+    b.app.ajustes.motor_fecha = EPOCA / 1000 - 70 * 86_400;
+    b.avanzar(10 * 60_000);
+    assert!(matches!(b.app.motor, EstadoMotor::Instalando { .. }));
+    b.hacer(|a, r| a.aviso_motor(AvisoMotor::FaltaBiblioteca("sudo algo".into()), r));
+    assert_eq!(b.app.motor, EstadoMotor::Apagado);
+    assert!(b.app.anuncio.as_ref().is_some_and(|a| a.texto.contains("“sudo algo”")));
+}
+
+#[test]
 fn con_la_cuenta_ya_emparejada_el_cortafuegos_da_lo_mismo() {
     let mut b = Banco::listo();
     b.suceso(Suceso::Sesion { conectado: false, activo: Some(false) });

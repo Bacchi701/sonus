@@ -1,5 +1,6 @@
 # Compila Sonus para Linux, corre todas las pruebas, lo usa con un Spotify de mentira en Wayland y en X11, y mide la
-# RAM. Al final lo usa de verdad: descarga el motor de Spotify y prueba los cortafuegos.
+# RAM. Repite lo mismo dentro de otras distribuciones. Al final lo usa de verdad: descarga el motor de Spotify y prueba
+# los cortafuegos.
 name: Probar en Linux
 
 on:
@@ -13,6 +14,7 @@ on:
     paths:
       - .github/workflows/probar-linux.yml
       - herramientas/medir_linux.py
+      - herramientas/probar-distribucion.sh
 
 permissions:
   contents: read
@@ -42,7 +44,10 @@ jobs:
       - name: Consejos del compilador
         run: cargo clippy --locked --all-targets --features simulacion -- -D warnings
       - name: Pruebas automáticas
-        run: cargo test --locked --lib
+        run: |
+          # Con este servicio se cifra el permiso. Si está, una de las pruebas lo usa de verdad.
+          systemctl --version | head -1; ls -l /run/systemd/io.systemd.Credentials
+          cargo test --locked --lib
 
   compilar:
     runs-on: ubuntu-latest
@@ -111,6 +116,49 @@ jobs:
             medicion-linux/capturas
             medicion-linux/resultados.json
             medicion-linux/registro.txt
+
+  distribuciones:
+    needs: compilar
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # Debian 12 es más vieja de lo que acepta el motor de Spotify: ahí Sonus tiene que explicarlo.
+        imagen:
+          - cachyos/cachyos:latest
+          - archlinux:latest
+          - fedora:latest
+          - opensuse/tumbleweed:latest
+          - linuxmintd/mint22-amd64:latest
+          - ubuntu:24.04
+          - debian:13
+          - debian:12
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: sonus-linux
+          path: sonus
+      - name: Usarla dentro de ${{ matrix.imagen }}
+        env:
+          IMAGEN: ${{ matrix.imagen }}
+        run: |
+          echo "distribucion=${IMAGEN//[^a-z0-9]/-}" >> "$GITHUB_ENV"
+          chmod +x sonus/Sonus sonus/simulacion/*
+          docker run --rm --init --shm-size 512m --cap-add SYS_NICE --cap-add SYS_PTRACE -v "$PWD:$PWD" -w "$PWD" \
+            "$IMAGEN" sh herramientas/probar-distribucion.sh
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: ${{ env.distribucion }}
+          retention-days: 7
+          path: |
+            medicion-linux/*/capturas
+            medicion-linux/*/resultados.json
+            medicion-linux/*/registro.txt
 
   real:
     needs: compilar

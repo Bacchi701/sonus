@@ -19,6 +19,21 @@ use crate::nucleo::app::AvisoMotor;
 pub const ARGUMENTO: &str = "--instalar-motor";
 const TOPE: usize = 120 * 1024 * 1024;
 
+/// Por qué no se pudo instalar.
+#[derive(Debug, PartialEq)]
+pub enum Tropiezo {
+    Motivo(String),
+    /// Al sistema le falta una biblioteca, que se instala con esta orden.
+    #[cfg_attr(windows, expect(dead_code, reason = "allí no puede faltar nada"))]
+    Falta(String),
+}
+
+impl From<String> for Tropiezo {
+    fn from(motivo: String) -> Self {
+        Self::Motivo(motivo)
+    }
+}
+
 /// Entiende una línea del proceso que instala.
 pub fn leer_linea(linea: &str) -> Option<AvisoMotor> {
     let (que, resto) = linea.trim_end().split_once(' ')?;
@@ -28,6 +43,7 @@ pub fn leer_linea(linea: &str) -> Option<AvisoMotor> {
             Some(AvisoMotor::Avance { hecho: hecho.parse().ok()?, total: total.parse().ok()? })
         }
         "listo" => Some(AvisoMotor::Instalado { fecha: resto.parse().ok()? }),
+        "falta" => Some(AvisoMotor::FaltaBiblioteca(resto.into())),
         "fallo" => Some(AvisoMotor::Fallo(resto.into())),
         _ => None,
     }
@@ -41,14 +57,18 @@ pub fn correr() {
     };
     match instalar(&mut |hecho, total| contar(format!("avance {hecho} {total}"))) {
         Ok(fecha) => contar(format!("listo {fecha}")),
-        Err(motivo) => {
-            archivos::anotar(&format!("instalación: {motivo}"));
-            contar(format!("fallo {motivo}"));
+        Err(tropiezo) => {
+            let (que, texto) = match &tropiezo {
+                Tropiezo::Motivo(texto) => ("fallo", texto),
+                Tropiezo::Falta(orden) => ("falta", orden),
+            };
+            archivos::anotar(&format!("instalación: {que}: {texto}"));
+            contar(format!("{que} {texto}"));
         }
     }
 }
 
-fn instalar(avance: &mut dyn FnMut(u32, u32)) -> Result<i64, String> {
+fn instalar(avance: &mut dyn FnMut(u32, u32)) -> Result<i64, Tropiezo> {
     let nuevo = carpeta("nuevo");
     let _ = fs::remove_dir_all(&nuevo);
     fs::create_dir_all(&nuevo).map_err(|e| format!("No se pudo crear la carpeta del motor: {e}."))?;
@@ -59,7 +79,7 @@ fn instalar(avance: &mut dyn FnMut(u32, u32)) -> Result<i64, String> {
     resultado
 }
 
-fn preparar(nuevo: &Path, avance: &mut dyn FnMut(u32, u32)) -> Result<i64, String> {
+fn preparar(nuevo: &Path, avance: &mut dyn FnMut(u32, u32)) -> Result<i64, Tropiezo> {
     let bajado = nuevo.join(paquete::ARCHIVO);
     descargar(&bajado, avance)?;
     paquete::abrir(&bajado, nuevo)?;
@@ -108,7 +128,7 @@ fn descargar(destino: &Path, avance: &mut dyn FnMut(u32, u32)) -> Result<(), Str
 }
 
 /// Le pregunta al programa de qué día es. De paso confirma que este equipo puede abrirlo.
-fn fecha_de_version(exe: &Path) -> Result<i64, String> {
+fn fecha_de_version(exe: &Path) -> Result<i64, Tropiezo> {
     let leer = || -> io::Result<String> {
         let trabajo = Trabajo::nuevo()?;
         let mut p = lanzar(Orden {
@@ -133,11 +153,12 @@ fn fecha_de_version(exe: &Path) -> Result<i64, String> {
     };
     let texto = leer().map_err(|e| {
         paquete::explicar(&e.to_string())
-            .unwrap_or_else(|| format!("El motor no se pudo abrir en este equipo: {e}."))
+            .unwrap_or_else(|| format!("El motor no se pudo abrir en este equipo: {e}.").into())
     })?;
     fecha_en(&texto).ok_or_else(|| {
         archivos::anotar(&format!("versión: {}", texto.lines().next().unwrap_or_default()));
-        paquete::explicar(&texto).unwrap_or_else(|| "El motor no se pudo abrir en este equipo.".into())
+        paquete::explicar(&texto)
+            .unwrap_or_else(|| "El motor no se pudo abrir en este equipo.".to_string().into())
     })
 }
 
@@ -188,6 +209,7 @@ mod pruebas {
         assert_eq!(leer_linea("avance 5 10"), Some(AvisoMotor::Avance { hecho: 5, total: 10 }));
         assert_eq!(leer_linea("listo 1798221707\r"), Some(AvisoMotor::Instalado { fecha: 1_798_221_707 }));
         assert_eq!(leer_linea("fallo Sin espacio."), Some(AvisoMotor::Fallo("Sin espacio.".into())));
+        assert_eq!(leer_linea("falta sudo algo"), Some(AvisoMotor::FaltaBiblioteca("sudo algo".into())));
         for mala in ["", "avance", "avance x y", "listo", "listo hoy", "otra cosa"] {
             assert_eq!(leer_linea(mala), None, "{mala}");
         }

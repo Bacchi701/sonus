@@ -126,6 +126,8 @@ pub fn recuperar(motor: Vec<u32>) {
         if let Some(grupo) = grupo() {
             recuperar_en(&grupo, &procesos, VISTAZO);
         }
+        // Para hacer esto volvieron a la RAM algunas partes de este programa.
+        adelgazar();
         MIRANDO.store(false, Ordering::Relaxed);
     };
     if thread::Builder::new().name("memoria".into()).stack_size(64 * 1024).spawn(tarea).is_err() {
@@ -134,11 +136,14 @@ pub fn recuperar(motor: Vec<u32>) {
 }
 
 fn recuperar_en(grupo: &Path, procesos: &[u32], vistazo: Duration) {
+    if !esta_solo(grupo, procesos) {
+        return;
+    }
     procesos.iter().for_each(|id| empezar_a_mirar(*id));
     thread::sleep(vistazo);
     let usado = procesos.iter().filter_map(|id| usada(*id)).sum();
     let estado = fs::read_to_string(grupo.join("memory.stat")).unwrap_or_default();
-    if let Some(cuanto) = sobrante(&estado, usado).filter(|_| esta_solo(grupo, procesos)) {
+    if let Some(cuanto) = sobrante(&estado, usado) {
         // El cero es para que solo suelte copias de lo que está en el disco: nada va a dar al intercambio. Los núcleos
         // anteriores al 6.9 no lo entienden, y ahí todo queda como estaba.
         let _ = fs::write(grupo.join("memory.reclaim"), format!("{cuanto} swappiness=0"));
@@ -200,6 +205,7 @@ mod pruebas {
     use std::io::Write;
     use std::process::{Child, Command, Stdio};
     use std::ptr;
+    use std::time::Instant;
 
     use super::*;
 
@@ -319,7 +325,9 @@ mod pruebas {
         let yo = std::process::id();
         // Por ejemplo, si se abrió desde una consola.
         let carpeta = grupo_de_mentira("ajeno", &[yo, 1]);
-        recuperar_en(&carpeta, &[yo], Duration::ZERO);
+        let inicio = Instant::now();
+        recuperar_en(&carpeta, &[yo], Duration::from_secs(2));
+        assert!(inicio.elapsed() < Duration::from_secs(1), "ni siquiera se queda mirando");
         assert_eq!(fs::read_to_string(carpeta.join("memory.reclaim")).unwrap(), "");
         fs::remove_dir_all(carpeta).unwrap();
     }

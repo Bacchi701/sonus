@@ -210,6 +210,18 @@ mod pruebas {
         }
     }
 
+    /// Con el servicio de verdad, donde lo hay: systemd 256 o más nuevo, y no en un contenedor.
+    #[test]
+    fn el_systemd_de_este_equipo_lo_cifra() {
+        if !Path::new(SERVICIO).exists() {
+            return;
+        }
+        let guardado = proteger(SECRETO).unwrap();
+        assert!(guardado.starts_with(CON_SYSTEMD), "{}", String::from_utf8_lossy(&guardado));
+        assert!(!contiene(&guardado, b"permiso"));
+        assert_eq!(desproteger(&guardado).as_deref(), Some(SECRETO));
+    }
+
     #[test]
     fn si_despues_no_se_podria_leer_no_se_cifra() {
         let s = servicio("danado", false, true);

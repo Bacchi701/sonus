@@ -576,6 +576,17 @@ impl App {
                     self.efecto(Efecto::Motor(PedidoMotor::Instalar));
                 }
             }
+            AvisoMotor::FaltaBiblioteca(orden) => {
+                let motivo = format!(
+                    "Al motor de Spotify le falta una biblioteca de tu sistema. Instálala con “{orden}” y vuelve a intentarlo."
+                );
+                self.fallo_motor(motivo, reloj);
+                if self.falta_motor() {
+                    // El asistente lo deja escrito, con un botón para copiar la orden.
+                    self.anuncio = None;
+                    self.dependencia = Some(orden);
+                }
+            }
             AvisoMotor::Fallo(motivo) => self.fallo_motor(motivo, reloj),
         }
     }

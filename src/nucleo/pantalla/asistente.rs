@@ -199,7 +199,17 @@ impl Obra<'_> {
             y = self.instruccion("2. Pégala aquí. Se guarda solo en este equipo.", Rect { y, ..r });
             y = self.campo(Rect { y, ..r }, limite, Cual::Clave, "Clave de Soloist", true) + self.p(14);
         }
-        self.botones(Rect { y, ..r }, limite, &[("Instalar", Boton::Principal, BotonAsistente::Instalar)])
+        let instalar = ("Instalar", Boton::Principal, BotonAsistente::Instalar);
+        let Some(orden) = &self.app.dependencia else {
+            return self.botones(Rect { y, ..r }, limite, &[instalar]);
+        };
+        y = self.instruccion(
+            "Al motor le falta una biblioteca de tu sistema. Copia esta orden, pégala en una terminal y pulsa «Instalar» otra vez.",
+            Rect { y, ..r },
+        );
+        y = self.instruccion(orden, Rect { y, ..r });
+        let copiar = ("Copiar la orden", Boton::Normal, BotonAsistente::CopiarOrden);
+        self.botones(Rect { y, ..r }, limite, &[copiar, instalar])
     }
 
     fn paso_emparejar(&mut self, r: Rect, limite: Rect) -> i32 {
