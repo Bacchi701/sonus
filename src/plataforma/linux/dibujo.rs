@@ -115,7 +115,8 @@ mod pruebas {
                     }
                 }
             }
-            let bytes: Vec<u8> = pixeles.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]).collect();
+            let bytes: Vec<u8> =
+                pixeles.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]).collect();
             let mut salida = format!("P6 {an} {al} 255\n").into_bytes();
             salida.extend(bytes);
             std::fs::write(format!("{}-{escala}.ppm", std::env::var("MUESTRA").unwrap()), salida).unwrap();

@@ -354,10 +354,7 @@ impl Pluma {
             let t = i as f32 / n as f32;
             let u = 1.0 - t;
             let (a, b, c, d) = (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t);
-            self.linea(
-                a * p.0 + b * c1.0 + c * c2.0 + d * fin.0,
-                a * p.1 + b * c1.1 + c * c2.1 + d * fin.1,
-            );
+            self.linea(a * p.0 + b * c1.0 + c * c2.0 + d * fin.0, a * p.1 + b * c1.1 + c * c2.1 + d * fin.1);
         }
     }
 
@@ -400,7 +397,13 @@ impl Pluma {
                 (suma.abs().min(1.0) * 255.0 + 0.5) as u8
             }));
         }
-        Some(Mancha { x: x as i32, y: y as i32, ancho: c.ancho as u32, alto: c.alto as u32, alfa: alfa.into() })
+        Some(Mancha {
+            x: x as i32,
+            y: y as i32,
+            ancho: c.ancho as u32,
+            alto: c.alto as u32,
+            alfa: alfa.into(),
+        })
     }
 }
 

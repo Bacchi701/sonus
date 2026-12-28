@@ -36,6 +36,9 @@ mod ventana;
 
 // Solo de Linux: en Windows lo resuelve el sistema.
 #[cfg(target_os = "linux")]
+#[path = "linux/campo.rs"]
+mod campo;
+#[cfg(target_os = "linux")]
 #[path = "linux/escritorio.rs"]
 mod escritorio;
 #[cfg(target_os = "linux")]
@@ -44,6 +47,18 @@ mod fuentes;
 #[cfg(target_os = "linux")]
 #[path = "linux/letras.rs"]
 mod letras;
+#[cfg(target_os = "linux")]
+#[path = "linux/marco.rs"]
+mod marco;
+#[cfg(target_os = "linux")]
+#[path = "linux/menu.rs"]
+mod menu;
+#[cfg(target_os = "linux")]
+#[path = "linux/superficie.rs"]
+mod superficie;
+#[cfg(target_os = "linux")]
+#[path = "linux/teclado.rs"]
+mod teclado;
 
 /// Lo que hace el ejecutable según cómo lo abrieron.
 pub fn principal() {

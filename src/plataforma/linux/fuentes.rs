@@ -306,7 +306,8 @@ fn interpretar(respuesta: &str) -> Option<Hallazgo> {
 fn carpetas() -> Vec<PathBuf> {
     let mut c = vec![carpeta_xdg("XDG_DATA_HOME", ".local/share").join("fonts"), casa().join(".fonts")];
     c.extend(
-        ["/usr/share/fonts", "/usr/local/share/fonts", "/run/current-system/sw/share/X11/fonts"].map(PathBuf::from),
+        ["/usr/share/fonts", "/usr/local/share/fonts", "/run/current-system/sw/share/X11/fonts"]
+            .map(PathBuf::from),
     );
     c
 }
@@ -358,7 +359,10 @@ mod pruebas {
     fn los_nombres_raros_no_cambian_el_pedido() {
         assert_eq!(escapar("Noto Sans"), "Noto Sans");
         assert_eq!(escapar(r"A-b:c,d\e"), r"A\-b\:c\,d\\e");
-        assert_eq!(patron("Noto Sans,sans-serif", Peso::Normal), "Noto Sans,sans-serif:weight=80:outline=true");
+        assert_eq!(
+            patron("Noto Sans,sans-serif", Peso::Normal),
+            "Noto Sans,sans-serif:weight=80:outline=true"
+        );
         let s = Signo { letra: 'さ', dibujo: false, idioma: Some("ja") };
         assert_eq!(
             patrones(Peso::Negrita, s),
@@ -431,7 +435,8 @@ mod pruebas {
         for n in ["Rara-Italic.ttf", "NotoSans-Bold.ttf", "NotoSans-Regular.ttf", "leeme.txt"] {
             std::fs::write(honda.join(n), "").unwrap();
         }
-        let nombres = |p| en_carpetas(std::slice::from_ref(&raiz), p).map(|h| h.ruta.file_name().unwrap().to_owned());
+        let nombres =
+            |p| en_carpetas(std::slice::from_ref(&raiz), p).map(|h| h.ruta.file_name().unwrap().to_owned());
         assert_eq!(nombres(Peso::Normal).unwrap(), "NotoSans-Regular.ttf");
         assert_eq!(nombres(Peso::Negrita).unwrap(), "NotoSans-Bold.ttf");
         assert_eq!(nombres(Peso::Fuerte).unwrap(), "NotoSans-Bold.ttf");

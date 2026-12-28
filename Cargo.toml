@@ -2,7 +2,7 @@
 name = "sonus"
 version = "1.2.1"
 edition = "2024"
-rust-version = "1.91"
+rust-version = "1.95"
 description = "Reproductor ligero de Spotify para Windows, de uso personal"
 publish = false
 build = "build.rs"
@@ -27,6 +27,7 @@ zune-jpeg = { version = "=0.5.19", default-features = false, features = ["std", 
 [target.'cfg(target_os = "linux")'.dependencies]
 flate2 = "=1.2.0"
 harfrust = "=0.16.2"
+kbvm = { version = "=0.2.0", default-features = false, features = ["compose", "x11"] }
 libc = "=0.2.192"
 ring = "=0.17.14"
 rustls = { version = "=0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
@@ -34,6 +35,10 @@ rustls-native-certs = "=0.8.5"
 skrifa = "=0.50.0"
 unicode-bidi = { version = "=0.3.18", default-features = false, features = ["hardcoded-data"] }
 ureq = { version = "=3.6.1", default-features = false, features = ["rustls-no-provider", "gzip"] }
+wayland-client = "=0.31.15"
+wayland-protocols = { version = "=0.32.13", features = ["client", "staging", "unstable"] }
+wayland-protocols-plasma = { version = "=0.3.12", features = ["client"] }
+x11rb = { version = "=0.14.0", features = ["cursor", "resource_manager", "xkb"] }
 zune-png = { version = "=0.5.4", default-features = false, features = ["std"] }
 
 [target.'cfg(windows)'.dependencies]

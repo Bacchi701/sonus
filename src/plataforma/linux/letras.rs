@@ -102,6 +102,27 @@ impl Union {
     }
 }
 
+/// El corte que sigue a otro. Un acento suelto o un emoji compuesto no se separan.
+pub fn corte_siguiente(texto: &str, desde: usize) -> usize {
+    let mut union = Union::default();
+    let mut letras = texto[desde..].char_indices().map(|(i, c)| (i, union.pega(c)));
+    letras.next();
+    letras.find(|(_, pega)| !pega).map_or(texto.len(), |(i, _)| desde + i)
+}
+
+/// El corte anterior a otro.
+pub fn corte_anterior(texto: &str, hasta: usize) -> usize {
+    let mut corte = 0;
+    while corte < hasta {
+        let otro = corte_siguiente(texto, corte);
+        if otro >= hasta {
+            break;
+        }
+        corte = otro;
+    }
+    corte
+}
+
 /// Acentos sueltos, tonos de piel y signos que no se ven.
 fn es_agregado(c: char) -> bool {
     match c {
@@ -437,11 +458,9 @@ impl Taller {
         let i = conocido.unwrap_or_else(|| {
             let (fuente, cuerpo) = (cara.fuente.clone(), clave.cuerpo as f32);
             let trazador = match self.ajustar {
-                true => ScalerFont::hinted(
-                    fuente,
-                    cuerpo,
-                    HintOptions::auto().with_target(RasterTarget::Light),
-                ),
+                true => {
+                    ScalerFont::hinted(fuente, cuerpo, HintOptions::auto().with_target(RasterTarget::Light))
+                }
                 false => ScalerFont::unhinted(fuente, Some(cuerpo)),
             };
             self.trazadores.push((clave.cara, clave.cuerpo, trazador));
@@ -608,7 +627,10 @@ mod pruebas {
                 let r = Rect::nuevo(10, 5, 200, al);
                 let t = tinta(&escrito(&l, 220, al + 10, r, "HxH", f, Lado::Izquierda), 220);
                 let (arriba, abajo) = (t.y - r.y, r.abajo() - t.abajo());
-                assert!((arriba - abajo).abs() as f32 <= 0.16 * f.alto() as f32 * escala + 1.0, "{f:?} {escala} {t:?}");
+                assert!(
+                    (arriba - abajo).abs() as f32 <= 0.16 * f.alto() as f32 * escala + 1.0,
+                    "{f:?} {escala} {t:?}"
+                );
             }
         }
     }
@@ -689,7 +711,8 @@ mod pruebas {
             assert!(p.windows(2).all(|p| p[0].1 < p[1].1), "{texto} {p:?}");
         }
         // Dentro de una letra con acento suelto, de un emoji compuesto o de una bandera no hay parada.
-        for (texto, bytes) in [("e\u{301}x", vec![0, 3, 4]), ("👨‍👩‍👧x", vec![0, 18, 19]), ("🇨🇱x", vec![0, 8, 9])] {
+        for (texto, bytes) in [("e\u{301}x", vec![0, 3, 4]), ("👨‍👩‍👧x", vec![0, 18, 19]), ("🇨🇱x", vec![0, 8, 9])]
+        {
             assert_eq!(paradas(texto).iter().map(|p| p.0).collect::<Vec<_>>(), bytes, "{texto}");
         }
         assert_eq!(paradas(""), [(0, 0)]);
@@ -715,7 +738,14 @@ mod pruebas {
         let mut p = vec![0; 64 * 40];
         let mut lienzo = Lienzo::nuevo(&mut p, Rect::nuevo(0, 0, 64, 40));
         for c in ('\u{4E00}'..'\u{9FFF}').take(5000) {
-            l.escribir(&mut lienzo, Rect::nuevo(0, 0, 64, 40), &c.to_string(), Fuente::Menuda, BLANCO, Lado::Izquierda);
+            l.escribir(
+                &mut lienzo,
+                Rect::nuevo(0, 0, 64, 40),
+                &c.to_string(),
+                Fuente::Menuda,
+                BLANCO,
+                Lado::Izquierda,
+            );
         }
         assert!((1..=Letras::TOPE).contains(&l.dibujos()), "{}", l.dibujos());
     }
