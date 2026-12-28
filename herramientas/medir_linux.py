@@ -350,6 +350,8 @@ def asentar(segundos):
 
 
 def preparar():
+    # Los de un paso anterior harían creer que ya entró.
+    control("olvidar-pedidos")
     foto("1-conectar")
     clic(560, 328)
     escribir("0123456789abcdef0123456789abcdef")
@@ -790,7 +792,9 @@ def pegar(orden, plazo=300):
         except OSError:
             # Así avisa Linux que el programa terminó.
             break
-        if re.search(rb"\[y/[^\]\n]*\][^\n]*$", salida, re.I):
+        # zypper escribe cada opción de un color.
+        sin_colores = re.sub(rb"\x1b\[[\d;]*\w", b"", salida)
+        if re.search(rb"\[y/[^\]\n]*\][^\n]*$", sin_colores, re.I):
             os.write(terminal, b"y\n")
             salida += b"\n"
     os.close(terminal)
