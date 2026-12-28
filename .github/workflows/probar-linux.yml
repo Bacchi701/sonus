@@ -24,8 +24,8 @@ env:
   OBJETIVO: x86_64-unknown-linux-musl
   # La pantalla de mentira, las manos para usarla, un escritorio de Wayland, otro de X11 y letras de varios alfabetos.
   ESCRITORIO: >-
-    xvfb x11-utils x11-xkb-utils xdotool xclip sway openbox dbus libglib2.0-bin python3-dbus python3-gi python3-pil
-    desktop-file-utils fontconfig fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji
+    xvfb x11-utils x11-xkb-utils xdotool xclip wl-clipboard sway openbox dbus libglib2.0-bin python3-dbus python3-gi
+    python3-pil desktop-file-utils fontconfig fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji
 
 jobs:
   revisar:
@@ -194,3 +194,39 @@ jobs:
           path: |
             medicion-linux/capturas
             medicion-linux/resultados.json
+
+  guardar:
+    # Deja en la rama `medicion-linux` las cifras, las capturas y el ejecutable, como hace `probar.yml` con lo de
+    # Windows. Solo desde `main`: así una rama se prueba entera sin cambiar lo que se descarga.
+    needs: [compilar, revisar, usar, distribuciones, real]
+    if: always() && needs.compilar.result == 'success' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - env:
+          BIEN: ${{ !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
+        run: |
+          repo="https://github.com/$GITHUB_REPOSITORY.git"
+          gh auth setup-git
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --dir todo
+          git init --quiet --initial-branch medicion-linux medicion && cd medicion
+          if [ "$BIEN" = true ]; then
+            install -m 755 ../todo/sonus-linux/Sonus Sonus
+          else
+            # Uno que falló no se entrega: se queda el último que pasó todo, si lo hay.
+            git fetch --quiet --depth 1 "$repo" medicion-linux && git checkout --quiet FETCH_HEAD -- Sonus || true
+          fi
+          # Las cifras de todas partes. Las capturas, de un solo escritorio: las demás se ven igual.
+          for r in $(cd ../todo && find * -name resultados.json); do
+            install -D -m 644 "../todo/$r" "resultados/$(dirname "$r" | tr / -).json"
+          done
+          cp -r ../todo/wayland-*/capturas .
+          git add --all
+          git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com \
+            commit --quiet --message "Medición de $GITHUB_SHA"
+          git push --force "$repo" medicion-linux

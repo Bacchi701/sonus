@@ -84,12 +84,13 @@ impl Trabajo {
     /// Pide a todo el grupo que termine. Lo que devuelve sirve para esperarlos.
     pub fn terminar(&self) -> Salientes {
         let mut hijos: Vec<_> = self.hijos.lock().unwrap().clone();
-        let otros = self.otros(&hijos);
+        let marca = if hijos.is_empty() { String::new() } else { self.marca.clone() };
+        let otros = abrir_marcados(&marca, &hijos);
         hijos.retain(|h| h.esperar(Duration::ZERO).is_none());
         for h in &hijos {
             h.mandar(libc::SIGTERM);
         }
-        Salientes { hijos, otros, desde: Some(Instant::now()) }
+        Salientes { hijos, otros, marca, desde: Some(Instant::now()) }
     }
 
     /// Procesos que siguen vivos dentro del grupo, también los que abrieron los propios programas.
@@ -101,14 +102,6 @@ impl Trabajo {
             ids.extend(con_marca(&self.marca).into_iter().filter(|id| vivos.iter().all(|h| h.id != *id)));
         }
         ids
-    }
-
-    fn otros(&self, hijos: &[Arc<Hijo>]) -> Vec<OwnedFd> {
-        if hijos.is_empty() {
-            return Vec::new();
-        }
-        let ajenos = con_marca(&self.marca).into_iter().filter(|id| hijos.iter().all(|h| h.id != *id));
-        ajenos.filter_map(|id| abrir_fd(id).ok()).collect()
     }
 }
 
@@ -140,11 +133,22 @@ fn con_marca(marca: &str) -> Vec<u32> {
         .collect()
 }
 
+/// Los que llevan la marca y no son de los que abrió la app. Con la marca vacía, ninguno.
+fn abrir_marcados(marca: &str, hijos: &[Arc<Hijo>]) -> Vec<OwnedFd> {
+    if marca.is_empty() {
+        return Vec::new();
+    }
+    let ajenos = con_marca(marca).into_iter().filter(|id| hijos.iter().all(|h| h.id != *id));
+    ajenos.filter_map(|id| abrir_fd(id).ok()).collect()
+}
+
 /// Procesos a los que ya se les pidió terminar. Al soltarlos, los que queden terminan por la fuerza.
 #[derive(Default)]
 pub struct Salientes {
     hijos: Vec<Arc<Hijo>>,
     otros: Vec<OwnedFd>,
+    /// Vacía si no había nada que terminar.
+    marca: String,
     desde: Option<Instant>,
 }
 
@@ -154,6 +158,8 @@ impl Salientes {
         let limite = Instant::now() + plazo;
         let buenas = self.desde.map_or(limite, |d| d + POR_LAS_BUENAS).min(limite);
         self.quedan(buenas);
+        // Uno que justo estaba cambiando de programa no se vio la primera vez: su entorno aparece vacío.
+        self.otros = abrir_marcados(&self.marca, &self.hijos);
         self.obligar();
         self.quedan(limite);
         self.hijos.is_empty() && self.otros.is_empty()
@@ -363,6 +369,17 @@ mod pruebas {
         assert!(otro.procesos().is_empty(), "los de otro grupo no se mezclan");
         assert!(trabajo.terminar().esperar(Duration::from_secs(5)));
         assert!(con_marca(&trabajo.marca).is_empty());
+    }
+
+    /// Mientras un programa cambia por otro, el sistema muestra su entorno vacío y la primera mirada se lo salta.
+    #[test]
+    fn antes_de_dar_por_terminado_mira_otra_vez() {
+        let trabajo = Trabajo::nuevo().unwrap();
+        let p = lanzar(orden(&trabajo, "sleep", &["1000"])).unwrap();
+        let mut sin_verlo = Salientes::default();
+        sin_verlo.marca = trabajo.marca.clone();
+        assert!(sin_verlo.esperar(Duration::from_secs(5)));
+        assert_eq!(p.esperar(0), Some(128 + libc::SIGKILL as u32));
     }
 
     #[test]

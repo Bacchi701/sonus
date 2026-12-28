@@ -189,7 +189,9 @@ def ventana():
         return None
     datos = correr("xwininfo", "-id", cuales[-1])
     claves = ("Absolute upper-left X", "Absolute upper-left Y", "Width", "Height")
-    return tuple(int(re.search(rf"{c}:\s+(-?\d+)", datos)[1]) for c in claves)
+    numeros = [re.search(rf"{c}:\s+(-?\d+)", datos) for c in claves]
+    # Se pudo cerrar entre una pregunta y la otra.
+    return tuple(int(n[1]) for n in numeros) if all(numeros) else None
 
 
 def x(*orden):
@@ -593,8 +595,10 @@ def instalacion():
     l = lugares()
     faltan = [n for n, r in l.items() if not r.exists()]
     comprobar(not faltan and exe() == l["programa"], f"queda instalada y sigue desde ahí (faltan {faltan}, corre {exe()})")
-    aviso = correr("desktop-file-validate", l["menú"])
-    comprobar(correr.codigo == 0 and "error" not in aviso, f"el menú de aplicaciones la acepta {aviso}")
+    # Un validador anterior a la norma 1.5 no conoce ni su número ni la clave que agregó. Los menús se los saltan.
+    de_mas = ('"1.5" for key "Version"', '"SingleMainWindow"')
+    avisos = [a for a in correr("desktop-file-validate", l["menú"]).splitlines() if not any(d in a for d in de_mas)]
+    comprobar(not avisos, f"el menú de aplicaciones la acepta {avisos}")
     time.sleep(1)
     foto("28-instalada")
 
@@ -691,11 +695,13 @@ def lo_encuentra():
 
 
 def orden_del_asistente(desde=150, hasta=260):
-    """Aprieta «Copiar la orden» y devuelve lo que quedó copiado."""
-    subprocess.run(["xclip", "-selection", "clipboard"], input=b"nada", env=ESCRITORIO, stdout=REGISTRO, stderr=REGISTRO)
+    """Aprieta «Copiar la orden» y devuelve lo que quedó copiado. En Wayland el portapapeles es otro."""
+    x11 = ("xclip", "-selection", "clipboard")
+    copiar, pegar = (x11, (*x11, "-o")) if A.x11 else (("wl-copy",), ("wl-paste", "--no-newline"))
+    subprocess.run(copiar, input=b"nada", env=ENTORNO, stdout=REGISTRO, stderr=REGISTRO)
     for y in range(desde, hasta, 14):
         clic(415, y, 0.3)
-        copiado = correr("xclip", "-o", "-selection", "clipboard")
+        copiado = correr(*pegar, entorno=ENTORNO)
         if copiado.startswith("sudo "):
             return copiado
     return None

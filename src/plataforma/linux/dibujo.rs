@@ -82,43 +82,4 @@ mod pruebas {
         }
         assert!(entera == partes);
     }
-
-    #[test]
-    #[ignore]
-    fn muestra() {
-        use crate::nucleo::escena::Lado;
-        for escala in [1.0_f32, 1.25, 2.0] {
-            let taller = Taller::nuevo(escala).unwrap();
-            let p = |n: i32| (n as f32 * escala).round() as i32;
-            let (an, al) = (p(700), p(420));
-            let mut pixeles = vec![0xFFFFFF; (an * al) as usize];
-            let mut l = Lienzo::nuevo(&mut pixeles, Rect::nuevo(0, 0, an, al));
-            l.rellenar(Rect::nuevo(an / 2, 0, an / 2, al), 0x101010);
-            let textos = [
-                "Violeta Parra – Gracias a la vida",
-                "El derecho de vivir en paz, ñandú, ÁÉÍÓÚ",
-                "夜に駆ける YOASOBI 🔥 lofi 👨‍👩‍👧‍👦 🇨🇱 ❤️ ★ ♥",
-                "방탄소년단 (BTS) 月亮代表我的心",
-                "שלום abc مرحبا بالعالم 123",
-                "Поехали Ελληνικά ไทย हिन्दी",
-                "Este texto es demasiado largo para la columna donde va escrito y termina en puntos",
-            ];
-            for (lado, color) in [(0, 0x111111), (1, 0xF2F2F2)] {
-                let mut y = 6;
-                for f in Fuente::TODAS {
-                    for t in &textos[..if f == Fuente::Cuerpo { 7 } else { 3 }] {
-                        let r = Rect::nuevo(p(10 + 350 * lado), p(y), p(330), p(f.renglon()));
-                        l.recortar(r);
-                        taller.letras.escribir(&mut l, r, t, f, color, Lado::Izquierda);
-                        y += f.renglon();
-                    }
-                }
-            }
-            let bytes: Vec<u8> =
-                pixeles.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]).collect();
-            let mut salida = format!("P6 {an} {al} 255\n").into_bytes();
-            salida.extend(bytes);
-            std::fs::write(format!("{}-{escala}.ppm", std::env::var("MUESTRA").unwrap()), salida).unwrap();
-        }
-    }
 }

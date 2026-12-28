@@ -57,8 +57,11 @@ impl Lugares {
         self.iconos.join(format!("{lado}x{lado}/apps/{ID}.png"))
     }
 
-    fn icono_svg(&self) -> PathBuf {
-        self.iconos.join(format!("scalable/apps/{ID}.svg"))
+    /// Con la pantalla agrandada, Plasma mira las carpetas «@2» antes que la de tamaño libre.
+    fn iconos_svg(&self) -> Vec<PathBuf> {
+        let mut carpetas = vec!["scalable".to_string()];
+        carpetas.extend(LADOS.map(|lado| format!("{lado}x{lado}@2")));
+        carpetas.iter().map(|c| self.iconos.join(c).join(format!("apps/{ID}.svg"))).collect()
     }
 }
 
@@ -145,7 +148,9 @@ fn poner(datos: &[u8], l: &Lugares) -> io::Result<()> {
         for lado in LADOS {
             escribir(&l.icono(lado), &png(lado), 0o644)?;
         }
-        escribir(&l.icono_svg(), iconos::placa_svg().as_bytes(), 0o644)?;
+        for icono in l.iconos_svg() {
+            escribir(&icono, iconos::placa_svg().as_bytes(), 0o644)?;
+        }
         escribir(&l.ficha, ficha(&l.programa).as_bytes(), 0o644)
     };
     lo_demas().or_else(|e: io::Error| {
@@ -257,8 +262,9 @@ fn confirma() -> bool {
 
 /// Quita lo que puso `poner`. Devuelve lo que no se pudo borrar.
 fn quitar(l: &Lugares) -> Vec<PathBuf> {
-    let mut nuestro = vec![l.ficha.clone(), l.icono_svg()];
+    let mut nuestro = vec![l.ficha.clone()];
     nuestro.extend(LADOS.map(|lado| l.icono(lado)));
+    nuestro.extend(l.iconos_svg());
     if fs::read(&l.programa).is_ok_and(|p| version_de(&p).is_some()) {
         nuestro.push(l.programa.clone());
     }
@@ -330,8 +336,11 @@ mod pruebas {
         assert_eq!(modo(&l.programa), 0o755);
         assert_eq!(modo(&l.ficha), 0o644);
         assert_eq!(fs::read_to_string(&l.ficha).unwrap(), ficha(&l.programa));
-        let svg = l.iconos.join("scalable/apps/sonus.svg");
-        assert_eq!(fs::read_to_string(&svg).unwrap(), iconos::placa_svg());
+        let svg = ["scalable", "16x16@2", "22x22@2", "24x24@2", "32x32@2", "48x48@2"]
+            .map(|carpeta| l.iconos.join(carpeta).join("apps/sonus.svg"));
+        for icono in &svg {
+            assert_eq!(fs::read_to_string(icono).unwrap(), iconos::placa_svg(), "{}", icono.display());
+        }
         for lado in [16, 22, 24, 32, 48] {
             let icono = l.iconos.join(format!("{lado}x{lado}/apps/sonus.png"));
             assert_eq!(fs::read(&icono).unwrap(), png(lado), "{lado}");
@@ -341,7 +350,7 @@ mod pruebas {
         fs::write(&ajeno, "x").unwrap();
         poner(&datos, &l).unwrap();
         assert_eq!(quitar(&l), Vec::<PathBuf>::new());
-        assert!(!l.programa.exists() && !l.ficha.exists() && !svg.exists());
+        assert!(!l.programa.exists() && !l.ficha.exists() && svg.iter().all(|icono| !icono.exists()));
         assert_eq!(fs::read_dir(ajeno.parent().unwrap()).unwrap().count(), 1);
         assert!(ajeno.exists());
         // Quitarla dos veces no es un error.

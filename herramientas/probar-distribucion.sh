@@ -10,18 +10,18 @@ echo "$PRETTY_NAME"
 case "$ID ${ID_LIKE:-}" in
     *arch*)
         pacman -Syu --noconfirm --needed sudo curl iproute2 procps-ng systemd dbus desktop-file-utils \
-            xorg-server-xvfb xorg-xdpyinfo xorg-xwininfo xorg-setxkbmap xorg-xkbcomp xdotool xclip sway openbox \
+            xorg-server-xvfb xorg-xdpyinfo xorg-xwininfo xorg-setxkbmap xorg-xkbcomp xdotool xclip wl-clipboard sway openbox \
             python python-dbus python-gobject python-pillow fontconfig noto-fonts noto-fonts-cjk noto-fonts-emoji
         ;;
     *fedora*)
         dnf install -y --setopt=install_weak_deps=False sudo curl iproute procps-ng systemd dbus-daemon \
-            desktop-file-utils xorg-x11-server-Xvfb xdpyinfo xwininfo setxkbmap xkbcomp xdotool xclip sway openbox \
+            desktop-file-utils xorg-x11-server-Xvfb xdpyinfo xwininfo setxkbmap xkbcomp xdotool xclip wl-clipboard sway openbox \
             python3 python3-dbus python3-gobject-base python3-pillow fontconfig google-noto-sans-vf-fonts \
             google-noto-sans-cjk-vf-fonts google-noto-color-emoji-fonts
         ;;
     *suse*)
         zypper --non-interactive install --no-recommends sudo curl iproute2 procps systemd dbus-1 dbus-1-daemon \
-            desktop-file-utils xorg-x11-server-Xvfb xdpyinfo xwininfo setxkbmap xkbcomp xdotool xclip sway openbox \
+            desktop-file-utils xorg-x11-server-Xvfb xdpyinfo xwininfo setxkbmap xkbcomp xdotool xclip wl-clipboard sway openbox \
             python3 python3-dbus-python python3-gobject python3-Pillow fontconfig noto-sans-fonts \
             google-noto-sans-cjk-fonts google-noto-coloremoji-fonts
         ;;
@@ -29,7 +29,7 @@ case "$ID ${ID_LIKE:-}" in
         export DEBIAN_FRONTEND=noninteractive
         apt-get update -qq
         apt-get install -y -qq --no-install-recommends sudo curl ca-certificates iproute2 procps systemd dbus \
-            desktop-file-utils xvfb x11-utils x11-xkb-utils xdotool xclip sway openbox python3 python3-dbus \
+            desktop-file-utils xvfb x11-utils x11-xkb-utils xdotool xclip wl-clipboard sway openbox python3 python3-dbus \
             python3-gi python3-pil fontconfig fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji
         ;;
     *)

@@ -1,9 +1,9 @@
 [package]
 name = "sonus"
-version = "1.2.1"
+version = "1.3.0"
 edition = "2024"
 rust-version = "1.95"
-description = "Reproductor ligero de Spotify para Windows, de uso personal"
+description = "Reproductor ligero de Spotify para Windows y Linux, de uso personal"
 publish = false
 build = "build.rs"
 

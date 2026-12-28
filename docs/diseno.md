@@ -1,10 +1,11 @@
 # Diseño
 
-Fecha: 26 de diciembre de 2026.
+Fecha: 26 de diciembre de 2026. La versión para Linux es del 28. Lo que sigue habla de Windows, donde nació la app; lo que
+en Linux es distinto está en [su propia parte](#en-linux).
 
 ## Qué es y para qué
 
-Una app de escritorio para Windows, de uso personal, que reemplaza a la app oficial de Spotify en el
+Una app de escritorio para Windows y Linux, de uso personal, que reemplaza a la app oficial de Spotify en el
 día a día: biblioteca, buscador, controles y música en segundo plano desde la bandeja. Lo que la
 distingue es que casi no gasta memoria.
 
@@ -77,11 +78,11 @@ aceleración por GPU, porque cada uno de ellos cuesta más memoria que el presup
           api.spotify.com, accounts.spotify.com, imágenes
 ```
 
-- `src/nucleo`: lógica pura, sin Windows. JSON, WebSocket, protocolo de Soloist, estado de la
-  reproducción, modelos de la Web API, dibujo por software y armado de cada pantalla. Se prueba en
-  cualquier sistema.
-- `src/plataforma`: todo lo que toca Windows. HTTP, cifrado, inicio de sesión, motor, ventana,
-  bandeja y medición de memoria.
+- `src/nucleo`: lógica pura, sin nada del sistema. JSON, WebSocket, protocolo de Soloist, estado de la
+  reproducción, modelos de la Web API, dibujo por software y armado de cada pantalla. Es igual en Windows y en Linux.
+- `src/plataforma`: todo lo que toca el sistema. HTTP, cifrado, inicio de sesión, motor, ventana,
+  bandeja y medición de memoria. Los módulos que cambian tienen su versión de Linux en `src/plataforma/linux`, con las
+  mismas funciones.
 
 Las órdenes de cada día (pausar, saltar, volumen, posición) van directas a Soloist por WebSocket. La
 Web API solo se usa para lo que Soloist no sabe hacer: leer la biblioteca, buscar y empezar una lista
@@ -142,29 +143,91 @@ abrir el computador, y el tiempo dormido no cuenta. En los portátiles con suspe
 avisa a quien se lo pide. La app no lo pide, porque ahí el aviso podría llegar también cuando solo se apaga la
 pantalla, y cortaría la música sin razón.
 
+## En Linux
+
+Es la misma app: las decisiones, las pantallas y los textos salen del mismo núcleo. Se hizo pensando en CachyOS con KDE
+Plasma, sin nada que la amarre a esa distribución.
+
+| Pieza | En Windows | En Linux |
+|---|---|---|
+| Ventana | Win32 | Wayland, y X11 donde no lo hay |
+| Dibujo de las letras | GDI, con Segoe UI | Uno propio, con la letra que use el escritorio |
+| Conexión | WinHTTP | rustls, con los certificados del sistema |
+| Bandeja y su menú | Win32 | StatusNotifierItem, que es lo que usan Plasma y casi todos los paneles |
+| Teclas multimedia | Win32 | MPRIS, que además muestra la canción en el panel del escritorio |
+| Permiso guardado | DPAPI | systemd 256 o más nuevo. Si no está, un archivo que solo abre la cuenta |
+| Que el motor no quede suelto | Objeto de trabajo | El núcleo lo cierra si la app muere, y una marca en su entorno permite encontrar a sus ayudantes |
+| Carpeta del programa | `%LOCALAPPDATA%\Programs\Sonus` | `~/.local/bin/sonus` |
+| Datos | `%LOCALAPPDATA%\Sonus` | `~/.local/share/sonus` y `~/.cache/sonus` |
+
+**Un solo ejecutable para todas las distribuciones.** Se compila con musl y no pide ninguna biblioteca, así que no hay un
+paquete por distribución. GTK y Qt quedaron fuera por lo mismo que en Windows no hay un motor de interfaz: ocupan más que
+toda la app. La ventana, la bandeja, los controles multimedia, los avisos y los menús hablan directo con el escritorio, y
+lo que un escritorio no tenga simplemente no aparece.
+
+**Instalarse** es igual que en Windows: el mismo archivo, abierto desde cualquier carpeta, se copia a su lugar, queda en el
+menú de aplicaciones con su icono y sigue desde ahí. Uno más nuevo la actualiza, y la ficha del menú trae las opciones de
+salir y desinstalar.
+
+**Sin bandeja.** GNOME no muestra esos iconos sin una extensión. Ahí, al cerrar la ventana con música la app sigue y lo
+avisa una vez, y abrirla de nuevo trae la ventana. En pausa termina, para no quedar abierta donde nadie la ve.
+
+**El cortafuegos.** La primera vez, el celular busca al motor en la red de la casa y lo llama. En Windows el sistema pregunta
+si lo deja pasar; en Linux los cortafuegos lo bloquean callados, y CachyOS y openSUSE los traen encendidos. El motor atiende
+en un puerto distinto cada vez, así que no sirve dejar una regla fija. Sonus mira si ufw o firewalld están activos y escribe
+la orden exacta, que abre ese puerto por 10 minutos y lo cierra sola. La persona la pega en una terminal y ve lo que hace:
+Sonus nunca pide la contraseña de administrador.
+
+**La memoria** es la columna Memoria del Monitor del sistema de Plasma, que los demás monitores llaman PSS: cada parte que
+se comparte con otros programas se divide entre los que la usan. Medida en Plasma 6.8, con música simulada, en MB:
+
+| Momento | La app |
+|---|---:|
+| **Ventana abierta, con música** | **7,8** |
+| **En la bandeja, con música** | **1,6** |
+| **En pausa más de 10 minutos** | **2,4** |
+
+De lo que ocupa con la ventana abierta, cerca de 3 MB son el propio programa y otros tantos la imagen de la ventana, que se
+cuenta a medias con el escritorio. Los datos de la app rondan 1 MB. La letra casi no pesa: se lee del archivo que ya usan los
+demás programas.
+
+El tope que Windows le pone al motor aquí no sirve, porque Linux detiene al programa que lo pasa mientras le busca memoria, y
+la música se cortaría. En vez de eso se recupera lo que no usa. El motor se carga casi entero al partir y después toca una
+parte chica: sin cuenta, 0,4 de 25 MB en cinco segundos. Al cerrar la ventana, y cada tanto si crece, Sonus mira por cinco
+segundos qué está usando y le pide al núcleo que recupere el resto. Son copias de lo que ya está en el disco, así que nada va
+a dar al intercambio y lo que haga falta vuelve solo. En reposo queda en 7 MB. Con música no se pudo medir.
+
+Eso solo se puede en un grupo de procesos propio, que es como abren los programas Plasma y GNOME, y con un núcleo 6.9 o más
+nuevo. En Cinnamon, XFCE o MATE todos comparten uno, y la app no toca la memoria de los demás: el motor queda como está.
+
+**Lo que no cubre.** La escritura de chino, japonés o coreano con un método de entrada, las pantallas táctiles en Wayland y
+los equipos que no son x86 de 64 bits. En XFCE y MATE no siempre se sabe si el tema es oscuro, así que ahí puede hacer falta
+elegirlo en los ajustes.
+
 ## Seguridad
 
 | Qué podría pasar | Qué lo impide |
 |---|---|
 | Que alguien vea tu contraseña | Entras en la página de Spotify, en tu navegador. La app solo recibe un permiso |
 | Que otro programa se quede con ese permiso cuando llega | PKCE, un sello distinto en cada intento y una dirección que solo atiende a este equipo |
-| Que alguien copie la carpeta de datos | El permiso va cifrado con DPAPI, ligado a tu cuenta de Windows. El de corta duración vive solo en memoria |
-| Que el motor descargado no sea el de Spotify | Solo se ejecuta si la firma digital es válida, no está revocada y es de Spotify AB |
+| Que alguien copie la carpeta de datos | El permiso va cifrado con DPAPI, ligado a tu cuenta de Windows. En Linux lo cifra systemd con una llave que solo lee el administrador; donde no puede, nadie más que tu cuenta abre el archivo, pero una copia sí se podría leer. El de corta duración vive solo en memoria |
+| Que el motor descargado no sea el de Spotify | Solo se ejecuta si la firma digital es válida, no está revocada y es de Spotify AB. El de Linux no viene firmado: ahí la garantía es la conexión cifrada con el servidor de Spotify |
 | Que otro proceso vea la clave de Soloist | Se entrega por la entrada del programa, nunca en la línea de órdenes, y la app no guarda copia |
 | Que una página web maneje la música | El puerto del motor no pide clave ni mira quién llama, y eso no se puede cambiar. Por eso atiende en una dirección al azar entre 16 millones que solo existen dentro del equipo: probar los puertos de `127.0.0.1` no encuentra nada |
 | Que una respuesta mal armada tome el control | Rust con límites de tamaño y de profundidad en todo lo que se lee. Las carátulas se decodifican solo si vienen de servidores de Spotify |
 | Que alguien espíe o cambie lo que viaja | Solo TLS 1.2 o 1.3, solo dominios de Spotify, sin redirecciones, cookies ni credenciales de Windows |
-| Que un programa cuele una biblioteca falsa | Solo se cargan bibliotecas de la carpeta del sistema y firmadas por Microsoft |
-| Que el motor quede suelto | Corre dentro de un objeto de trabajo: si la app muere, Windows lo cierra |
+| Que un programa cuele una biblioteca falsa | Solo se cargan bibliotecas de la carpeta del sistema y firmadas por Microsoft. En Linux la app no carga ninguna |
+| Que el motor quede suelto | Corre dentro de un objeto de trabajo: si la app muere, Windows lo cierra. En Linux lo cierra el núcleo |
 | Que borrar no borre | «Desconectar y borrar mis datos» espera a que el motor suelte sus archivos, borra y comprueba, también en la carpeta del otro nombre si quedó de antes. Si algo queda, lo dice. Lo que Spotify responda después a un pedido anterior se descarta |
 
-Sin telemetría, sin permisos de administrador y con una sola dependencia externa en tiempo de ejecución
-además de las definiciones de Windows: el lector de JPEG. El registro de errores de la app nunca incluye
+Sin telemetría, sin permisos de administrador y, en Windows, con una sola dependencia externa en tiempo de ejecución
+además de las definiciones del sistema: el lector de JPEG. En Linux se suman las que hacen lo que Windows ya trae: la conexión
+cifrada, las letras, el teclado, los protocolos de Wayland y de X11 y el lector de PNG. Todas van con la versión fija. El
+registro de errores de la app nunca incluye
 permisos, claves ni lo que suena. El que escribe el motor sí nombra las canciones: queda solo en tu equipo y
 empieza de cero cada vez que el motor se enciende.
 
-Lo que ninguna app puede evitar es que un programa malicioso que ya corre con tu cuenta de Windows haga lo
-mismo que puedes hacer tú.
+Lo que ninguna app puede evitar es que un programa malicioso que ya corre con tu cuenta haga lo mismo que puedes hacer tú.
 
 ## Reglas de Spotify que marcan el diseño
 
@@ -193,7 +256,8 @@ claro y clara sobre negro.
 Sin color, lo que suena se reconoce por la forma: tres barras en lugar del número, y la fila rellena. Los colores siguen
 a Windows, salvo que en los ajustes se elija uno.
 
-Toda la letra es Segoe UI, la de Windows: no hay que cargar otra ni incluirla en el ejecutable.
+Toda la letra es la del sistema: Segoe UI en Windows y la que tenga el escritorio en Linux. No hay que incluir ninguna en el
+ejecutable.
 
 ## Fuera de alcance
 

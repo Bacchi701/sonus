@@ -1,8 +1,9 @@
 # Sonus
 
-Una app de escritorio para Windows que reproduce Spotify con tu cuenta Premium y casi no gasta memoria.
+Una app de escritorio para Windows y Linux que reproduce Spotify con tu cuenta Premium y casi no gasta memoria.
 Tiene tu biblioteca, buscador, cola, controles y música en segundo plano desde la bandeja. Está hecha
-desde cero en Rust, pesa 1,1 MB y es solo para uso personal, sin fines comerciales. No es un producto de Spotify.
+desde cero en Rust y es un solo archivo, de 1,1 MB en Windows y 5,1 MB en Linux. Es solo para uso personal, sin fines
+comerciales. No es un producto de Spotify.
 
 ![Sonus con una canción sonando](docs/capturas/sonando.png)
 
@@ -10,42 +11,67 @@ desde cero en Rust, pesa 1,1 MB y es solo para uso personal, sin fines comercial
 
 ## Cuánta memoria usa
 
-Es la columna Memoria del Administrador de tareas, en MB, medida en un Windows real.
+En MB. Es la columna Memoria del Administrador de tareas de Windows y del Monitor del sistema de Plasma, medida en un
+Windows real y en un Plasma 6.8 completo.
 
-| Situación | Meta en total | De eso, la app | Medido: la app | Lo más que puede llegar a sumar todo |
+| Situación | Meta en total | De eso, la app | La app en Windows | La app en Linux |
 |---|---:|---:|---:|---:|
-| Ventana abierta, con música | 75 | 15 | **2,6** (7,3 recién usada) | 67 |
-| En la bandeja, con música | 66 | 6 | **1,8** | 62 |
-| En pausa más de 10 minutos | 6 | 6 | **0,5** | 0,5, porque el motor se apaga |
+| Ventana abierta, con música | 75 | 15 | **2,6** (7,3 recién usada) | **7,8** |
+| En la bandeja, con música | 66 | 6 | **1,8** | **1,6** |
+| En pausa más de 10 minutos | 6 | 6 | **0,5** | **2,4** |
 
 El sonido lo pone [Soloist](https://developer.spotify.com/documentation/soloist), el motor oficial de
-Spotify, que corre aparte. Sin cuenta no puede sonar, así que lo que ocupa mientras suena no se pudo medir
-aquí: por eso la última columna no es una medición, sino el máximo posible con el tope que Windows le hace
-respetar al motor. Cuando la uses, Sonus va anotando cada caso y lo muestra al hacer clic en la cifra de
-memoria, abajo a la izquierda.
+Spotify, que corre aparte y se apaga a los 10 minutos en pausa. Sin cuenta no puede sonar, así que lo que ocupa mientras
+suena no se pudo medir aquí.
+
+- **En Windows** el sistema le hace respetar un tope de 56 MB. Con eso, lo más que puede llegar a sumar todo son 67 MB con
+  la ventana abierta y 62 MB en la bandeja.
+- **En Linux** un tope así cortaría la música. Lo que hace Sonus es pedirle al sistema que recupere lo que el motor no está
+  usando: en reposo pasa de 25 a 7 MB. Con música no hay una cifra asegurada.
+
+Cuando la uses, Sonus va anotando cada caso y lo muestra al hacer clic en la cifra de memoria, abajo a la izquierda.
 
 ## Instalarla
 
 Se hace una sola vez y toma unos cinco minutos. Al abrirla por primera vez, la misma ventana te lleva por los
 pasos 2 a 4, con botones que abren cada página.
 
-1. **Descarga** [`Sonus.exe`](https://github.com/Bacchi701/sonus/raw/medicion/Sonus.exe)
-   y ábrelo. Se instala solo: queda en el menú Inicio y en Aplicaciones instaladas, y después puedes borrar el archivo
-   descargado. No pide permisos de administrador. Como no tiene un certificado pagado, Windows avisa que no conoce al autor: si el navegador pregunta, elige
-   **Conservar**, y la primera vez que lo abras, **Más información** y después **Ejecutar de todas formas**.
+1. **Descarga** el archivo de tu sistema y ábrelo. Se instala solo, sin permisos de administrador, y después puedes
+   borrar lo que descargaste.
+   - **Windows:** [`Sonus.exe`](https://github.com/Bacchi701/sonus/raw/medicion/Sonus.exe). Queda
+     en el menú Inicio y en Aplicaciones instaladas. Como no tiene un certificado pagado, Windows avisa que no conoce al
+     autor: si el navegador pregunta, elige **Conservar**, y la primera vez que lo abras, **Más información** y después
+     **Ejecutar de todas formas**.
+   - **Linux:** [`Sonus`](https://github.com/Bacchi701/sonus/raw/medicion-linux/Sonus). Queda en el
+     menú de aplicaciones. El navegador lo guarda sin permiso para ejecutarse: Plasma te pregunta y se lo da al hacerle
+     doble clic. En otro escritorio, o desde una terminal: `chmod +x Sonus && ./Sonus`.
 2. **Conecta tu biblioteca.** Spotify pide que cada persona registre su propia app. En
    [el panel](https://developer.spotify.com/dashboard) elige *Create app*, ponle cualquier nombre y descripción,
    pega `http://127.0.0.1:8898/chincol` en *Redirect URI*, marca *Web API* y guarda. Después copia el
    *Client ID* en Sonus. Esa dirección termina en `chincol`, el primer nombre de la app, para que siga sirviendo
    lo que ya estaba registrado.
 3. **Instala el motor de sonido.** Crea tu [clave de Soloist](https://developer.spotify.com/dashboard/soloist)
-   y pégala. Sonus descarga el motor desde Spotify y revisa su firma digital antes de usarlo.
-4. **Empareja.** Si Windows pregunta por el firewall, permite las redes privadas. Abre la app oficial de Spotify
-   en este computador, o en tu celular conectado a la misma red, pon cualquier canción, toca el icono de
-   dispositivos y elige **Sonus**. Si desde una no conecta, prueba desde la otra.
+   y pégala. Sonus descarga el motor desde Spotify. En Windows revisa su firma digital antes de usarlo; el de Linux,
+   Spotify no lo firma. Si a tu distribución le falta algo que el motor necesita, Sonus te da la orden que lo instala.
+4. **Empareja.** Abre la app de Spotify en tu celular conectado a la misma red, pon cualquier canción, toca el icono de
+   dispositivos y elige **Sonus**. También se puede desde la app oficial de un computador, aunque la de Linux no siempre
+   conecta.
+   - **Windows:** si pregunta por el firewall, permite las redes privadas.
+   - **Linux:** si el cortafuegos no deja entrar al celular, como pasa en CachyOS recién instalado, Sonus te da una orden
+     para pegar en una terminal. Le abre paso por 10 minutos y después lo cierra sola.
 
-Para tenerla a mano, búscala en el menú Inicio, haz clic derecho y elige **Anclar a Inicio**. Después puedes
-desinstalar la app oficial, porque Sonus no la necesita.
+Después puedes desinstalar la app oficial, porque Sonus no la necesita.
+
+### En qué Linux anda
+
+Se necesita un equipo x86 de 64 bits y una distribución con glibc 2.38 o más nueva, que es lo que pide el motor de Spotify:
+CachyOS, Arch, Fedora 39, Ubuntu 24.04, Linux Mint 22, Debian 13, openSUSE Leap 16, o posteriores. En las más viejas Sonus
+abre y explica por qué no puede sonar. Funciona en Wayland y en X11, con PipeWire o PulseAudio.
+
+**Dónde se probó.** Una prueba automática la instala y la usa como lo haría una persona, en Wayland y en X11, dentro de
+CachyOS, Arch, Fedora 45, openSUSE Tumbleweed, Linux Mint 22, Ubuntu 24.04 y 26.04 y Debian 13. Aparte se revisó en los
+escritorios completos de Plasma 6.8, GNOME 46 con la bandeja de Ubuntu, Cinnamon 6.0 y XFCE. Todo eso fue con un Spotify de
+mentira: el motor de verdad se instala, se enciende y contesta, pero en Linux todavía no ha sonado con una cuenta Premium.
 
 Si tu Windows 11 tiene encendido el *Control inteligente de aplicaciones*, no deja abrir ningún programa sin
 certificado ni permite excepciones. En ese caso hay que apagarlo en Seguridad de Windows, Control de
@@ -53,9 +79,9 @@ aplicaciones y navegador.
 
 ### Actualizarla
 
-Descarga el `Sonus.exe` nuevo y ábrelo. Cierra la que estaba abierta, aunque sea Chincol, su primer nombre, ocupa su lugar
-y sigue con tu cuenta, tu motor y tus ajustes. Si antes la usabas como archivo suelto, borra ese archivo y vuelve a
-anclarla desde el menú Inicio.
+Descarga el archivo nuevo y ábrelo. Cierra la que estaba abierta, ocupa su lugar y sigue con tu cuenta, tu motor y tus
+ajustes. En Windows también reemplaza a Chincol, su primer nombre. Si ahí la usabas como archivo suelto, borra ese archivo
+y vuelve a anclarla desde el menú Inicio.
 
 ## Usarla
 
@@ -74,9 +100,12 @@ Al cerrar la ventana la música sigue y queda el icono junto al reloj. Clic en e
 derecho para pausar, saltar o salir. Las teclas multimedia del teclado funcionan siempre. Si suspendes el equipo,
 la música se pausa y te espera en el mismo punto.
 
+En un escritorio de Linux sin iconos junto al reloj, como GNOME sin extensiones, la música también sigue al cerrar la
+ventana: para volver, abre Sonus otra vez. Si está en pausa, cerrar la ventana la termina.
+
 Con clic derecho sobre una canción puedes agregarla a la cola, guardarla, ir a su álbum o a su artista y
-abrirla en Spotify. En los ajustes puedes hacer que parta con Windows, igualar el volumen entre canciones y
-elegir colores claros u oscuros. Si no eliges, siguen a los de Windows.
+abrirla en Spotify. En los ajustes puedes hacer que parta con el equipo, igualar el volumen entre canciones y
+elegir colores claros u oscuros. Si no eliges, siguen a los del sistema.
 
 La barra de abajo es también la línea de tiempo: se va llenando con la canción. Pasa el puntero para ver el minuto y haz
 clic en cualquier parte libre para saltar ahí.
@@ -94,7 +123,7 @@ interrumpe. Cuando pulses reproducir, la música pasa a este equipo y sigue en e
 | Qué pasa | Qué hacer |
 |---|---|
 | La página de Spotify da un error en vez de pedirte permiso | El *Client ID* quedó mal copiado, o la *Redirect URI* no es idéntica a la del paso 2 |
-| Sonus no aparece entre los dispositivos | Revisa que el celular esté en la misma red, que el firewall permita las redes privadas y que no haya una VPN encendida |
+| Sonus no aparece entre los dispositivos | Revisa que el celular esté en la misma red, que el firewall lo deje entrar (paso 4) y que no haya una VPN encendida |
 | «Spotify no aceptó la conexión» al emparejar | La clave de Soloist tiene que ser de la misma cuenta Premium. Pulsa **Cambiar la clave** |
 | «Sin conexión con Spotify, reintentando» | Nada: Sonus insiste solo durante 10 minutos y sigue donde iba |
 | Se salta una canción | Spotify no la entregó en dos intentos. Sonus lo dice y sigue con la próxima |
@@ -102,8 +131,10 @@ interrumpe. Cuando pulses reproducir, la música pasa a este equipo y sigue en e
 ## Seguridad
 
 - Entras en la página de Spotify, en tu navegador. Sonus nunca ve tu contraseña.
-- El permiso queda cifrado y ligado a tu cuenta de Windows. La clave de Soloist la guarda el propio motor.
-- El motor solo se ejecuta si la firma digital es válida y es de Spotify AB.
+- En Windows el permiso queda cifrado y ligado a tu cuenta. En Linux también, si tu distribución trae systemd 256 o más
+  nuevo; si no, queda en un archivo que solo tu cuenta puede abrir. La clave de Soloist la guarda el propio motor.
+- El motor se descarga directo de Spotify con una conexión cifrada. En Windows, además, solo se ejecuta si la firma digital
+  es válida y es de Spotify AB.
 - Solo habla con servidores de Spotify y siempre cifrado. No tiene telemetría ni manda nada a nadie más.
 - **Ajustes, Desconectar y borrar mis datos** quita todo de tu equipo y comprueba que de verdad se borró.
 
@@ -121,23 +152,29 @@ El detalle, con las amenazas que se revisaron, está en [docs/diseno.md](docs/di
 
 ## Quitarla
 
-En Configuración de Windows, **Aplicaciones instaladas**, busca Sonus y elige **Desinstalar**. Cierra la app y borra el
-programa, el motor, tu permiso, la clave y los ajustes.
+- **Windows:** en Configuración, **Aplicaciones instaladas**, busca Sonus y elige **Desinstalar**.
+- **Linux:** en el menú de aplicaciones, clic derecho en Sonus y **Desinstalar Sonus**. O desde una terminal,
+  `~/.local/bin/sonus --desinstalar`.
+
+Cierra la app y borra el programa, el motor, tu permiso, la clave y los ajustes.
 
 ## Desarrollo
 
-El código está en dos partes: `src/nucleo` es lógica pura y se prueba en cualquier sistema, `src/plataforma`
-es todo lo que toca Windows. Hay un Spotify de mentira para probar la app sin cuenta.
+El código está en dos partes: `src/nucleo` es lógica pura, igual en todas partes, y `src/plataforma` es todo lo que toca
+el sistema, con lo de Linux en `src/plataforma/linux`. Hay un Spotify de mentira para probar la app sin cuenta.
 
 ```sh
-cargo test --lib                                  # lógica, en cualquier sistema
-cargo build --release                             # la app, en Windows
+cargo test --lib                                                       # en Linux necesita Xvfb y setxkbmap
+cargo build --release                                                  # la app, en Windows
+cargo build --release --target x86_64-unknown-linux-musl --bin Sonus   # la app, en Linux
 
 # Contra el Spotify de mentira
 cargo build --release --features simulacion --bin Sonus --example soloist_simulado
 python herramientas/medir.py --app target/release/Sonus.exe --motor target/release/examples/soloist_simulado.exe
+python3 herramientas/medir_linux.py --app target/release/Sonus --motor target/release/examples/soloist_simulado
 ```
 
-Para sacar una versión nueva, lanza **Probar** en la pestaña Actions. Compila en un Windows real, corre las
-pruebas, revisa el ejecutable con el antivirus, usa la app como lo haría una persona y mide la memoria. Deja las
-cifras y las capturas en la rama `medicion`, y cambia el ejecutable de esa rama solo si todo salió bien.
+Para sacar una versión nueva, lanza **Probar** y **Probar en Linux** en la pestaña Actions. Cada una compila en una máquina
+real, corre las pruebas, usa la app como lo haría una persona y mide la memoria. La de Windows además revisa el ejecutable
+con el antivirus, y la de Linux repite todo dentro de otras distribuciones. Dejan las cifras, las capturas y el ejecutable
+en las ramas `medicion` y `medicion-linux`, y solo cambian el ejecutable si todo salió bien.
