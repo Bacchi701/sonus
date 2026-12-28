@@ -1091,7 +1091,11 @@ pub mod pruebas {
         lee.read_to_string(&mut texto).unwrap();
         assert_eq!(texto, "hola");
         drop(otro);
-        assert!(bus.recibir().is_err(), "se cortó");
+        // Si otra prueba está abriendo un programa, ese tiene por un instante una copia del enchufe y todavía no se corta.
+        let limite = Instant::now() + Duration::from_secs(5);
+        while bus.recibir().is_ok() {
+            assert!(Instant::now() < limite, "no se enteró de que se cortó");
+        }
     }
 
     #[test]

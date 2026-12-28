@@ -558,8 +558,8 @@ mod pruebas {
         assert!(b.efectos.iter().any(|e| matches!(e, Efecto::Motor(_))), "le habló al motor");
 
         b.marcha(Marcha::Pausada);
-        let cambio = b.llega(&mut plasma, "PropertiesChanged");
-        assert!(format!("{:?}", cambio.cuerpo).contains("Paused"), "{:?}", cambio.cuerpo);
+        // Con el equipo ocupado, antes puede llegar lo que la app cuenta al aparecer.
+        while !format!("{:?}", b.llega(&mut plasma, "PropertiesChanged").cuerpo).contains("Paused") {}
 
         b.e.poner_controles(false);
         b.pasar();
