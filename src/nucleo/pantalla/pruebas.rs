@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::nucleo::ajustes::Ajustes;
-use crate::nucleo::app::{AvisoMotor, BotonAsistente, EstadoMotor, Opcion};
+use crate::nucleo::app::{AvisoMotor, BotonAsistente, EstadoMotor, Opcion, Sesion};
 use crate::nucleo::consumo::Medicion;
 use crate::nucleo::distribucion::Columna;
 use crate::nucleo::escena::MedidorSimple;
@@ -288,6 +288,29 @@ fn la_cifra_de_memoria_se_lee_completa() {
             })
             .expect("no está la cifra");
         assert!(MedidorSimple(m.escala).ancho(texto, fuente) <= r.an, "«{texto}» cortado en {m:?}");
+    }
+}
+
+#[test]
+fn el_aviso_de_que_hay_que_volver_a_entrar_se_lee_completo() {
+    for m in tamanos() {
+        let mut app = preparada(m);
+        app.sesion = Sesion::Vencida;
+        let e = ver(&app);
+        let Some(boton) = e.zonas.iter().find(|z| z.accion == Accion::VolverAEntrar) else {
+            assert!(e.d.biblioteca.is_none(), "falta el botón en {m:?}");
+            continue;
+        };
+        let (texto, fuente) = e
+            .trazadas
+            .iter()
+            .find_map(|t| match t {
+                Trazada::Texto { r, texto, fuente, .. } if *r == boton.r => Some((texto, *fuente)),
+                _ => None,
+            })
+            .unwrap();
+        assert!(texto.ends_with("Volver a entrar"));
+        assert!(MedidorSimple(m.escala).ancho(texto, fuente) <= boton.r.an, "«{texto}» cortado en {m:?}");
     }
 }
 

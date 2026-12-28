@@ -57,7 +57,10 @@ impl Obra<'_> {
             let r = fila.margen(-self.p(4), 0);
             let encima = self.encima(Accion::VolverAEntrar);
             self.redondo(r, 6, if encima { self.t.avance } else { self.t.barra });
-            let texto = "Tu permiso venció. Volver a entrar";
+            // Con la letra de algunos escritorios de Linux no cabe entero.
+            let entero = "Tu permiso venció. Volver a entrar";
+            let cabe = self.ancho(entero, Fuente::CuerpoFuerte) <= r.an;
+            let texto = if cabe { entero } else { "Volver a entrar" };
             self.texto(r, texto, Fuente::CuerpoFuerte, self.t.tinta, Lado::Centro);
             self.zona(r, Accion::VolverAEntrar);
             return;
