@@ -16,9 +16,9 @@ Windows real y en un Plasma 6.8 completo.
 
 | Situación | Meta en total | De eso, la app | La app en Windows | La app en Linux |
 |---|---:|---:|---:|---:|
-| Ventana abierta, con música | 75 | 15 | **2,6** (7,3 recién usada) | **7,8** |
-| En la bandeja, con música | 66 | 6 | **1,8** | **1,6** |
-| En pausa más de 10 minutos | 6 | 6 | **0,5** | **2,4** |
+| Ventana abierta, con música | 75 | 15 | **2,6** (7,3 recién usada) | **8,8** (9,0 recién usada) |
+| En la bandeja, con música | 66 | 6 | **1,8** | **1,3** (3,3 al cambiar de canción) |
+| En pausa más de 10 minutos | 6 | 6 | **0,5** | **1,2** |
 
 El sonido lo pone [Soloist](https://developer.spotify.com/documentation/soloist), el motor oficial de
 Spotify, que corre aparte y se apaga a los 10 minutos en pausa. Sin cuenta no puede sonar, así que lo que ocupa mientras
@@ -26,8 +26,8 @@ suena no se pudo medir aquí.
 
 - **En Windows** el sistema le hace respetar un tope de 56 MB. Con eso, lo más que puede llegar a sumar todo son 67 MB con
   la ventana abierta y 62 MB en la bandeja.
-- **En Linux** un tope así cortaría la música. Lo que hace Sonus es pedirle al sistema que recupere lo que el motor no está
-  usando: en reposo pasa de 25 a 7 MB. Con música no hay una cifra asegurada.
+- **En Linux** un tope así cortaría la música. En Plasma y GNOME, Sonus le pide al sistema que recupere lo que el motor no
+  está usando: en reposo pasa de 25 a 7 MB. Con música no hay una cifra asegurada.
 
 Cuando la uses, Sonus va anotando cada caso y lo muestra al hacer clic en la cifra de memoria, abajo a la izquierda.
 
@@ -62,6 +62,10 @@ pasos 2 a 4, con botones que abren cada página.
 
 Después puedes desinstalar la app oficial, porque Sonus no la necesita.
 
+Si tu Windows 11 tiene encendido el *Control inteligente de aplicaciones*, no deja abrir ningún programa sin
+certificado ni permite excepciones. En ese caso hay que apagarlo en Seguridad de Windows, Control de
+aplicaciones y navegador.
+
 ### En qué Linux anda
 
 Se necesita un equipo x86 de 64 bits y una distribución con glibc 2.38 o más nueva, que es lo que pide el motor de Spotify:
@@ -72,10 +76,6 @@ abre y explica por qué no puede sonar. Funciona en Wayland y en X11, con PipeWi
 CachyOS, Arch, Fedora 45, openSUSE Tumbleweed, Linux Mint 22, Ubuntu 24.04 y 26.04 y Debian 13. Aparte se revisó en los
 escritorios completos de Plasma 6.8, GNOME 46 con la bandeja de Ubuntu, Cinnamon 6.0 y XFCE. Todo eso fue con un Spotify de
 mentira: el motor de verdad se instala, se enciende y contesta, pero en Linux todavía no ha sonado con una cuenta Premium.
-
-Si tu Windows 11 tiene encendido el *Control inteligente de aplicaciones*, no deja abrir ningún programa sin
-certificado ni permite excepciones. En ese caso hay que apagarlo en Seguridad de Windows, Control de
-aplicaciones y navegador.
 
 ### Actualizarla
 

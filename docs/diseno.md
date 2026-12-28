@@ -178,14 +178,24 @@ en un puerto distinto cada vez, así que no sirve dejar una regla fija. Sonus mi
 la orden exacta, que abre ese puerto por 10 minutos y lo cierra sola. La persona la pega en una terminal y ve lo que hace:
 Sonus nunca pide la contraseña de administrador.
 
+**El permiso.** Donde hay un chip TPM, systemd lo usa, y contestar puede tomarle varios segundos. Por eso solo se le pide una
+llave, y una sola vez: con ella la app cifra el permiso cada vez que Spotify lo renueva. Se lee cuando hace falta la primera
+lista, con la ventana ya abierta.
+
 **La memoria** es la columna Memoria del Monitor del sistema de Plasma, que los demás monitores llaman PSS: cada parte que
-se comparte con otros programas se divide entre los que la usan. Medida en Plasma 6.8, con música simulada, en MB:
+se comparte con otros programas se divide entre los que la usan. Medida en Plasma 6.8, con música simulada, en MB. Cada cifra
+es la mayor que se vio una vez que se asienta:
 
 | Momento | La app |
 |---|---:|
-| **Ventana abierta, con música** | **7,8** |
-| **En la bandeja, con música** | **1,6** |
-| **En pausa más de 10 minutos** | **2,4** |
+| Ventana recién usada | 9,0 |
+| **Ventana abierta, con música** | **8,8** |
+| **En la bandeja, con música** | **1,3** |
+| **En pausa más de 10 minutos** | **1,2** |
+
+En la bandeja la app casi siempre duerme. Si algo la despierta, como una tecla o un cambio de canción, sube a 3,3 MB por unos
+segundos: cuando lleva 8 sin nada que hacer, suelta las partes del programa que usó. Son copias de lo que está en el disco,
+así que vuelven solas cuando hacen falta. Lo más que se vio ahí fueron 4,0 MB, recién cerrada la ventana.
 
 De lo que ocupa con la ventana abierta, cerca de 3 MB son el propio programa y otros tantos la imagen de la ventana, que se
 cuenta a medias con el escritorio. Los datos de la app rondan 1 MB. La letra casi no pesa: se lee del archivo que ya usan los
@@ -210,7 +220,7 @@ elegirlo en los ajustes.
 |---|---|
 | Que alguien vea tu contraseña | Entras en la página de Spotify, en tu navegador. La app solo recibe un permiso |
 | Que otro programa se quede con ese permiso cuando llega | PKCE, un sello distinto en cada intento y una dirección que solo atiende a este equipo |
-| Que alguien copie la carpeta de datos | El permiso va cifrado con DPAPI, ligado a tu cuenta de Windows. En Linux lo cifra systemd con una llave que solo lee el administrador; donde no puede, nadie más que tu cuenta abre el archivo, pero una copia sí se podría leer. El de corta duración vive solo en memoria |
+| Que alguien copie la carpeta de datos | El permiso va cifrado con DPAPI, ligado a tu cuenta de Windows. En Linux, con una llave que systemd solo le entrega a tu cuenta en ese equipo; donde no está, nadie más que tu cuenta abre el archivo, pero una copia sí se podría leer. El de corta duración vive solo en memoria |
 | Que el motor descargado no sea el de Spotify | Solo se ejecuta si la firma digital es válida, no está revocada y es de Spotify AB. El de Linux no viene firmado: ahí la garantía es la conexión cifrada con el servidor de Spotify |
 | Que otro proceso vea la clave de Soloist | Se entrega por la entrada del programa, nunca en la línea de órdenes, y la app no guarda copia |
 | Que una página web maneje la música | El puerto del motor no pide clave ni mira quién llama, y eso no se puede cambiar. Por eso atiende en una dirección al azar entre 16 millones que solo existen dentro del equipo: probar los puertos de `127.0.0.1` no encuentra nada |
