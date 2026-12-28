@@ -190,9 +190,10 @@ impl Anfitrion {
                 self.entrada = None;
                 self.red.salir();
                 self.motor.apagar_del_todo();
-                if !archivos::borrar_datos() {
-                    let carpeta = archivos::base().display();
-                    let aviso = format!("Algo quedó sin borrar. Sal de Sonus y borra la carpeta {carpeta}.");
+                let quedan = archivos::borrar_datos();
+                if !quedan.is_empty() {
+                    let lista: Vec<_> = quedan.iter().map(|r| r.display().to_string()).collect();
+                    let aviso = format!("Algo quedó sin borrar. Sal de Sonus y borra {}.", lista.join(" y "));
                     self.app.anunciar(aviso, reloj());
                 }
             }

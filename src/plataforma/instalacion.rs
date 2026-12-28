@@ -154,10 +154,7 @@ pub fn desinstalar(argumento: Option<&str>) {
     if let Some(acceso) = acceso() {
         let _ = fs::remove_file(acceso);
     }
-    let mut quedan = Vec::new();
-    if !archivos::borrar_todo() {
-        quedan.push(archivos::base().to_path_buf());
-    }
+    let mut quedan = archivos::borrar_todo();
     if let Some(carpeta) = carpeta().filter(|c| c.exists()) {
         // Un programa abierto no se puede borrar, pero sí mover. Lo que queda en la carpeta temporal es
         // solo esta copia del programa, y Windows la limpia. Se usa la de esta misma carpeta y no la de `TEMP`,

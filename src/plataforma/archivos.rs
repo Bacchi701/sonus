@@ -98,18 +98,67 @@ fn fecha(segundos: u64) -> String {
     format!("{ano:04}-{mes:02}-{dia:02} {:02}:{:02}:{:02}Z", s / 3600, s / 60 % 60, s % 60)
 }
 
-/// Borra todo lo que identifica a la persona. El motor instalado se conserva, sin su clave. Falso si
-/// algo no se pudo borrar.
-pub fn borrar_datos() -> bool {
-    let motor = |nombre| ruta(MOTOR).join(nombre);
-    let todo =
-        [ruta(SESION), ruta(REGISTRO), ruta(CACHE), motor("datos"), motor("cache"), motor("motor.log")];
-    borrar(&todo, Duration::from_secs(2))
+/// La carpeta con el otro nombre de la app, que pudo quedar de antes con un permiso y una clave. Este arranque no
+/// la usa, pero un borrado también la incluye.
+fn la_otra() -> Option<PathBuf> {
+    // En las pruebas los datos están en `SONUS_DATOS`, y lo que haya en el perfil de verdad no se toca.
+    #[cfg(feature = "simulacion")]
+    if std::env::var_os("SONUS_DATOS").is_some() {
+        return None;
+    }
+    Some(otra(base()))
 }
 
-/// Borra la carpeta completa, con el motor y los ajustes. Solo al desinstalar.
-pub fn borrar_todo() -> bool {
-    borrar(&[base().to_path_buf()], Duration::from_secs(5))
+fn otra(elegida: &Path) -> PathBuf {
+    elegida.with_file_name(if elegida.ends_with(ANTERIOR) { NOMBRE } else { ANTERIOR })
+}
+
+/// Borra todo lo que identifica a la persona. El motor instalado se conserva, sin su clave. Devuelve las
+/// carpetas donde quedó algo.
+pub fn borrar_datos() -> Vec<PathBuf> {
+    vaciar(base(), &personales(base()), la_otra().as_deref(), Duration::from_secs(2))
+}
+
+/// Borra la carpeta completa, con el motor y los ajustes. Solo al desinstalar. Devuelve las que quedaron.
+pub fn borrar_todo() -> Vec<PathBuf> {
+    vaciar(base(), &[base().to_path_buf()], la_otra().as_deref(), Duration::from_secs(5))
+}
+
+fn personales(carpeta: &Path) -> Vec<PathBuf> {
+    let motor = carpeta.join(MOTOR);
+    let sesion = carpeta.join(SESION);
+    vec![
+        sesion.with_extension("nuevo"),
+        sesion,
+        carpeta.join(REGISTRO),
+        carpeta.join(CACHE),
+        motor.join("datos"),
+        motor.join("cache"),
+        motor.join("motor.log"),
+    ]
+}
+
+/// Borra `rutas`, que son de la carpeta `elegida`, y todo lo de la app en la `otra`. De esa se quita solo lo que
+/// lleva nuestros nombres, por si otro programa usa una carpeta llamada igual.
+fn vaciar(elegida: &Path, rutas: &[PathBuf], otra: Option<&Path>, plazo: Duration) -> Vec<PathBuf> {
+    let ajenas = otra.map_or(vec![], |o| {
+        let mut r = personales(o);
+        r.extend([o.join(MOTOR), o.join(AJUSTES).with_extension("nuevo"), o.join(AJUSTES)]);
+        r
+    });
+    borrar(&[rutas, &ajenas].concat(), plazo);
+    let mut quedan = Vec::new();
+    if rutas.iter().any(|r| r.exists()) {
+        quedan.push(elegida.to_path_buf());
+    }
+    if let Some(otra) = otra {
+        // Falla si queda algo dentro, que es lo que se quiere.
+        let _ = fs::remove_dir(otra);
+        if ajenas.iter().any(|r| r.exists()) {
+            quedan.push(otra.to_path_buf());
+        }
+    }
+    quedan
 }
 
 /// Insiste un momento, porque el antivirus suele tener abierto lo recién escrito.
@@ -205,5 +254,73 @@ mod pruebas {
         soltar.join().unwrap();
         assert_eq!(fs::read_dir(&base).unwrap().count(), 0);
         fs::remove_dir_all(base).unwrap();
+    }
+
+    /// Lo que deja la app en una carpeta después de usarla.
+    fn usar(carpeta: &Path) {
+        for r in [
+            AJUSTES,
+            SESION,
+            "sesion.nuevo",
+            REGISTRO,
+            "cache/listas.json",
+            "soloist/actual/soloist.exe",
+            "soloist/datos/credentials/api_key",
+            "soloist/cache/x",
+            "soloist/motor.log",
+        ] {
+            guardar(&carpeta.join(r), b"x").unwrap();
+        }
+    }
+
+    fn hay(carpeta: &Path) -> Vec<String> {
+        let Ok(lista) = fs::read_dir(carpeta) else { return vec![] };
+        let mut v: Vec<_> = lista.map(|a| a.unwrap().file_name().into_string().unwrap()).collect();
+        v.sort();
+        v
+    }
+
+    #[test]
+    fn borrar_alcanza_a_la_carpeta_del_otro_nombre() {
+        let perfil = std::env::temp_dir().join(format!("sonus-dos-{}", std::process::id()));
+        for (elegida, resto) in [("Sonus", "Chincol"), ("Chincol", "Sonus")] {
+            let (elegida, resto) = (perfil.join(elegida), perfil.join(resto));
+            assert_eq!(otra(&elegida), resto);
+
+            // Al desconectar quedan los ajustes y el motor de la que se usa; de la otra, nada.
+            usar(&elegida);
+            usar(&resto);
+            let datos = || vaciar(&elegida, &personales(&elegida), Some(&resto), Duration::ZERO);
+            assert!(datos().is_empty());
+            assert_eq!(hay(&elegida), [AJUSTES, MOTOR]);
+            assert_eq!(hay(&elegida.join(MOTOR)), ["actual"]);
+            assert!(!resto.exists());
+            assert!(datos().is_empty(), "sin la otra carpeta también está bien");
+
+            // Al desinstalar no queda ninguna.
+            usar(&resto);
+            let todo = std::slice::from_ref(&elegida);
+            assert!(vaciar(&elegida, todo, Some(&resto), Duration::ZERO).is_empty());
+            assert!(!elegida.exists() && !resto.exists());
+        }
+        fs::remove_dir_all(perfil).unwrap();
+    }
+
+    #[test]
+    fn de_la_otra_carpeta_solo_se_borra_lo_nuestro_y_se_avisa_si_no_se_puede() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let perfil = std::env::temp_dir().join(format!("sonus-ajeno-{}", std::process::id()));
+        let (elegida, resto) = (perfil.join("Chincol"), perfil.join("Sonus"));
+        usar(&elegida);
+        usar(&resto);
+        guardar(&resto.join("de-otro-programa.txt"), b"x").unwrap();
+        let datos = || vaciar(&elegida, &personales(&elegida), Some(&resto), Duration::ZERO);
+
+        let tomado = OpenOptions::new().read(true).share_mode(0).open(resto.join(SESION)).unwrap();
+        assert_eq!(datos(), std::slice::from_ref(&resto), "dice cuál carpeta quedó con algo");
+        drop(tomado);
+        assert!(datos().is_empty());
+        assert_eq!(hay(&resto), ["de-otro-programa.txt"]);
+        fs::remove_dir_all(perfil).unwrap();
     }
 }

@@ -156,7 +156,7 @@ pantalla, y cortaría la música sin razón.
 | Que alguien espíe o cambie lo que viaja | Solo TLS 1.2 o 1.3, solo dominios de Spotify, sin redirecciones, cookies ni credenciales de Windows |
 | Que un programa cuele una biblioteca falsa | Solo se cargan bibliotecas de la carpeta del sistema y firmadas por Microsoft |
 | Que el motor quede suelto | Corre dentro de un objeto de trabajo: si la app muere, Windows lo cierra |
-| Que borrar no borre | «Desconectar y borrar mis datos» espera a que el motor suelte sus archivos, borra y comprueba. Si algo queda, lo dice |
+| Que borrar no borre | «Desconectar y borrar mis datos» espera a que el motor suelte sus archivos, borra y comprueba, también en la carpeta del otro nombre si quedó de antes. Si algo queda, lo dice. Lo que Spotify responda después a un pedido anterior se descarta |
 
 Sin telemetría, sin permisos de administrador y con una sola dependencia externa en tiempo de ejecución
 además de las definiciones de Windows: el lector de JPEG. El registro de errores de la app nunca incluye

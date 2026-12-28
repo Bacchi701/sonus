@@ -528,17 +528,30 @@ def con_lastre():
     cerrar()
 
 
-def borrar():
-    """Con la música sonando, borra todo y revisa que en el disco no quede nada de la persona."""
-    abrir()
-    esperar(lambda: control("motor")["conectado"], 30, "el motor")
+def desconectar(fotos=False):
     tamano(1180, 780)
     clic(590, 736, 2.5)
     clic(298, 672, 1)
     clic(780, 526)
-    foto("21-confirmar")
+    if fotos:
+        foto("21-confirmar")
     clic(780, 526, 3)
-    foto("22-borrado")
+    if fotos:
+        foto("22-borrado")
+
+
+def dejar_otra(carpeta):
+    """La carpeta con el otro nombre de la app, con un permiso y una clave que quedaron de antes."""
+    for r in ("ajustes.json", "sesion.bin", "registro.txt", "cache/listas.json", "soloist/datos/credentials/api_key"):
+        (carpeta / r).parent.mkdir(parents=True, exist_ok=True)
+        (carpeta / r).write_text("{}")
+
+
+def borrar():
+    """Con la música sonando, borra todo y revisa que en el disco no quede nada de la persona."""
+    abrir()
+    esperar(lambda: control("motor")["conectado"], 30, "el motor")
+    desconectar(fotos=True)
     datos = CAPTURAS.parent / "datos"
     quedan = sorted(str(r.relative_to(datos)) for r in datos.rglob("*") if r.is_file())
     comprobar(quedan == ["ajustes.json"], f"al desconectar se borra todo (quedan {quedan})")
@@ -570,6 +583,11 @@ def mudanza():
     inicio = {n: v for n, v, _ in (winreg.EnumValue(llave, i) for i in range(winreg.QueryInfoKey(llave)[1]))}
     bien = "Chincol" not in inicio and inicio.get("Sonus") == f'"{A.app.resolve()}" --bandeja'
     comprobar(bien, f"parte con Windows la nueva y no la anterior ({inicio})")
+    otra = perfil / "Sonus"
+    dejar_otra(otra)
+    desconectar()
+    quedan = [str(r) for r in (perfil / "Chincol/sesion.bin", perfil / "Chincol/cache", otra) if r.exists()]
+    comprobar(not quedan, f"al desconectar se borra también la carpeta con el otro nombre (quedan {quedan})")
     cerrar()
     if "Sonus" in inicio:
         winreg.DeleteValue(llave, "Sonus")
@@ -643,9 +661,11 @@ def instalacion():
     time.sleep(1)
     comprobar(codigo == 0 and Abierta().pid == antes_id, "abrir de nuevo la descargada solo muestra la que ya está")
 
+    otra = perfil / "Sonus"
+    dejar_otra(otra)
     subprocess.run(f["QuietUninstallString"], env=ENTORNO, timeout=60)
     comprobar(APP.wait(1) == 0 and not ventana(), "desinstalar cierra la app")
-    quedan = [str(r) for r in (instalada.parent, datos, acceso) if r.exists()] + ([ficha()] if ficha() else [])
+    quedan = [str(r) for r in (instalada.parent, datos, otra, acceso) if r.exists()] + ([ficha()] if ficha() else [])
     en_inicio = [winreg.EnumValue(inicio, i)[0] for i in range(winreg.QueryInfoKey(inicio)[1])]
     comprobar(not quedan and "Sonus" not in en_inicio, f"desinstalar no deja nada (quedan {quedan}, al iniciar {en_inicio})")
     ENTORNO = antes

@@ -96,9 +96,10 @@ jobs:
 
   guardar:
     # Deja en la rama `medicion` las cifras, las capturas y el ejecutable. Va aparte porque es lo único que
-    # necesita permiso para escribir en el repositorio.
+    # necesita permiso para escribir en el repositorio. Solo desde `main`: así una rama se prueba entera
+    # sin cambiar lo que se descarga.
     needs: probar
-    if: always() && inputs.medir && needs.probar.result != 'cancelled'
+    if: always() && inputs.medir && needs.probar.result != 'cancelled' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
