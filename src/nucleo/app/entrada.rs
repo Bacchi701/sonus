@@ -598,7 +598,7 @@ impl App {
             opcion(Comando::Siguiente, "Siguiente", hay_pista, false),
             opcion(Comando::Anterior, "Anterior", hay_pista, false),
             Opcion::Separador,
-            opcion(Comando::InicioConWindows, "Iniciar con Windows", true, self.inicio_con_windows),
+            opcion(Comando::InicioConWindows, INICIAR_SOLA, true, self.inicio_con_windows),
             opcion(Comando::Salir, "Salir", true, false),
         ]
     }

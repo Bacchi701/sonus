@@ -2,12 +2,12 @@
 
 use super::*;
 use crate::nucleo::api::Grupo;
-use crate::nucleo::app::{Arrastre, EstadoMotor, Foco, Sesion};
+use crate::nucleo::app::{Arrastre, EstadoMotor, Foco, INICIAR_SOLA, Sesion};
 use crate::nucleo::consumo::Situacion;
 use crate::nucleo::modelo::{Ficha, Pista};
 use crate::nucleo::panel::{Ajuste, Destino, Fila, Panel};
 use crate::nucleo::soloist::Calidad;
-use crate::nucleo::{tiempo, uri};
+use crate::nucleo::{segun, tiempo, uri};
 
 /// Desde este ancho las canciones muestran también el álbum.
 const CON_ALBUM: i32 = 600;
@@ -369,7 +369,10 @@ impl Obra<'_> {
             format!("Ahora mismo: {} la app y {} el motor.", tiempo::megas(m.app), tiempo::megas(m.motor))
         };
         let y = self.parrafo(&linea, self.linea(r, 12, 0), Fuente::Cuerpo, self.t.texto);
-        let nota = "Es la columna Memoria del Administrador de tareas, en MB, sumando la app y todos los procesos del motor.";
+        let nota = segun(
+            "Es la columna Memoria del Administrador de tareas, en MB, sumando la app y todos los procesos del motor.",
+            "Es la columna Memoria del Monitor del sistema de Plasma, en MB, sumando la app y todos los procesos del motor.",
+        );
         let caja = Rect { y: y + self.p(6), ..self.linea(r, 0, 0) };
         self.parrafo(nota, caja, Fuente::Menuda, self.t.suave);
     }
@@ -397,15 +400,23 @@ impl Obra<'_> {
         let entrar = self.app.sesion != Sesion::Lista;
         let (nombre, detalle) = match a {
             Ajuste::InicioConWindows => {
-                ("Iniciar con Windows", "Parte en la bandeja, sin abrir la ventana.".to_string())
+                (INICIAR_SOLA, "Parte en la bandeja, sin abrir la ventana.".to_string())
             }
             Ajuste::TeclasMultimedia => {
-                ("Usar las teclas multimedia", "Reproducir, pausar y saltar desde el teclado.".into())
+                let detalle = segun(
+                    "Reproducir, pausar y saltar desde el teclado.",
+                    "También muestra lo que suena en los controles del escritorio.",
+                );
+                ("Usar las teclas multimedia", detalle.into())
             }
             Ajuste::IgualarVolumen => {
                 ("Igualar el volumen entre canciones", "Evita saltos fuertes de una a otra.".into())
             }
-            Ajuste::Tema => ("Colores", "Claro, oscuro o el que use Windows.".into()),
+            Ajuste::Tema => {
+                let detalle =
+                    segun("Claro, oscuro o el que use Windows.", "Claro, oscuro o el que use el sistema.");
+                ("Colores", detalle.into())
+            }
             Ajuste::Cuenta if entrar => ("Biblioteca de Spotify", "Sin conectar.".into()),
             Ajuste::Cuenta => {
                 ("Biblioteca de Spotify", "Conectada. Spotify pide renovar el permiso cada 6 meses.".into())
@@ -419,11 +430,12 @@ impl Obra<'_> {
                     }
                     EstadoMotor::Instalando { .. } => "Descargando…".into(),
                     EstadoMotor::Falla(motivo) => motivo.clone(),
-                    _ => format!(
-                        "{}{}",
-                        version_del_motor(aj.motor_fecha, self.reloj.epoca / 1000),
-                        self.calidad().map(|c| format!(" Suena en {c}.")).unwrap_or_default()
-                    ),
+                    _ => {
+                        let version = version_del_motor(aj.motor_fecha, self.reloj.epoca / 1000);
+                        // Las tres cosas juntas no caben en el renglón.
+                        let resto = self.calidad().map(|c| format!("Suena en {c}."));
+                        format!("{version} {}", resto.as_deref().unwrap_or("Se renueva solo cada 60 días."))
+                    }
                 },
             ),
             Ajuste::Desconectar if self.app.por_borrar() => {
@@ -477,5 +489,5 @@ fn version_del_motor(fecha: i64, ahora: i64) -> String {
         1 => "de ayer".to_string(),
         n => format!("de hace {n} días"),
     };
-    format!("Soloist, versión {cuando}. Se renueva solo cada 60 días.")
+    format!("Soloist, versión {cuando}.")
 }

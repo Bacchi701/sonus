@@ -115,6 +115,8 @@ impl App {
     fn soltar_motor(&mut self, reloj: Reloj) {
         self.rep.motor_apagado(reloj.mono);
         self.motor = EstadoMotor::Apagado;
+        // El próximo va a atender en otro puerto.
+        self.cortafuegos = None;
         self.dispositivo = None;
         self.sospecha = None;
         self.registro_en = None;
@@ -553,6 +555,12 @@ impl App {
             }
             AvisoMotor::Suceso(suceso) => self.suceso(suceso, reloj),
             AvisoMotor::Registro(registro) => self.segun_registro(registro, reloj),
+            AvisoMotor::Cortafuegos(orden) => {
+                if self.cortafuegos != orden {
+                    self.cortafuegos = orden;
+                    self.ensuciar(Sucio::PANEL);
+                }
+            }
             AvisoMotor::Cayo => self.motor_cayo(reloj),
             AvisoMotor::Vencido => {
                 let recien = self.instalado.is_some_and(|t| reloj.mono.saturating_sub(t) < 5 * 60_000);
@@ -686,6 +694,7 @@ impl App {
     fn fuera_de_la_cuenta(&mut self, sonaba: bool, reloj: Reloj) {
         if !self.ajustes.emparejado {
             self.motor = EstadoMotor::SinEmparejar;
+            self.efecto(Efecto::Motor(PedidoMotor::MirarCortafuegos));
         } else if self.motor == EstadoMotor::Listo {
             self.motor = EstadoMotor::Arrancando;
             self.arranque = reloj.mono;
@@ -723,7 +732,7 @@ impl App {
     }
 
     /// Si la canción avanza, el motor no está pegado: la que iba adelantada era la aguja. Pasa cuando el
-    /// equipo estuvo detenido un rato o cuando Windows corrigió la hora.
+    /// equipo estuvo detenido un rato o cuando el sistema corrigió la hora.
     fn escuchar_avance(&mut self, posicion_ms: u32, reloj: Reloj) {
         let sonando = self.rep.marcha() == Marcha::Sonando;
         let Some(sospecha) = &mut self.sospecha else { return };
@@ -834,6 +843,9 @@ impl App {
     fn leer_registro(&mut self, ahora: u64) {
         self.registro_en = Some(ahora + REGISTRO_MS);
         self.efecto(Efecto::Motor(PedidoMotor::LeerRegistro));
+        if self.motor == EstadoMotor::SinEmparejar {
+            self.efecto(Efecto::Motor(PedidoMotor::MirarCortafuegos));
+        }
     }
 
     /// El equipo se va a suspender: la música queda en pausa, y así no parte sola cuando vuelva.

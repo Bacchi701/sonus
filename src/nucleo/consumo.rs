@@ -43,8 +43,9 @@ impl Situacion {
     }
 }
 
-/// Memoria en un instante, en bytes. Es la columna Memoria del Administrador de tareas: el conjunto
-/// de trabajo privado.
+/// Memoria en un instante, en bytes. Es la columna Memoria del Administrador de tareas de Windows, que cuenta el
+/// conjunto de trabajo privado, o la del Monitor del sistema de Plasma, que reparte lo compartido entre quienes lo
+/// usan.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Medicion {
     pub app: u64,

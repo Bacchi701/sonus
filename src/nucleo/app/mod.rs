@@ -1,6 +1,6 @@
 //! Estado de la app y las decisiones que toma.
 //!
-//! Aquí no se toca Windows ni la red: cada suceso cambia el estado y deja anotados efectos, que la
+//! Aquí no se toca el sistema ni la red: cada suceso cambia el estado y deja anotados efectos, que la
 //! plataforma ejecuta después. Así todo el comportamiento se puede probar sin abrir una ventana.
 
 pub mod entrada;
@@ -21,6 +21,7 @@ use super::panel::{Ajuste, Contenido, Destino, Panel};
 use super::pedido::Pedido;
 use super::reproduccion::{Reloj, Reproduccion};
 use super::rutas::Peticion;
+use super::segun;
 use super::soloist::{Entidad, Marcha, Opciones, Orden, Registro, Repetir, Suceso};
 use super::uri::Uri;
 
@@ -29,6 +30,8 @@ use super::uri::Uri;
 pub const RETORNO_LOCAL: &str = "http://127.0.0.1:8898/chincol";
 /// Nombre con que aparece en la lista de dispositivos de Spotify.
 pub const NOMBRE: &str = "Sonus";
+/// Se ofrece en los ajustes y en el menú de la bandeja.
+pub const INICIAR_SOLA: &str = segun("Iniciar con Windows", "Iniciar con el sistema");
 
 /// Pasado este tiempo la versión del motor se renueva sola; a los 90 días deja de funcionar.
 const MOTOR_VIEJO_S: i64 = 60 * 86_400;
@@ -84,6 +87,8 @@ pub enum PedidoMotor {
     Enviar(Orden),
     /// Mirar en su registro por qué no entra a la cuenta, o si la canción avanza de verdad.
     LeerRegistro,
+    /// Ver si el cortafuegos del equipo deja entrar al celular que lo va a emparejar.
+    MirarCortafuegos,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -98,6 +103,8 @@ pub enum AvisoMotor {
     ClaveGuardada,
     Suceso(Suceso),
     Registro(Registro),
+    /// Lo que hay que escribir en una terminal para que el cortafuegos deje entrar al celular, si hace falta.
+    Cortafuegos(Option<String>),
     /// Terminó sin que se lo pidieran.
     Cayo,
     /// Esta versión ya no sirve.
@@ -134,7 +141,7 @@ pub enum Efecto {
     InicioConWindows(bool),
     TeclasMultimedia(bool),
     Medir,
-    /// Devuelve a Windows la memoria que no se está usando, y si se pide, también la del motor.
+    /// Devuelve al sistema la memoria que no se está usando, y si se pide, también la del motor.
     Adelgazar {
         motor: bool,
     },
@@ -186,6 +193,7 @@ pub enum BotonAsistente {
     SinBiblioteca,
     CrearClave,
     Instalar,
+    CopiarOrden,
     CambiarClave,
     Reintentar,
     Terminar,
@@ -281,6 +289,8 @@ pub struct App {
     pub ajustes: Ajustes,
     pub rep: Reproduccion,
     pub motor: EstadoMotor,
+    /// La orden que le abre el cortafuegos al celular, si hay uno que no lo deja entrar.
+    pub cortafuegos: Option<String>,
     pub tiene_clave: bool,
     pub sesion: Sesion,
     pub biblioteca: Biblioteca,
@@ -366,6 +376,7 @@ impl App {
         Self {
             rep,
             motor,
+            cortafuegos: None,
             tiene_clave,
             sesion,
             biblioteca: Biblioteca::default(),
@@ -749,6 +760,12 @@ impl App {
                 self.efecto(Efecto::Navegar("https://developer.spotify.com/dashboard/soloist".into()))
             }
             BotonAsistente::Instalar => self.instalar(reloj),
+            BotonAsistente::CopiarOrden => {
+                if let Some(orden) = self.cortafuegos.clone() {
+                    self.efecto(Efecto::Copiar(orden));
+                    self.anunciar("Orden copiada. En la terminal se pega con Ctrl+Mayús+V.", reloj);
+                }
+            }
             BotonAsistente::CambiarClave => self.cambiar_clave(reloj),
             BotonAsistente::Reintentar => self.encender(reloj),
             BotonAsistente::Terminar => {

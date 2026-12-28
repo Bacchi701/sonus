@@ -131,12 +131,27 @@ impl Motor {
                     buzon::dejar(Aviso::Motor(self.numero, AvisoMotor::Registro(r)));
                 }
             }
+            PedidoMotor::MirarCortafuegos => self.mirar_cortafuegos(),
             PedidoMotor::Apagar => self.apagar(),
             PedidoMotor::Instalar => self.empezar(instalar),
             PedidoMotor::GuardarClave(clave) => self.empezar(move |c, _| guardar_clave(c, &clave)),
             PedidoMotor::Encender { volumen, igualar } => {
                 self.empezar(move |c, avisar| funcionar(c, volumen, igualar, avisar))
             }
+        }
+    }
+
+    /// Lo mira otro hilo, porque hay un cortafuegos que contesta cuando puede. En Windows no hace falta: el sistema
+    /// avisa por su cuenta.
+    fn mirar_cortafuegos(&self) {
+        #[cfg(target_os = "linux")]
+        if let Some(control) = self.control.clone() {
+            let numero = self.numero;
+            let mirar = move || {
+                let orden = super::cortafuegos::orden(&control.trabajo.procesos());
+                buzon::dejar(Aviso::Motor(numero, AvisoMotor::Cortafuegos(orden)));
+            };
+            let _ = thread::Builder::new().name("cortafuegos".into()).stack_size(128 * 1024).spawn(mirar);
         }
     }
 

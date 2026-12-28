@@ -1,4 +1,4 @@
-//! Lógica pura: nada de aquí toca Windows ni la red, y se prueba en cualquier sistema.
+//! Lógica pura: nada de aquí toca el sistema operativo ni la red, y se prueba en cualquiera.
 
 pub mod ajustes;
 pub mod api;
@@ -28,3 +28,8 @@ pub mod tema;
 pub mod tiempo;
 pub mod uri;
 pub mod websocket;
+
+/// Un texto que cambia con el sistema para el que se compila.
+pub const fn segun(windows: &'static str, linux: &'static str) -> &'static str {
+    if cfg!(windows) { windows } else { linux }
+}

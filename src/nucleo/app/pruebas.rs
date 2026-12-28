@@ -1043,6 +1043,41 @@ fn una_clave_que_spotify_no_acepta_se_explica() {
 }
 
 #[test]
+fn mientras_espera_al_celular_mira_si_el_cortafuegos_lo_deja_entrar() {
+    let ajustes = Ajustes { con_biblioteca: false, motor_fecha: EPOCA / 1000, ..Default::default() };
+    let mut b = Banco::con(ajustes, true, false);
+    b.hacer(|a, r| a.abrir_ventana(MEDIDAS, r));
+    b.motor.clear();
+    b.suceso(Suceso::Sesion { conectado: false, activo: Some(false) });
+    assert_eq!(b.motor, [PedidoMotor::MirarCortafuegos], "apenas aparece ese paso");
+    b.motor.clear();
+    b.avanzar(4_100);
+    assert_eq!(b.motor, [PedidoMotor::LeerRegistro, PedidoMotor::MirarCortafuegos], "y cada cierto rato");
+
+    let orden = "sudo abrir la puerta";
+    b.hacer(|a, r| a.aviso_motor(AvisoMotor::Cortafuegos(Some(orden.into())), r));
+    b.hacer(|a, r| a.accionar(Accion::Asistente(BotonAsistente::CopiarOrden), r));
+    assert_eq!(b.otros.last(), Some(&Efecto::Copiar(orden.into())));
+    assert!(b.app.anuncio.is_some());
+    b.hacer(|a, r| a.aviso_motor(AvisoMotor::Cortafuegos(None), r));
+    assert_eq!(b.app.cortafuegos, None, "lo apagaron");
+
+    // El próximo motor atiende en otro puerto, así que esa orden ya no sirve.
+    b.hacer(|a, r| a.aviso_motor(AvisoMotor::Cortafuegos(Some(orden.into())), r));
+    b.hacer(|a, r| a.aviso_motor(AvisoMotor::Cayo, r));
+    assert_eq!(b.app.cortafuegos, None);
+}
+
+#[test]
+fn con_la_cuenta_ya_emparejada_el_cortafuegos_da_lo_mismo() {
+    let mut b = Banco::listo();
+    b.suceso(Suceso::Sesion { conectado: false, activo: Some(false) });
+    b.avanzar(8_100);
+    assert!(b.motor.contains(&PedidoMotor::LeerRegistro));
+    assert!(!b.motor.contains(&PedidoMotor::MirarCortafuegos));
+}
+
+#[test]
 fn cambiar_la_clave_no_obliga_a_emparejar_si_no_hace_falta() {
     let mut b = Banco::listo();
     b.hacer(|a, r| a.ajustar(Ajuste::Clave, r));

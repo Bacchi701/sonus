@@ -2,11 +2,11 @@
 
 use super::*;
 use crate::nucleo::ajustes::Ajustes;
-use crate::nucleo::app::{AvisoMotor, BotonAsistente, EstadoMotor};
+use crate::nucleo::app::{AvisoMotor, BotonAsistente, EstadoMotor, Opcion};
 use crate::nucleo::consumo::Medicion;
 use crate::nucleo::distribucion::Columna;
 use crate::nucleo::escena::MedidorSimple;
-use crate::nucleo::soloist::{Ancla, Entidad, Foto, Marcha, Suceso};
+use crate::nucleo::soloist::{Ancla, Calidad, Entidad, Foto, Marcha, Suceso};
 use crate::nucleo::tema;
 
 const RELOJ: Reloj = Reloj { mono: 5000, epoca: 1_798_300_000_000 };
@@ -120,6 +120,95 @@ fn el_asistente_se_puede_completar_en_todos_los_tamanos() {
     }
 }
 
+/// Todo lo que está escrito, en el orden en que se dibuja.
+fn escrito(e: &Escena) -> String {
+    let textos = e.trazadas.iter().filter_map(|t| match t {
+        Trazada::Texto { texto, .. } => Some(&**texto),
+        _ => None,
+    });
+    textos.collect::<Vec<_>>().join(" ")
+}
+
+/// El asistente en su último paso, esperando a que elijan Sonus en el celular.
+fn emparejando(m: Medidas) -> App {
+    let ajustes = Ajustes { con_biblioteca: false, motor_fecha: 1, ..Default::default() };
+    let mut app = App::nueva(ajustes, true, false, RELOJ);
+    app.abrir_ventana(m, RELOJ);
+    app.aviso_motor(AvisoMotor::Suceso(Suceso::Sesion { conectado: false, activo: Some(false) }), RELOJ);
+    app
+}
+
+#[test]
+fn si_el_cortafuegos_estorba_el_asistente_da_la_orden_entera() {
+    let orden = "sudo sh -c 'systemd-run --on-active=10m ufw delete allow 42665/tcp && ufw allow 42665/tcp'";
+    for m in tamanos() {
+        let mut app = emparejando(m);
+        app.aviso_motor(AvisoMotor::Cortafuegos(Some(orden.into())), RELOJ);
+        let (mut textos, mut boton) = (String::new(), false);
+        for _ in 0..12 {
+            let e = ver(&app);
+            revisar(&e);
+            textos += &escrito(&e);
+            let copiar = Accion::Asistente(BotonAsistente::CopiarOrden);
+            boton |= e.zonas.iter().any(|z| z.accion == copiar && z.r.al == m.p(36));
+            app.rueda(m.an / 2, m.al / 2, -0.6, RELOJ);
+        }
+        assert!(boton, "no se alcanza el botón en {m:?}");
+        assert!(textos.contains(orden), "falta parte de la orden en {m:?}: {textos}");
+    }
+}
+
+#[test]
+fn los_pasos_para_emparejar_van_numerados() {
+    let m = Medidas { an: 980, al: 700, escala: 1.0 };
+    let mut app = emparejando(m);
+    let numeros = |app: &App| {
+        let textos = escrito(&ver(app));
+        (1..=4).filter(|n| textos.contains(&format!("{n}. "))).collect::<Vec<_>>()
+    };
+    // Windows avisa él mismo de su firewall, y es el primer paso. En Linux solo si hay uno que estorbe.
+    let previos = if cfg!(windows) { vec![1, 2, 3] } else { vec![1, 2] };
+    assert_eq!(numeros(&app), previos);
+    app.aviso_motor(AvisoMotor::Cortafuegos(Some("sudo algo".into())), RELOJ);
+    assert_eq!(numeros(&app), [1, 2, 3]);
+}
+
+#[test]
+fn cada_sistema_se_nombra_como_corresponde() {
+    let m = Medidas { an: 980, al: 700, escala: 1.0 };
+    let mut app = preparada(m);
+    sonando(&mut app);
+    let mut textos = String::new();
+    for a in [Accion::Consumo, Accion::Ajustes] {
+        app.accionar(a, RELOJ);
+        for _ in 0..6 {
+            textos += &escrito(&ver(&app));
+            app.rueda(m.an / 2, m.al / 2, -0.6, RELOJ);
+        }
+    }
+    for o in app.menu_bandeja() {
+        if let Opcion::Comando { texto, .. } = o {
+            textos += &texto;
+        }
+    }
+    let mut nueva = App::nueva(Ajustes { con_biblioteca: false, ..Default::default() }, false, false, RELOJ);
+    nueva.abrir_ventana(m, RELOJ);
+    textos += &escrito(&ver(&nueva));
+    nueva.motor = EstadoMotor::Instalando { hecho: 10, total: 10 };
+    textos += &escrito(&ver(&nueva));
+    textos += &escrito(&ver(&emparejando(m)));
+    for (palabra, sistema) in [
+        ("Windows", "windows"),
+        ("firewall", "windows"),
+        ("firma digital", "windows"),
+        ("Administrador de tareas", "windows"),
+        ("Iniciar con el sistema", "linux"),
+        ("Monitor del sistema", "linux"),
+    ] {
+        assert_eq!(textos.contains(palabra), std::env::consts::OS == sistema, "«{palabra}» en {textos}");
+    }
+}
+
 #[test]
 fn cada_control_responde_donde_se_ve() {
     let m = Medidas { an: 980, al: 700, escala: 1.0 };
@@ -179,6 +268,22 @@ fn la_cifra_de_memoria_se_lee_completa() {
             })
             .expect("no está la cifra");
         assert!(MedidorSimple(m.escala).ancho(texto, fuente) <= r.an, "«{texto}» cortado en {m:?}");
+    }
+}
+
+#[test]
+fn los_ajustes_se_leen_completos_a_tamano_normal() {
+    let mut app = preparada(Medidas { an: 980, al: 700, escala: 1.0 });
+    sonando(&mut app);
+    app.rep.calidad = Calidad::SinPerdida(16);
+    app.accionar(Accion::Ajustes, RELOJ);
+    let e = ver(&app);
+    let ajustes = e.trazadas.iter().filter_map(|t| match t {
+        Trazada::Texto { r, texto, fuente, .. } if r.x > e.d.panel.unwrap().x => Some((r, texto, *fuente)),
+        _ => None,
+    });
+    for (r, texto, fuente) in ajustes {
+        assert!(MedidorSimple(1.0).ancho(texto, fuente) <= r.an, "«{texto}» no cabe");
     }
 }
 

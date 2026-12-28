@@ -39,6 +39,9 @@ mod ventana;
 #[path = "linux/campo.rs"]
 mod campo;
 #[cfg(target_os = "linux")]
+#[path = "linux/cortafuegos.rs"]
+mod cortafuegos;
+#[cfg(target_os = "linux")]
 #[path = "linux/cursores.rs"]
 mod cursores;
 #[cfg(target_os = "linux")]
