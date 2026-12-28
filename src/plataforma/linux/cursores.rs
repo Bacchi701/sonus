@@ -22,7 +22,7 @@ pub fn del_tema(cursor: Cursor, escala: f32) -> Option<Dibujo> {
     let elegido = |variable| std::env::var(variable).ok().filter(|v| !v.is_empty());
     let tema = CursorTheme::load(elegido("XCURSOR_THEME").as_deref().unwrap_or("default"));
     let lado = elegido("XCURSOR_SIZE").and_then(|v| v.parse().ok()).filter(|l| *l > 0.0).unwrap_or(LADO);
-    let archivo = nombres(cursor).iter().find_map(|nombre| tema.load_icon(nombre))?;
+    let archivo = nombres(cursor).0.iter().find_map(|nombre| tema.load_icon(nombre))?;
     let imagen = mas_parecida(parse_xcursor(&std::fs::read(archivo).ok()?)?, lado * escala)?;
     let (bytes, _) = imagen.pixels_rgba.as_chunks::<4>();
     Some(Dibujo {
@@ -39,22 +39,23 @@ fn mas_parecida(imagenes: Vec<Image>, lado: f32) -> Option<Image> {
     imagenes.into_iter().min_by_key(|i| (i.size as f32 - lado).abs() as i32)
 }
 
-/// Primero el nombre de hoy y después el antiguo.
-pub fn nombres(cursor: Cursor) -> [&'static str; 2] {
+/// Primero el nombre de hoy y después el antiguo. El número es su figura en los que trae X11, para cuando no hay
+/// ningún tema instalado.
+pub fn nombres(cursor: Cursor) -> ([&'static str; 2], u16) {
     match cursor {
-        Cursor::Flecha => ["default", "left_ptr"],
-        Cursor::Mano => ["pointer", "hand2"],
-        Cursor::Texto => ["text", "xterm"],
+        Cursor::Flecha => (["default", "left_ptr"], 68),
+        Cursor::Mano => (["pointer", "hand2"], 60),
+        Cursor::Texto => (["text", "xterm"], 152),
         Cursor::Estirar(b) => match (b.horizontal, b.vertical) {
-            (-1, -1) => ["nw-resize", "top_left_corner"],
-            (0, -1) => ["n-resize", "top_side"],
-            (1, -1) => ["ne-resize", "top_right_corner"],
-            (-1, 0) => ["w-resize", "left_side"],
-            (1, 0) => ["e-resize", "right_side"],
-            (-1, 1) => ["sw-resize", "bottom_left_corner"],
-            (0, 1) => ["s-resize", "bottom_side"],
-            (1, 1) => ["se-resize", "bottom_right_corner"],
-            _ => ["default", "left_ptr"],
+            (-1, -1) => (["nw-resize", "top_left_corner"], 134),
+            (0, -1) => (["n-resize", "top_side"], 138),
+            (1, -1) => (["ne-resize", "top_right_corner"], 136),
+            (-1, 0) => (["w-resize", "left_side"], 70),
+            (1, 0) => (["e-resize", "right_side"], 96),
+            (-1, 1) => (["sw-resize", "bottom_left_corner"], 12),
+            (0, 1) => (["s-resize", "bottom_side"], 16),
+            (1, 1) => (["se-resize", "bottom_right_corner"], 14),
+            _ => (["default", "left_ptr"], 68),
         },
     }
 }

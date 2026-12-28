@@ -491,11 +491,24 @@ impl X11 {
     }
 
     fn cargar_cursor(&mut self, cursor: Cursor) -> Option<u32> {
-        let tema = self.tema.as_ref()?;
-        let nombres = cursores::nombres(cursor);
-        let id = nombres.iter().filter_map(|n| tema.load_cursor(&self.c, n).ok()).find(|id| *id != NONE)?;
+        let (nombres, figura) = cursores::nombres(cursor);
+        let del_tema = |tema: &Handle| {
+            nombres.iter().filter_map(|n| tema.load_cursor(&self.c, n).ok()).find(|id| *id != NONE)
+        };
+        let id = self.tema.as_ref().and_then(del_tema).or_else(|| self.cursor_basico(figura))?;
         self.revisar.set(true);
         self.cursores.push((cursor, id));
+        Some(id)
+    }
+
+    fn cursor_basico(&self, figura: u16) -> Option<u32> {
+        let (letra, id) = (self.c.generate_id().ok()?, self.c.generate_id().ok()?);
+        self.c.open_font(letra, b"cursor").ok()?;
+        let blanco = u16::MAX;
+        self.c
+            .create_glyph_cursor(id, letra, letra, figura, figura + 1, 0, 0, 0, blanco, blanco, blanco)
+            .ok()?;
+        self.c.close_font(letra).ok()?;
         Some(id)
     }
 

@@ -1,0 +1,843 @@
+"""Usa Sonus como lo haría una persona, en un Linux real, y mide la RAM de los tres casos.
+
+Es lo que `medir.py` hace en Windows. La pantalla es de mentira (Xvfb), pero el escritorio, el bus y el ratón son de
+verdad: Sway para la ventana de Wayland, u Openbox para la de X11 con `--x11`. Ejemplo:
+
+    /usr/bin/python3 herramientas/medir_linux.py --app target/…/Sonus --motor target/…/soloist_simulado
+
+Los paquetes que necesita están en `.github/workflows/probar-linux.yml`. Con `--pausa` espera los 10 minutos de verdad
+para medir el tercer caso. El paso `real` usa la app que se publica con el motor de Spotify y prueba los cortafuegos:
+cambia la red del equipo, así que solo sirve en una máquina que se vaya a botar.
+"""
+
+import argparse
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+from pathlib import Path
+
+AQUI = Path(__file__).resolve().parent
+ANCHO, ALTO = 1200, 860
+DISPLAY = ":93"
+
+# Dónde está cada cosa con la ventana en 980 × 700. Es el mismo dibujo que en Windows.
+BUSCADOR, LISTAS, ALBUMES, ARTISTAS = (134, 30), (43, 77), (114, 77), (193, 77)
+REPRODUCIR, SIGUIENTE, BARRA = (490, 656), (543, 656), (700, 620)
+fila = lambda i: (150, 130 + 57 * i)
+cancion = lambda i: (640, 194 + 52 * i)
+
+VIGILANTE, RUTA_VIGILANTE = "org.kde.StatusNotifierWatcher", "/StatusNotifierWatcher"
+MPRIS, RUTA_MPRIS = "org.mpris.MediaPlayer2.sonus", "/org/mpris/MediaPlayer2"
+ID = "sonus"
+
+HIJOS = []
+
+
+def lanzar(*orden, entorno=None, **mas):
+    p = subprocess.Popen([str(o) for o in orden], env=entorno or ESCRITORIO, stdout=REGISTRO, stderr=REGISTRO, **mas)
+    HIJOS.append(p)
+    return p
+
+
+def correr(*orden, plazo=60, entorno=None):
+    """La salida de un programa, junto con sus errores."""
+    orden = [str(o) for o in orden]
+    r = subprocess.run(orden, env=entorno or ESCRITORIO, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=plazo)
+    correr.codigo = r.returncode
+    return r.stdout.decode(errors="replace").strip()
+
+
+# ---- El escritorio -----------------------------------------------------------------------------
+
+
+def levantar_escritorio():
+    lanzar("Xvfb", DISPLAY, "-screen", "0", f"{ANCHO}x{ALTO}x24", "+extension", "XTEST", "-ac", "-nolisten", "tcp")
+    esperar(lambda: correr("xdpyinfo") and correr.codigo == 0, motivo="la pantalla")
+    lanzar("dbus-daemon", "--session", "--nofork", f"--address={ESCRITORIO['DBUS_SESSION_BUS_ADDRESS']}")
+    esperar(lambda: (CORRIDA / "bus").exists(), motivo="el bus")
+    if A.x11:
+        lanzar("openbox")
+        return time.sleep(1)
+    configuracion = CORRIDA / "sway"
+    # Sin borde y siempre en el mismo lugar. Alt+F4 pide cerrar, como en casi todos los escritorios.
+    configuracion.write_text(
+        f"output X11-1 mode {ANCHO}x{ALTO}\noutput * bg #305070 solid_color\n"
+        f'for_window [app_id="{ID}"] floating enable, border none, move absolute position 20 20\n'
+        "bindsym Mod1+F4 kill\n"
+    )
+    pantalla = {"WLR_BACKENDS": "x11", "WLR_RENDERER": "pixman", "SWAYSOCK": str(CORRIDA / "sway.sock")}
+    ESCRITORIO.update(pantalla)
+    lanzar("sway", "-c", configuracion)
+    esperar(lambda: (CORRIDA / "wayland-1").exists(), motivo="Sway")
+    time.sleep(1)
+
+
+def bandeja_de_mentira():
+    """El que lleva la lista de los iconos y un panel que los muestra. Corre en un proceso aparte."""
+    import dbus
+    import dbus.service
+    from dbus.mainloop.glib import DBusGMainLoop
+    from gi.repository import GLib
+
+    DBusGMainLoop(set_as_default=True)
+    propiedades = "org.freedesktop.DBus.Properties"
+
+    class Vigilante(dbus.service.Object):
+        iconos = dbus.Array([], signature="s")
+
+        @dbus.service.method(VIGILANTE, in_signature="s", sender_keyword="quien")
+        def RegisterStatusNotifierItem(self, servicio, quien):
+            icono = quien + servicio if servicio.startswith("/") else servicio + "/StatusNotifierItem"
+            self.iconos.append(icono)
+            self.StatusNotifierItemRegistered(icono)
+
+        @dbus.service.signal(VIGILANTE, signature="s")
+        def StatusNotifierItemRegistered(self, icono):
+            pass
+
+        @dbus.service.method(propiedades, in_signature="ss", out_signature="v")
+        def Get(self, _, cual):
+            return self.GetAll(_)[cual]
+
+        @dbus.service.method(propiedades, in_signature="s", out_signature="a{sv}")
+        def GetAll(self, _):
+            return {
+                "IsStatusNotifierHostRegistered": True,
+                "ProtocolVersion": dbus.Int32(0),
+                "RegisteredStatusNotifierItems": self.iconos,
+            }
+
+    bus = dbus.SessionBus()
+    _nombre = dbus.service.BusName(VIGILANTE, bus)
+    _vigilante = Vigilante(bus, RUTA_VIGILANTE)
+    GLib.MainLoop().run()
+
+
+def con_bandeja(si):
+    """Pone o quita el panel con la bandeja."""
+    global PANEL
+    if PANEL:
+        PANEL.kill()
+        PANEL.wait()
+        PANEL = None
+    if si:
+        PANEL = lanzar(sys.executable, __file__, "--bandeja-de-mentira")
+        esperar(lambda: VIGILANTE in bus("list", "--acquired"), motivo="la bandeja")
+
+
+def bus(*orden):
+    direccion = f"--address={ESCRITORIO['DBUS_SESSION_BUS_ADDRESS']}"
+    return correr("busctl", direccion, *(["list"] if orden[0] == "list" else orden), plazo=10)
+
+
+def icono_de_la_bandeja():
+    lista = bus("get-property", VIGILANTE, RUTA_VIGILANTE, VIGILANTE, "RegisteredStatusNotifierItems")
+    iconos = re.findall(r'"(:[^"/]+)(/[^"]+)"', lista)
+    return iconos[-1] if iconos else None
+
+
+def clic_en_la_bandeja():
+    quien, ruta = icono_de_la_bandeja()
+    bus("call", quien, ruta, "org.kde.StatusNotifierItem", "Activate", "ii", 0, 0)
+
+
+def tecla_multimedia():
+    """Lo que hace el escritorio cuando se aprieta la tecla de reproducir."""
+    bus("call", MPRIS, RUTA_MPRIS, "org.mpris.MediaPlayer2.Player", "PlayPause")
+
+
+# ---- Manos y ojos ------------------------------------------------------------------------------
+
+
+def esperar(que, plazo=20.0, motivo="algo"):
+    limite = time.time() + plazo
+    while time.time() < limite:
+        if r := que():
+            return r
+        time.sleep(0.1)
+    try:
+        foto("se-quedo-esperando")
+    finally:
+        raise SystemExit(f"Se acabó el tiempo esperando {motivo}")
+
+
+def imagen():
+    from PIL import ImageGrab
+
+    return ImageGrab.grab(xdisplay=DISPLAY)
+
+
+def ventana():
+    """Dónde está la ventana de la app: su esquina, su ancho y su alto. `None` si no tiene."""
+    if not A.x11:
+        nodos = [json.loads(correr("swaymsg", "-r", "-t", "get_tree"))]
+        while nodos:
+            n = nodos.pop()
+            if n.get("app_id") == ID:
+                return tuple(n["rect"][c] for c in ("x", "y", "width", "height"))
+            nodos += n["nodes"] + n["floating_nodes"]
+        return None
+    cuales = correr("xdotool", "search", "--onlyvisible", "--class", f"^{ID}$").split()
+    if not cuales:
+        return None
+    datos = correr("xwininfo", "-id", cuales[-1])
+    claves = ("Absolute upper-left X", "Absolute upper-left Y", "Width", "Height")
+    return tuple(int(re.search(rf"{c}:\s+(-?\d+)", datos)[1]) for c in claves)
+
+
+def x(*orden):
+    correr("xdotool", *orden)
+
+
+def raton(x_, y, *orden):
+    ox, oy = ventana()[:2]
+    x("mousemove", ox + x_, oy + y, "sleep", 0.08, *orden)
+
+
+def clic(x_, y, pausa=0.8, boton=1):
+    raton(x_, y, "click", boton)
+    time.sleep(pausa)
+
+
+def doble(x_, y, pausa=1.5):
+    raton(x_, y, "click", "--repeat", 2, "--delay", 60, 1)
+    time.sleep(pausa)
+
+
+def rueda(x_, y, pasos):
+    raton(x_, y, "click", "--repeat", abs(pasos), "--delay", 25, 4 if pasos > 0 else 5)
+
+
+def tecla(*cuales, pausa=0.4):
+    x("key", "--delay", 40, *cuales)
+    time.sleep(pausa)
+
+
+def escribir(texto, intro=True):
+    x("type", "--delay", 15, texto)
+    if intro:
+        time.sleep(0.2)
+        tecla("Return")
+
+
+def foto(nombre, entera=False):
+    CAPTURAS.mkdir(parents=True, exist_ok=True)
+    caja = None if entera else ventana()
+    imagen().crop(caja and (caja[0], caja[1], caja[0] + caja[2], caja[1] + caja[3])).save(CAPTURAS / f"{nombre}.png")
+
+
+def abrir(*argumentos, exe=None, espera=True, **entorno):
+    """Abre la app. Si se instala, sigue siendo el mismo proceso."""
+    global APP
+    APP = lanzar(exe or A.app, *argumentos, entorno=ENTORNO | entorno)
+    if argumentos:
+        esperar(lambda: MPRIS in bus("list"), 15, "la app")
+    elif espera:
+        esperar(ventana, 15, "la ventana")
+        time.sleep(0.6)
+
+
+def motores():
+    """El reproductor y su auxiliar. Linux guarda solo las primeras 15 letras del nombre."""
+    lista = []
+    for proceso in Path("/proc").glob("[0-9]*"):
+        try:
+            if (proceso / "comm").read_text().strip() in ("soloist", "soloist_simulad"):
+                lista.append(int(proceso.name))
+        except OSError:
+            pass
+    return lista
+
+
+def cerrar():
+    """Pide salir del todo, como desde el menú de la aplicación."""
+    correr(A.app, "--salir", entorno=ENTORNO)
+    inicio = time.time()
+    codigo = APP.wait(15)
+    while motores() and time.time() - inicio < 5:
+        time.sleep(0.05)
+    demora = f"en {time.time() - inicio:.1f} s"
+    comprobar(codigo == 0 and not motores(), f"sale limpio {demora} (código {codigo}, quedan {motores()})")
+
+
+def control(ruta):
+    with urllib.request.urlopen(f"{BASE}/control/{ruta}", timeout=10) as r:
+        return json.load(r)
+
+
+def comprobar(bien, que):
+    print(("bien: " if bien else "FALLA: ") + que, flush=True)
+    RESULTADOS["comprobaciones"].append([bool(bien), que])
+
+
+# ---- La memoria --------------------------------------------------------------------------------
+
+
+def memoria(pid):
+    try:
+        texto = Path(f"/proc/{pid}/smaps_rollup").read_text()
+    except OSError:
+        return None
+    valor = lambda clave: int(re.search(rf"^{clave}:\s+(\d+) kB", texto, re.M)[1]) / 1024
+    return {"pss": valor("Pss"), "residente": valor("Rss"), "propia": valor("Pss_Anon")}
+
+
+def medir(etiqueta, segundos=6, app=None, total=None):
+    """Lo que muestra el Monitor del sistema de Plasma, en muestras de un segundo. Se queda con la mayor."""
+    muestras = []
+    for _ in range(1 if A.rapido else segundos):
+        partes = {"app": [memoria(APP.pid)], "motor": [memoria(p) for p in motores()]}
+        muestras.append({c: sum(m["pss"] for m in p if m) for c, p in partes.items()})
+        time.sleep(1)
+    r = {c: round(max(m[c] for m in muestras), 2) for c in ("app", "motor")}
+    propia = memoria(APP.pid)
+    RESULTADOS[etiqueta] = r
+    print(
+        f"{etiqueta}: app {r['app']} MB, motor {r['motor']} MB. "
+        f"La app sin repartir lo compartido: {propia['residente']:.1f} MB; de datos propios: {propia['propia']:.1f} MB",
+        flush=True,
+    )
+    if app and not A.rapido:
+        comprobar(r["app"] <= app and sum(r.values()) <= total, f"{etiqueta}: cumple la meta de {app} MB de {total}")
+    return r
+
+
+def asentar(segundos):
+    time.sleep(1 if A.rapido else segundos)
+
+
+# ---- El recorrido ------------------------------------------------------------------------------
+
+
+def preparar():
+    foto("1-conectar")
+    clic(560, 328)
+    escribir("0123456789abcdef0123456789abcdef")
+    esperar(lambda: any("/api/token" in p for p in control("pedidos")), motivo="el inicio de sesión")
+    time.sleep(1.5)
+    foto("2-instalar")
+    clic(560, 258)
+    escribir("clave-de-prueba-1234567890")
+    esperar(lambda: control("motor")["conectado"], 30, "el motor")
+    time.sleep(1)
+    foto("3-emparejar")
+    control("emparejar")
+    time.sleep(2.5)
+    foto("4-lista")
+
+
+def con_cuenta():
+    """Deja la app lista para usar. Así cada paso se puede correr solo."""
+    if not (Path(ENTORNO["SONUS_DATOS"]) / "sesion.bin").exists():
+        abrir()
+        preparar()
+        doble(*cancion(3))
+        cerrar()
+
+
+def usar():
+    """Recorre lo que más memoria pide: listas largas, carátulas, búsquedas y fichas."""
+    doble(*cancion(3))
+    m = control("motor")
+    comprobar(m["estado"] == "playing" and m["indice"] == 3, f"suena la canción elegida ({m['pista']})")
+    clic(400, 616)
+    m = control("motor")
+    comprobar(64_000 < m["posicion"] < 69_000, f"un clic en la barra salta a ese punto ({m['posicion']} ms)")
+    raton(*cancion(0))
+    time.sleep(0.4)
+    foto("5-sonando")
+    clic(92, 616)
+    rueda(700, 500, -120)
+    time.sleep(1)
+    rueda(150, 500, -14)
+    time.sleep(0.8)
+    foto("6-listas")
+    rueda(150, 500, 30)
+    for i in range(1, 5):
+        clic(*fila(i), 1.0)
+        rueda(700, 500, -25)
+        time.sleep(0.6)
+    clic(*BUSCADOR, 0.4)
+    escribir("viento", intro=False)
+    time.sleep(1.8)
+    foto("7-buscar")
+    rueda(700, 500, -20)
+    clic(*ALBUMES, 1.2)
+    clic(*fila(2), 1.2)
+    foto("8-album")
+    clic(*ARTISTAS, 1.2)
+    clic(*fila(1), 1.5)
+    foto("9-artista")
+
+
+def teclas():
+    for nombre, apretar in (("la tecla multimedia", tecla_multimedia), ("la barra espaciadora", lambda: tecla("space"))):
+        antes = control("motor")["estado"]
+        apretar()
+        time.sleep(0.8)
+        en_medio = control("motor")["estado"]
+        apretar()
+        time.sleep(0.8)
+        comprobar({antes, en_medio} == {"playing", "paused"}, f"{nombre} pausa y sigue ({antes}, {en_medio})")
+        comprobar(control("motor")["estado"] == "playing", f"{nombre} la deja sonando")
+
+
+def con_menu(nombre):
+    """Abre el menú de una canción, lo retrata y lo cierra."""
+    clic(*cancion(4), 1, boton=3)
+    foto(nombre)
+    tecla("Escape")
+
+
+def en_otros_colores():
+    """El escritorio cambia de colores y la app lo sigue sin reiniciarse."""
+    colores = Path(ENTORNO["XDG_CONFIG_HOME"]) / "kdeglobals"
+    for nombre, claro in (("11-claro", "239,240,241"), ("12-oscuro", "32,35,38")):
+        colores.parent.mkdir(parents=True, exist_ok=True)
+        colores.write_text(f"[Colors:Window]\nBackgroundNormal={claro}\n[General]\nColorScheme={nombre}\n")
+        aviso = ("emit", "/KGlobalSettings", "org.kde.KGlobalSettings", "notifyChange", "ii", 0, 0)
+        bus(*aviso)
+        time.sleep(1)
+        foto(nombre)
+        r, g, b = imagen().getpixel(tuple(o + d for o, d in zip(ventana(), (6, 250))))[:3]
+        comprobar((r + g + b > 380) == ("claro" in nombre), f"sigue los colores del escritorio ({nombre}: {r},{g},{b})")
+
+
+def recorrido():
+    abrir()
+    preparar()
+    usar()
+    clic(*LISTAS)
+    clic(*fila(1), 1.2)
+    con_menu("10-menu")
+    if not A.x11:
+        en_otros_colores()
+    raton(*SIGUIENTE)
+    time.sleep(1.2)
+    foto("13-nombre-de-boton")
+    raton(*BARRA)
+    time.sleep(0.6)
+    foto("13-tiempo-en-la-barra")
+    clic(244, 592)
+    raton(640, 20)
+    foto("13-ajustes")
+    clic(100, 592)
+    foto("13-consumo")
+    clic(*fila(1), 1.2)
+    teclas()
+    raton(640, 20)
+    medir("ventana, recién usada")
+    asentar(45)
+    medir("1. ventana abierta, con música", app=15, total=75)
+    foto("15-quieta")
+    tecla("alt+F4")
+    esperar(lambda: not ventana(), motivo="que se cierre la ventana")
+    medir("bandeja, recién cerrada", 2)
+    asentar(30)
+    medir("2. en la bandeja, con música", 10, app=6, total=66)
+    comprobar(control("motor")["estado"] == "playing", "la música sigue con la ventana cerrada")
+    if A.pausa:
+        control("orden?command=pause")
+        inicio = time.time()
+        esperar(lambda: not control("motor")["conectado"], 620, "que se apague el motor")
+        print(f"el motor se apagó a los {time.time() - inicio:.0f} s", flush=True)
+        time.sleep(max(0, 605 - (time.time() - inicio)))
+        medir("3. en pausa más de 10 minutos", 15, app=6, total=6)
+    clic_en_la_bandeja()
+    esperar(ventana, motivo="que vuelva la ventana")
+    time.sleep(1.5)
+    foto("17-de-vuelta")
+    if A.pausa:
+        clic(*REPRODUCIR, 4)
+        m = control("motor")
+        comprobar(m["estado"] == "playing" and m["posicion"] > 20_000, f"retoma donde iba ({m['posicion']} ms)")
+    cerrar()
+
+
+def con_el_sistema():
+    """Parte con la sesión, sin ventana. La tecla del teclado basta para que siga la música."""
+    abrir("--bandeja")
+    asentar(8)
+    m = medir("recién iniciada en la bandeja")
+    comprobar(not ventana() and m["motor"] == 0, "parte sin ventana y sin motor")
+    comprobar(icono_de_la_bandeja(), "deja su icono en la bandeja")
+    tecla_multimedia()
+    esperar(lambda: control("motor")["estado"] == "playing", 15, "que siga la música")
+    m = control("motor")
+    comprobar(True, f"la tecla retoma la canción ({m['pista']}, {m['posicion']} ms)")
+    cerrar()
+
+
+def con_celular():
+    """La cuenta suena en el celular: Sonus lo muestra, no se mete, y la trae cuando se lo piden."""
+    abrir()
+    esperar(lambda: control("motor")["conectado"], 30, "el motor")
+    time.sleep(1)
+    control("celular")
+    time.sleep(1.5)
+    foto("18-en-el-celular")
+    bus("call", MPRIS, RUTA_MPRIS, "org.mpris.MediaPlayer2.Player", "Stop")
+    rueda(*BARRA, -2)
+    time.sleep(1)
+    m = control("motor")
+    bien = m["estado"] == "playing" and not m["aqui"] and not m["molestias"]
+    comprobar(bien, f"lo que suena en el celular sigue igual (órdenes: {m['molestias']})")
+    antes = m["posicion"]
+    clic(*REPRODUCIR, 0.1)
+    esperar(lambda: control("motor")["aqui"], 8, "que la música pase del celular")
+    time.sleep(1)
+    m = control("motor")
+    seguido = antes < m["posicion"] < antes + 8000
+    comprobar(m["estado"] == "playing" and seguido, f"la música pasa del celular sin volver a empezar ({m['posicion']} ms)")
+    foto("19-traida")
+    cerrar()
+
+
+def con_cortes():
+    """Se corta internet con música: la app lo dice, vuelve a intentarlo sola y sigue donde iba."""
+    abrir()
+    esperar(lambda: control("motor")["conectado"], 30, "el motor")
+    clic(*REPRODUCIR, 0.1)
+    esperar(lambda: control("motor")["posicion"] > 6000, 20, "que suene un poco")
+    antes = control("motor")
+    control("internet?si=0")
+    esperar(lambda: not control("motor")["conectado"], 12, "que se apague el motor")
+    time.sleep(0.6)
+    foto("20-sin-internet")
+    control("internet?si=1")
+    esperar(lambda: control("motor")["estado"] == "playing", 25, "que vuelva la música")
+    m = control("motor")
+    bien = m["uri"] == antes["uri"] and abs(m["posicion"] - antes["posicion"]) < 5000
+    comprobar(bien, f"al volver internet sigue donde iba ({antes['posicion']} ms, ahora {m['posicion']} ms)")
+    cerrar()
+
+
+def sin_bandeja():
+    """En un escritorio sin bandeja la música no se corta al cerrar la ventana, y en pausa la app no queda escondida."""
+    con_bandeja(False)
+    abrir()
+    esperar(lambda: control("motor")["conectado"], 30, "el motor")
+    clic(*REPRODUCIR, 0.1)
+    esperar(lambda: control("motor")["estado"] == "playing", 10, "que suene")
+    tecla("alt+F4")
+    esperar(lambda: not ventana(), motivo="que se cierre la ventana")
+    time.sleep(1)
+    comprobar(APP.poll() is None and control("motor")["estado"] == "playing", "sin bandeja, con música sigue sonando")
+    correr(A.app, entorno=ENTORNO)
+    esperar(ventana, motivo="que vuelva la ventana")
+    comprobar(APP.poll() is None, "abrirla otra vez trae la misma ventana")
+    time.sleep(1)
+    clic(*REPRODUCIR)
+    esperar(lambda: control("motor")["estado"] == "paused", 5, "la pausa")
+    tecla("alt+F4")
+    comprobar(APP.wait(10) == 0 and not motores(), "sin bandeja y en pausa, cerrar la ventana la termina")
+    con_bandeja(True)
+
+
+def borrar():
+    """Con la música sonando, borra todo y revisa que en el disco no quede nada de la persona."""
+    abrir()
+    esperar(lambda: control("motor")["conectado"], 30, "el motor")
+    clic(244, 592)
+    clic(927, 526)
+    foto("21-confirmar")
+    clic(927, 526, 3)
+    foto("22-borrado")
+    datos = Path(ENTORNO["SONUS_DATOS"])
+    quedan = sorted(str(r.relative_to(datos)) for r in datos.rglob("*") if r.is_file())
+    quedan = [q for q in quedan if q not in ("ajustes.json", "sonus.lock", "claro.colors", "oscuro.colors")]
+    comprobar(not quedan, f"al desconectar se borra todo (quedan {quedan})")
+    ajustes = json.loads((datos / "ajustes.json").read_text(encoding="utf-8"))
+    comprobar(not ajustes["id_cliente"] and "retorno" not in ajustes, "los ajustes olvidan la cuenta y la canción")
+    cerrar()
+
+
+# ---- Instalarse --------------------------------------------------------------------------------
+
+
+def lugares():
+    casa = Path(ENTORNO["HOME"])
+    iconos = casa / ".local/share/icons/hicolor"
+    return {
+        "programa": casa / ".local/bin" / ID,
+        "menú": casa / f".local/share/applications/{ID}.desktop",
+        "icono": iconos / f"scalable/apps/{ID}.svg",
+        "icono chico": iconos / f"22x22/apps/{ID}.png",
+    }
+
+
+def exe():
+    return Path(os.readlink(f"/proc/{APP.pid}/exe"))
+
+
+def instalacion():
+    """Abrir el archivo descargado la deja instalada, abrir uno más nuevo la actualiza, y se puede desinstalar."""
+    descargas = Path(ENTORNO["HOME"]) / "Descargas"
+    descargas.mkdir(parents=True, exist_ok=True)
+    nueva, vieja = descargas / "Sonus", descargas / "Sonus-anterior"
+    datos = A.app.read_bytes()
+    version = re.search(rb"\nsonus-version:([0-9.]+)\n", datos)[1]
+    # La anterior es la misma con otro número: basta para que la nueva la reemplace.
+    vieja.write_bytes(datos.replace(b"\nsonus-version:" + version, b"\nsonus-version:" + b"0" + version[1:]))
+    shutil.copy(A.app, nueva)
+    for archivo in (nueva, vieja):
+        archivo.chmod(0o755)
+    abrir(exe=vieja, SONUS_INSTALAR="1")
+    l = lugares()
+    faltan = [n for n, r in l.items() if not r.exists()]
+    comprobar(not faltan and exe() == l["programa"], f"queda instalada y sigue desde ahí (faltan {faltan}, corre {exe()})")
+    aviso = correr("desktop-file-validate", l["menú"])
+    comprobar(correr.codigo == 0 and "error" not in aviso, f"el menú de aplicaciones la acepta {aviso}")
+    time.sleep(1)
+    foto("28-instalada")
+
+    anterior = APP
+    abrir(exe=nueva, SONUS_INSTALAR="1")
+    comprobar(anterior.wait(5) == 0, "la nueva cierra la anterior")
+    esperar(lambda: exe() == l["programa"], motivo="que la nueva tome su lugar")
+    comprobar(l["programa"].read_bytes() == datos, "y la reemplaza")
+    esperar(ventana, motivo="la ventana de la nueva")
+    time.sleep(1)
+    foto("29-actualizada")
+    mismo = APP.pid
+    correr(nueva, entorno=ENTORNO | {"SONUS_INSTALAR": "1"}, plazo=15)
+    comprobar(correr.codigo == 0 and APP.poll() is None and APP.pid == mismo, "abrir de nuevo la descargada no reinicia nada")
+    desinstalar(l)
+
+
+def desinstalar(l):
+    correr(l["programa"], "--desinstalar", "--sin-preguntar", entorno=ENTORNO | {"SONUS_INSTALAR": "1"}, plazo=30)
+    comprobar(correr.codigo == 0 and APP.wait(5) == 0 and not ventana(), "desinstalar cierra la app")
+    quedan = [str(r) for r in l.values() if r.exists()]
+    datos = Path(ENTORNO["SONUS_DATOS"]) if "SONUS_DATOS" in ENTORNO else Path(ENTORNO["HOME"]) / f".local/share/{ID}"
+    for carpeta in (datos, Path(ENTORNO["HOME"]) / f".cache/{ID}"):
+        quedan += [str(r) for r in carpeta.rglob("*") if r.is_file()]
+    comprobar(not quedan, f"desinstalar no deja nada (quedan {quedan})")
+
+
+# ---- De verdad ---------------------------------------------------------------------------------
+
+CASA, CELULAR = "10.77.0.1", "10.77.0.2"
+
+
+def sudo(*orden, plazo=300):
+    return correr("sudo", *orden, plazo=plazo)
+
+
+def desde_el_celular(*orden, plazo=20):
+    return sudo("ip", "netns", "exec", "celular", *orden, plazo=plazo)
+
+
+def otra_red():
+    """Una red con otro equipo, que hace de celular: tiene su propia dirección y pasa por el cortafuegos."""
+    sudo("ip", "netns", "add", "celular")
+    sudo("ip", "link", "add", "casa0", "type", "veth", "peer", "name", "wlan0", "netns", "celular")
+    sudo("ip", "addr", "add", f"{CASA}/24", "dev", "casa0")
+    sudo("ip", "link", "set", "casa0", "up")
+    for orden in (f"addr add {CELULAR}/24 dev wlan0", "link set wlan0 up", "link set lo up", "route add 224.0.0.0/4 dev wlan0"):
+        desde_el_celular("ip", *orden.split())
+
+
+def puerto_del_motor():
+    """El que atiende en todas las direcciones, según el sistema y no según la app."""
+    puertos = re.findall(r'(?:0\.0\.0\.0|\*|\[::\]):(\d+)\s.*"soloist"', sudo("ss", "-lntp"))
+    return int(puertos[0]) if puertos else None
+
+
+def saluda():
+    """Lo primero que hace el celular al encontrar un equipo: preguntarle quién es."""
+    puerto = puerto_del_motor()
+    r = desde_el_celular("curl", "-sS", "-m", 4, f"http://{CASA}:{puerto}/zc?action=getInfo")
+    nombre = re.search(r'"remoteName"\s*:\s*"([^"]*)"', r)
+    return nombre[1] if nombre else None
+
+
+PREGUNTA = """
+import socket, struct
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+s.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton("%s"))
+s.settimeout(3)
+nombre = b"".join(bytes([len(p)]) + p for p in (b"_spotify-connect", b"_tcp", b"local")) + b"\\0"
+s.sendto(struct.pack(">6H", 0, 0, 1, 0, 0, 0) + nombre + struct.pack(">2H", 12, 0x8001), ("224.0.0.251", 5353))
+try:
+    print("contesta", s.recvfrom(4096)[1][0])
+except TimeoutError:
+    print("nadie")
+""" % CELULAR
+
+
+def lo_encuentra():
+    """Cómo busca el celular los equipos de la casa."""
+    return desde_el_celular("python3", "-c", PREGUNTA)
+
+
+def orden_del_asistente():
+    """Aprieta «Copiar la orden» y devuelve lo que quedó copiado."""
+    subprocess.run(["xclip", "-selection", "clipboard"], input=b"nada", env=ESCRITORIO, stdout=REGISTRO, stderr=REGISTRO)
+    for y in range(150, 260, 14):
+        clic(415, y, 0.3)
+        copiado = correr("xclip", "-o", "-selection", "clipboard")
+        if copiado.startswith("sudo "):
+            return copiado
+    return None
+
+
+def probar_paso(cortafuegos, consola):
+    esperar(lambda: puerto_del_motor(), 20, "el puerto del motor")
+    comprobar(saluda() is None, f"{cortafuegos} no deja entrar al celular (lo busca: {lo_encuentra()})")
+    time.sleep(5)
+    foto(f"26-{cortafuegos}")
+    orden = orden_del_asistente()
+    comprobar(orden and str(puerto_del_motor()) in orden, f"la app da la orden para {cortafuegos}: {orden}")
+    if orden:
+        print(correr(consola, "-c", orden, plazo=30), flush=True)
+        quien = saluda()
+        comprobar(quien == "Sonus", f"pegada en {consola}, el celular entra y encuentra a «{quien}» ({lo_encuentra()})")
+
+
+def de_verdad():
+    """Sin nada de mentira: se instala, descarga el motor de Spotify, lo enciende y le abre paso al celular.
+
+    Usa la app que se publica. Sin cuenta no puede sonar.
+    """
+    global ENTORNO
+    antes = ENTORNO
+    ENTORNO = {c: v for c, v in antes.items() if not c.startswith("SONUS_")}
+    datos = Path(ENTORNO["HOME"]) / f".local/share/{ID}"
+    datos.mkdir(parents=True, exist_ok=True)
+    (datos / "ajustes.json").write_text('{"con_biblioteca":false}')
+    descargada = Path(ENTORNO["HOME"]) / "Sonus"
+    shutil.copy(A.publicada, descargada)
+    otra_red()
+    abrir(exe=descargada)
+    comprobar(exe() == lugares()["programa"], f"la que se publica se instala ({exe()})")
+    time.sleep(1)
+    foto("23-instalar")
+    clic(560, 258)
+    escribir("clave-falsa-solo-para-probar")
+    time.sleep(1)
+    foto("24-descargando")
+    inicio = time.time()
+    esperar(lambda: len(motores()) >= 2, 120, "el motor de verdad")
+    print(f"motor instalado y encendido en {time.time() - inicio:.0f} s", flush=True)
+    time.sleep(8)
+    foto("25-esperando")
+    medir("motor real encendido, sin cuenta")
+    comprobar(saluda() == "Sonus", f"sin cortafuegos el celular entra ({lo_encuentra()})")
+    comprobar(orden_del_asistente() is None, "y la app no le pide nada a la persona")
+
+    # Como lo deja el instalador de CachyOS.
+    for orden in ("default deny incoming", "default allow outgoing", "--force enable"):
+        sudo("ufw", *orden.split())
+    probar_paso("ufw", "fish")
+    print(sudo("ufw", "status"), flush=True)
+    unidades = re.findall(r"(run-\S+)\.timer", correr("systemctl", "list-timers", "--all", "--no-legend", "--no-pager"))
+    comprobar(unidades, f"queda anotado el cierre ({unidades})")
+    for unidad in unidades:
+        # En vez de esperar los diez minutos.
+        sudo("systemctl", "start", f"{unidad}.service")
+    time.sleep(3)
+    comprobar(str(puerto_del_motor()) not in sudo("ufw", "status") and saluda() is None, "después el paso se cierra solo")
+    sudo("ufw", "--force", "disable")
+
+    sudo("systemctl", "start", "firewalld")
+    print(f"firewalld: {sudo('firewall-cmd', '--state')}, zona {sudo('firewall-cmd', '--get-default-zone')}", flush=True)
+    probar_paso("firewalld", "bash")
+    print(sudo("firewall-cmd", "--list-ports"), flush=True)
+    sudo("firewall-cmd", "--timeout=2s", "--add-port=4321/tcp")
+    abierto = "4321" in sudo("firewall-cmd", "--list-ports")
+    time.sleep(4)
+    comprobar(abierto and "4321" not in sudo("firewall-cmd", "--list-ports"), "firewalld cierra solo lo que se abre por un rato")
+    sudo("systemctl", "stop", "firewalld")
+
+    registro = datos / "soloist/motor.log"
+    print("--- registro del motor\n" + registro.read_text(errors="replace")[:3000], flush=True)
+    registro = datos / "registro.txt"
+    print("--- registro de la app\n" + (registro.read_text() if registro.exists() else "vacío"), flush=True)
+    desinstalar(lugares())
+    ENTORNO = antes
+
+
+PASOS = {
+    "recorrido": recorrido,
+    "inicio": con_el_sistema,
+    "celular": con_celular,
+    "cortes": con_cortes,
+    "sin_bandeja": sin_bandeja,
+    "instalacion": instalacion,
+    "borrar": borrar,
+    "real": de_verdad,
+}
+
+
+def main():
+    global A, BASE, ENTORNO, ESCRITORIO, CAPTURAS, RESULTADOS, REGISTRO, CORRIDA, PANEL
+    if "--bandeja-de-mentira" in sys.argv:
+        return bandeja_de_mentira()
+    p = argparse.ArgumentParser()
+    p.add_argument("--app", type=Path, required=True)
+    p.add_argument("--motor", type=Path, required=True)
+    p.add_argument("--publicada", type=Path, help="la app sin simulación, para el paso real")
+    p.add_argument("--salida", type=Path, default=Path("medicion-linux"))
+    p.add_argument("--puerto", type=int, default=8920)
+    p.add_argument("--x11", action="store_true")
+    p.add_argument("--pausa", action="store_true")
+    p.add_argument("--rapido", action="store_true", help="no espera a que la memoria se asiente")
+    p.add_argument("--pasos", default="recorrido,inicio,celular,cortes,sin_bandeja,instalacion,borrar")
+    A = p.parse_args()
+    A.app, A.motor = A.app.resolve(), A.motor.resolve()
+    BASE, PANEL = f"http://127.0.0.1:{A.puerto}", None
+    salida = A.salida.resolve()
+    CAPTURAS, RESULTADOS = salida / "capturas", {"comprobaciones": []}
+    casa = salida / "casa"
+    casa.mkdir(parents=True, exist_ok=True)
+    # La ruta de un enchufe no puede ser larga.
+    CORRIDA = Path(tempfile.mkdtemp(prefix="sonus-"))
+    ajenas = ("WAYLAND_", "XDG_", "DBUS_", "SONUS_", "DISPLAY")
+    limpio = {c: v for c, v in os.environ.items() if not c.startswith(ajenas)}
+    limpio |= {"XDG_RUNTIME_DIR": str(CORRIDA), "DBUS_SESSION_BUS_ADDRESS": f"unix:path={CORRIDA}/bus"}
+    ESCRITORIO = limpio | {"DISPLAY": DISPLAY}
+    propias = {
+        "HOME": str(casa),
+        "XDG_CURRENT_DESKTOP": "KDE",
+        "XDG_CONFIG_HOME": str(casa / ".config"),
+        "SONUS_SIMULACION": BASE,
+        "SONUS_MOTOR": str(A.motor),
+        "SONUS_DATOS": str(CORRIDA / "datos"),
+    }
+    donde = {"DISPLAY": DISPLAY} if A.x11 else {"WAYLAND_DISPLAY": "wayland-1"}
+    ENTORNO = limpio | propias | donde
+    REGISTRO = open(salida / "registro.txt", "w")
+    orden = (sys.executable, "-B", "spotify.py", "--puerto", A.puerto, "--sin-emparejar")
+    try:
+        levantar_escritorio()
+        con_bandeja(True)
+        lanzar(*orden, cwd=AQUI / "simulador")
+        time.sleep(1)
+        for paso in A.pasos.split(","):
+            print(f"--- {paso}", flush=True)
+            inicio = time.time()
+            if paso not in ("recorrido", "real"):
+                con_cuenta()
+            PASOS[paso]()
+            print(f"({paso}: {time.time() - inicio:.0f} s)", flush=True)
+    finally:
+        for p in reversed(HIJOS):
+            p.terminate()
+        registro = CORRIDA / "datos/registro.txt"
+        if registro.exists():
+            print("--- registro de la app\n" + registro.read_text(encoding="utf-8"), flush=True)
+        (salida / "resultados.json").write_text(json.dumps(RESULTADOS, ensure_ascii=False, indent=1), encoding="utf-8")
+    if any(not bien for bien, _ in RESULTADOS["comprobaciones"]):
+        raise SystemExit("Hay comprobaciones que fallaron")
+
+
+if __name__ == "__main__":
+    main()

@@ -74,9 +74,10 @@ titulo 'Guardar una clave falsa por la entrada estándar'
 echo 'clave-falsa-solo-para-medir' | "$exe" setup-api-key -D "$datos"; echo "código de salida $?"
 find "$datos" -printf '%M %s %P\n'
 
+antes=() # Con qué se abre, si no es directamente.
 arrancar() { # arrancar <registro> [argumentos…]
     local registro=$1; shift
-    "$exe" -n Prueba-CI --integrator-name prueba-ci -D "$datos" -C "$cache" -z 0 -w 127.0.0.1:0 "$@" \
+    "${antes[@]}" "$exe" -n Prueba-CI --integrator-name prueba-ci -D "$datos" -C "$cache" -z 0 -w 127.0.0.1:0 "$@" \
         > "$registro" 2>&1 < /dev/null &
     motor=$!
 }
@@ -149,21 +150,6 @@ c0=$(cpu); sleep 10
 despues=$(cat /proc/$motor/task/*/status | awk '/ctxt_switches/ {n+=$2} END {print n}')
 echo "$(((despues - antes) / 10)) por segundo, $(($(cpu) - c0)) centésimas de CPU en 10 s"
 
-titulo 'Pedirle al núcleo que recupere su memoria'
-cg=/sys/fs/cgroup/prueba-soloist
-if sudo mkdir -p "$cg" 2>/dev/null && [ -e "$cg/memory.reclaim" ]; then
-    for p in $(pgrep -x soloist); do echo "$p" | sudo tee "$cg/cgroup.procs" > /dev/null; done
-    free -m; swapon --show
-    echo 200M | sudo tee "$cg/memory.reclaim" > /dev/null
-    memoria 'Recién recuperada'
-    sleep 20; memoria '20 segundos después'
-    echo 48M | sudo tee "$cg/memory.high" > /dev/null
-    sleep 5; memoria 'Con un tope suave de 48 MB'
-    cat "$cg/memory.current" "$cg/memory.events"; grep -E '^(anon|file|shmem|file_mapped|kernel|slab) ' "$cg/memory.stat"
-else
-    echo 'este sistema no deja probarlo'
-fi
-
 titulo 'Cierre ordenado con SIGTERM'
 t0=$(date +%s%N); kill -TERM $motor; wait $motor; c=$?; t1=$(date +%s%N)
 echo "código $c en $(((t1 - t0) / 1000000)) ms"
@@ -179,6 +165,38 @@ arrancar "$raiz/uno.txt"; uno=$motor; sleep 3
 timeout 8 "$exe" -n Otra --integrator-name prueba-ci -D "$datos" -C "$cache" -z 0 -w 127.0.0.1:0 2>&1 | tail -5
 echo "código de salida ${PIPESTATUS[0]}"
 kill $uno; wait $uno
+
+titulo 'Con páginas grandes siempre, como viene en CachyOS'
+grandes=/sys/kernel/mm/transparent_hugepage/enabled
+cat $grandes; echo always | sudo tee $grandes
+arrancar "$raiz/grandes.txt"; sleep 15; memoria 'Con páginas grandes'; kill $motor; wait $motor
+antes=(python3 -c 'import ctypes, os, sys; ctypes.CDLL(None).prctl(41, 1, 0, 0, 0); os.execv(sys.argv[1], sys.argv[1:])')
+arrancar "$raiz/chicas.txt"; sleep 15; memoria 'Con el permiso apagado para Soloist'; kill $motor; wait $motor
+
+titulo 'Pedirle al núcleo que recupere lo que no usa'
+# Como lo haría la app: Soloist va en un grupo propio dentro de la sesión, y se recupera la memoria de ese grupo.
+sudo loginctl enable-linger "$(id -un)"
+sesion=/run/user/$(id -u)
+for _ in $(seq 50); do [ -S "$sesion/bus" ] && break; sleep 0.2; done
+free -m; swapon --show
+for intercambio in si no; do
+    [ $intercambio = no ] && sudo swapoff -a
+    # Lo que ya estaba leído del disco cuenta para otro grupo.
+    dd if=/dev/null of="$exe" oflag=nocache conv=notrunc,fdatasync count=0 status=none
+    antes=(env XDG_RUNTIME_DIR="$sesion" DBUS_SESSION_BUS_ADDRESS="unix:path=$sesion/bus"
+        systemd-run --user --scope --quiet --collect -- env XDG_RUNTIME_DIR="$raiz/run")
+    arrancar "$raiz/grupo.txt"; sleep 15
+    grupo=/sys/fs/cgroup$(cut -d: -f3 /proc/$motor/cgroup)
+    echo "$grupo"; ls -l "$grupo/memory.reclaim"
+    memoria "Antes, con intercambio: $intercambio"
+    cat "$grupo/memory.current"; grep -E '^(anon|file|kernel|file_mapped) ' "$grupo/memory.stat"
+    time echo 500M > "$grupo/memory.reclaim"
+    memoria 'Recién recuperada'
+    sleep 5; memoria 'A los 5 segundos'
+    sleep 25; memoria 'A los 30 segundos'
+    kill $motor; wait $motor; echo "código de salida $?"
+done
+antes=()
 
 titulo 'Solo con PulseAudio'
 pkill -x wireplumber; pkill -x pipewire; sleep 1
