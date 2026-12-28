@@ -15,6 +15,7 @@ use super::superficie::{Pedido, Superficie, oido};
 use super::unica::{self, Recado, Unica};
 use super::ventana::{Ventana, Vida};
 use super::wayland::Wayland;
+use super::x11::X11;
 use super::{archivos, escritorio, memoria};
 use crate::nucleo::ajustes::Ajustes;
 use crate::nucleo::app::{App, Comando, Efecto};
@@ -282,8 +283,12 @@ impl Anfitrion {
     }
 }
 
+/// Primero Wayland. En una sesión de X11, o si falla, la ventana de siempre.
 fn abrir_superficie(pedido: &Pedido) -> Option<Box<dyn Superficie>> {
-    Some(Box::new(Wayland::abrir(pedido)?))
+    if let Some(w) = Wayland::abrir(pedido) {
+        return Some(Box::new(w));
+    }
+    Some(Box::new(X11::abrir(pedido)?))
 }
 
 /// Duerme hasta que uno de los oídos tenga algo o se cumpla el plazo, en milisegundos.

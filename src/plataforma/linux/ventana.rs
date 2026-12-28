@@ -494,7 +494,7 @@ impl Ventana {
                     self.escribir(app, &texto, reloj);
                 }
             }
-            Suceso::Repintar => self.ensuciar_todo(),
+            Suceso::Repintar(r) => self.ensuciar_parte(Rect { y: r.y - self.barra(), ..r }),
             Suceso::Cerrar => return Vida::Cerrar,
         }
         Vida::Sigue
@@ -1126,8 +1126,8 @@ mod pruebas {
         p.v.cambiar_tema(OSCURO);
         p.seguir();
         assert!(p.e.borrow().sucias.is_empty());
-        p.llega([Suceso::Repintar]);
-        assert_eq!(p.e.borrow().sucias, [Rect::nuevo(0, 0, 1500, 1200)]);
+        p.llega([Suceso::Repintar(Rect::nuevo(20, 30, 40, 50))]);
+        assert_eq!(p.e.borrow().sucias, [Rect::nuevo(20, 30, 40, 50)]);
     }
 
     #[test]

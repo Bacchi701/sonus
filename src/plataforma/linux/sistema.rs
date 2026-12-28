@@ -50,11 +50,13 @@ pub fn navegar(url: &str) {
     }
     let mut c = Command::new("xdg-open");
     c.arg(url).current_dir(casa());
+    let permiso = PERMISO.lock().unwrap().take();
+    // La primera es la de Wayland y la otra la de X11. Todos los escritorios ponen las dos.
     for variable in ["XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID"] {
-        c.env_remove(variable);
-    }
-    if let Some(p) = PERMISO.lock().unwrap().take() {
-        c.env("XDG_ACTIVATION_TOKEN", p);
+        match &permiso {
+            Some(p) => c.env(variable, p),
+            None => c.env_remove(variable),
+        };
     }
     if let Err(e) = proceso::soltar(&mut c) {
         super::archivos::anotar(&format!("no se pudo abrir el navegador: {e}"));

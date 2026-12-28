@@ -68,6 +68,9 @@ mod unica;
 #[cfg(target_os = "linux")]
 #[path = "linux/wayland.rs"]
 mod wayland;
+#[cfg(target_os = "linux")]
+#[path = "linux/x11.rs"]
+mod x11;
 
 /// Lo que hace el ejecutable según cómo lo abrieron.
 pub fn principal() {

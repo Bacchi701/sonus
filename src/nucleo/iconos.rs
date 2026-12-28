@@ -1,6 +1,8 @@
 //! Iconos dibujados por la app, en una cuadrícula de 24 por 24.
 
-use super::lienzo::Trazo;
+use super::geometria::{Color, Rect};
+use super::lienzo::{Lienzo, Trazo};
+use super::tema::OSCURO;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Icono {
@@ -133,4 +135,43 @@ fn repetir(t: Trazo) -> Trazo {
         .linea(&[(16.8, 4.4), (19.6, 7.0), (16.8, 9.6)], GROSOR)
         .linea(&[(19.4, 12.4), (19.4, 14.4), (18.6, 16.2), (16.8, 17.0), (4.6, 17.0)], GROSOR)
         .linea(&[(7.2, 14.4), (4.4, 17.0), (7.2, 19.6)], GROSOR)
+}
+
+/// El icono de la app: una placa oscura con la S clara. Cada píxel es `0xAARRGGBB`; el borde redondeado deja ver lo
+/// que haya detrás.
+pub fn placa(lado: i32) -> Vec<u32> {
+    // Sobre negro y sobre blanco: la diferencia dice cuánto deja ver cada píxel.
+    let (negro, blanco) = (placa_sobre(lado, 0x000000), placa_sobre(lado, 0xFFFFFF));
+    let canal = |c: Color, i: u32| c >> (16 - 8 * i) & 0xFF;
+    let mezcla = negro.into_iter().zip(blanco).map(|(n, b)| {
+        let opaco = 255 - canal(b, 1).saturating_sub(canal(n, 1));
+        (0..3).fold(opaco, |suma, i| suma << 8 | (canal(n, i) * 255 / opaco.max(1)).min(255))
+    });
+    mezcla.collect()
+}
+
+fn placa_sobre(lado: i32, fondo: Color) -> Vec<Color> {
+    let mut pixeles = vec![fondo; (lado * lado) as usize];
+    let todo = Rect::nuevo(0, 0, lado, lado);
+    let mut lienzo = Lienzo::nuevo(&mut pixeles, todo);
+    lienzo.redondeado(todo, lado * 11 / 50, OSCURO.tinta);
+    // En los tamaños de la bandeja cada píxel cuenta, así que la S ocupa casi todo.
+    let escala = lado as f32 / 24.0 * if lado <= 24 { 0.92 } else { 0.78 };
+    let borde = (lado as f32 - escala * 24.0) / 2.0;
+    lienzo.figura(&Icono::Sonus.trazo(), borde, borde, escala, OSCURO.barra);
+    pixeles
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    #[test]
+    fn la_placa_tiene_esquinas_transparentes_y_la_s_clara() {
+        let p = placa(48);
+        let en = |x: usize, y: usize| p[y * 48 + x];
+        assert_eq!((p.len(), en(0, 0) >> 24, en(47, 47) >> 24), (48 * 48, 0, 0));
+        assert_eq!(en(24, 2), 0xFF000000 | OSCURO.tinta, "la placa llega hasta el borde");
+        assert!(p.contains(&(0xFF000000 | OSCURO.barra)), "se ve la S");
+    }
 }

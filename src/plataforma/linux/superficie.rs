@@ -62,8 +62,8 @@ pub enum Suceso {
     Rueda(f32, Modos),
     Tecla(Pulsacion),
     Pegado(String),
-    /// El escritorio perdió lo dibujado.
-    Repintar,
+    /// El escritorio perdió lo que había en esta parte.
+    Repintar(Rect),
     /// La persona pidió cerrar la ventana.
     Cerrar,
 }
