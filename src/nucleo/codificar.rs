@@ -24,6 +24,24 @@ pub fn base64(datos: &[u8]) -> String {
     base64_con(datos, BASE64, true)
 }
 
+/// Deshace [`base64`], con su relleno. `None` si no está bien formado.
+pub fn de_base64(texto: &str) -> Option<Vec<u8>> {
+    let limpio = texto.trim_end_matches('=');
+    if !texto.len().is_multiple_of(4) || texto.len() - limpio.len() > 2 {
+        return None;
+    }
+    let mut salida = Vec::with_capacity(limpio.len() / 4 * 3 + 2);
+    for grupo in limpio.as_bytes().chunks(4) {
+        let mut n = 0;
+        for b in grupo {
+            n = n << 6 | BASE64.iter().position(|a| a == b)? as u32;
+        }
+        n <<= 6 * (4 - grupo.len());
+        salida.extend(&n.to_be_bytes()[1..grupo.len()]);
+    }
+    Some(salida)
+}
+
 /// Variante para URL, sin relleno, la que pide PKCE.
 pub fn base64_url(datos: &[u8]) -> String {
     base64_con(datos, BASE64_URL, false)
@@ -191,6 +209,12 @@ mod pruebas {
             ("foobar", "Zm9vYmFy"),
         ] {
             assert_eq!(base64(texto.as_bytes()), esperado);
+            assert_eq!(de_base64(esperado).unwrap(), texto.as_bytes());
+        }
+        let todos: Vec<u8> = (0..=255).collect();
+        assert_eq!(de_base64(&base64(&todos)).unwrap(), todos);
+        for mala in ["Zg", "Zg=", "Z===", "====", "Zm9v\n", "Zm-v", "Zg==Zg=="] {
+            assert_eq!(de_base64(mala), None, "{mala:?}");
         }
         assert_eq!(base64_url(&[0xFB, 0xFF, 0xFE]), "-__-");
         assert_eq!(base64_url(b"f"), "Zg");

@@ -45,6 +45,9 @@ fn main() {
             }
         });
     }
+    // Por aquí recibe el de verdad al celular que lo va a emparejar. En Windows, abrirlo haría aparecer el aviso del
+    // firewall en cada prueba.
+    let _para_el_celular = cfg!(unix).then(|| TcpListener::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap());
     let puerta = TcpListener::bind(valor("-w").expect("falta -w")).unwrap();
     let atiende = puerta.local_addr().unwrap();
     fs::write(datos.join("ws.addr"), atiende.ip().to_string()).unwrap();
@@ -67,7 +70,10 @@ fn tomar(ruta: &Path) -> io::Result<fs::File> {
     como.write(true).create(true).truncate(true);
     #[cfg(windows)]
     std::os::windows::fs::OpenOptionsExt::share_mode(&mut como, 0);
-    como.open(ruta)
+    let archivo = como.open(ruta)?;
+    #[cfg(unix)]
+    archivo.try_lock()?;
+    Ok(archivo)
 }
 
 fn atender(mut app: TcpStream, puente: u16, presentacion: &str) -> io::Result<()> {

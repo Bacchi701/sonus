@@ -1,3 +1,3 @@
 pub mod nucleo;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 pub mod plataforma;

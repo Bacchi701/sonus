@@ -256,8 +256,8 @@ impl App {
             Accion::Alternar => self.alternar(reloj),
             Accion::Siguiente => self.saltar(Orden::Siguiente, reloj),
             Accion::Anterior => self.saltar(Orden::Anterior, reloj),
-            Accion::Aleatorio => self.cambiar_aleatorio(),
-            Accion::Repetir => self.cambiar_repetir(),
+            Accion::Aleatorio => self.fijar_aleatorio(!self.rep.opciones.aleatorio),
+            Accion::Repetir => self.fijar_repetir(self.rep.opciones.repetir.siguiente()),
             Accion::GuardarActual => self.guardar_actual(reloj),
             Accion::VerCola => {
                 if self.panel.destino == Destino::Cola {
@@ -598,7 +598,7 @@ impl App {
             opcion(Comando::Siguiente, "Siguiente", hay_pista, false),
             opcion(Comando::Anterior, "Anterior", hay_pista, false),
             Opcion::Separador,
-            opcion(Comando::InicioConWindows, "Iniciar con Windows", true, self.inicio_con_windows),
+            opcion(Comando::InicioConWindows, INICIAR_SOLA, true, self.inicio_con_windows),
             opcion(Comando::Salir, "Salir", true, false),
         ]
     }
@@ -606,9 +606,18 @@ impl App {
     pub fn comando(&mut self, comando: Comando, reloj: Reloj) {
         match comando {
             Comando::Alternar => self.alternar(reloj),
+            Comando::Seguir => {
+                if !self.esperando() && !self.rep.en_marcha() {
+                    self.alternar(reloj);
+                }
+            }
             Comando::Detener => self.detener(),
             Comando::Siguiente => self.saltar(Orden::Siguiente, reloj),
             Comando::Anterior => self.saltar(Orden::Anterior, reloj),
+            Comando::Ir(ms) => self.ir_a(ms, reloj),
+            Comando::Volumen(v) => self.fijar_volumen(v),
+            Comando::Aleatorio(si) => self.fijar_aleatorio(si),
+            Comando::Repetir(que) => self.fijar_repetir(que),
             Comando::InicioConWindows => {
                 self.inicio_con_windows = !self.inicio_con_windows;
                 self.efecto(Efecto::InicioConWindows(self.inicio_con_windows));

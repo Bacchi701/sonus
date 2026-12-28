@@ -1,0 +1,232 @@
+# Compila Sonus para Linux, corre todas las pruebas, lo usa con un Spotify de mentira en Wayland y en X11, y mide la
+# RAM. Repite lo mismo dentro de otras distribuciones. Al final lo usa de verdad: descarga el motor de Spotify y prueba
+# los cortafuegos.
+name: Probar en Linux
+
+on:
+  workflow_dispatch:
+    inputs:
+      pausa:
+        description: Esperar los 10 minutos en pausa para medir el tercer caso
+        type: boolean
+        default: false
+  push:
+    paths:
+      - .github/workflows/probar-linux.yml
+      - herramientas/medir_linux.py
+      - herramientas/probar-distribucion.sh
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+  OBJETIVO: x86_64-unknown-linux-musl
+  # La pantalla de mentira, las manos para usarla, un escritorio de Wayland, otro de X11 y letras de varios alfabetos.
+  ESCRITORIO: >-
+    xvfb x11-utils x11-xkb-utils xdotool xclip wl-clipboard sway openbox dbus libglib2.0-bin python3-dbus python3-gi
+    python3-pil desktop-file-utils fontconfig fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji
+
+jobs:
+  revisar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Herramientas
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends $ESCRITORIO > /dev/null
+          rustc --version
+      - name: Formato
+        run: cargo fmt --check
+      - name: Consejos del compilador
+        run: cargo clippy --locked --all-targets --features simulacion -- -D warnings
+      - name: Pruebas automáticas
+        run: |
+          # Con este servicio se cifra el permiso. Si está, una de las pruebas lo usa de verdad.
+          systemctl --version | head -1; ls -l /run/systemd/io.systemd.Credentials
+          cargo test --locked --lib
+
+  compilar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Herramientas
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends musl-tools > /dev/null
+          rustup target add "$OBJETIVO"
+      - name: Compilar lo que se publica
+        run: cargo build --release --locked --target "$OBJETIVO" --bin Sonus
+      - name: Compilar la versión de pruebas
+        run: >-
+          cargo build --release --locked --target "$OBJETIVO" --target-dir target/simulacion --features simulacion
+          --bin Sonus --example soloist_simulado
+      - name: Mirar el ejecutable
+        run: |
+          mkdir -p sonus/simulacion
+          cp "target/$OBJETIVO/release/Sonus" sonus/
+          cp "target/simulacion/$OBJETIVO/release/"{Sonus,examples/soloist_simulado} sonus/simulacion/
+          ls -l sonus/Sonus && sha256sum sonus/Sonus && file sonus/Sonus
+          # Tiene que andar en cualquier distribución: no puede pedir ninguna biblioteca.
+          ! readelf --dynamic sonus/Sonus | grep NEEDED
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sonus-linux
+          retention-days: 7
+          path: sonus
+
+  usar:
+    needs: compilar
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        escritorio: [wayland, x11]
+        pasos: ['recorrido', 'inicio,celular,cortes,sin_bandeja,chip,instalacion,borrar']
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: sonus-linux
+          path: sonus
+      - name: Herramientas
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends $ESCRITORIO > /dev/null
+      - name: Usar la app y medirla
+        env:
+          EN: ${{ matrix.escritorio == 'x11' && '--x11' || '' }}
+          PAUSA: ${{ inputs.pausa && '--pausa' || '' }}
+        run: |
+          chmod +x sonus/simulacion/*
+          /usr/bin/python3 herramientas/medir_linux.py --app sonus/simulacion/Sonus \
+            --motor sonus/simulacion/soloist_simulado --pasos ${{ matrix.pasos }} $EN $PAUSA
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: ${{ matrix.escritorio }}-${{ strategy.job-index }}
+          retention-days: 7
+          path: |
+            medicion-linux/capturas
+            medicion-linux/resultados.json
+            medicion-linux/registro.txt
+
+  distribuciones:
+    needs: compilar
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # Debian 12 es más vieja de lo que acepta el motor de Spotify: ahí Sonus tiene que explicarlo.
+        imagen:
+          - cachyos/cachyos:latest
+          - archlinux:latest
+          - fedora:latest
+          - opensuse/tumbleweed:latest
+          - linuxmintd/mint22-amd64:latest
+          - ubuntu:24.04
+          - debian:13
+          - debian:12
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: sonus-linux
+          path: sonus
+      - name: Usarla dentro de ${{ matrix.imagen }}
+        env:
+          IMAGEN: ${{ matrix.imagen }}
+        run: |
+          echo "distribucion=${IMAGEN//[^a-z0-9]/-}" >> "$GITHUB_ENV"
+          chmod +x sonus/Sonus sonus/simulacion/*
+          docker run --rm --init --shm-size 512m --cap-add SYS_NICE --cap-add SYS_PTRACE -v "$PWD:$PWD" -w "$PWD" \
+            "$IMAGEN" sh herramientas/probar-distribucion.sh
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: ${{ env.distribucion }}
+          retention-days: 7
+          path: |
+            medicion-linux/*/capturas
+            medicion-linux/*/resultados.json
+            medicion-linux/*/registro.txt
+
+  real:
+    needs: compilar
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: sonus-linux
+          path: sonus
+      - name: Herramientas
+        run: |
+          # Que no se encienda solo al instalarlo.
+          sudo systemctl mask --quiet firewalld
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends $ESCRITORIO ufw firewalld fish libatomic1 > /dev/null
+          sudo systemctl unmask --quiet firewalld
+          # Como viene en CachyOS.
+          echo always | sudo tee /sys/kernel/mm/transparent_hugepage/enabled
+      - name: Usarla con el motor de Spotify y con cortafuegos
+        run: |
+          chmod +x sonus/Sonus sonus/simulacion/*
+          /usr/bin/python3 herramientas/medir_linux.py --app sonus/simulacion/Sonus \
+            --motor sonus/simulacion/soloist_simulado --publicada sonus/Sonus --pasos real --x11
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: real
+          retention-days: 7
+          path: |
+            medicion-linux/capturas
+            medicion-linux/resultados.json
+
+  guardar:
+    # Deja en la rama `medicion-linux` las cifras, las capturas y el ejecutable, como hace `probar.yml` con lo de
+    # Windows. Solo desde `main`: así una rama se prueba entera sin cambiar lo que se descarga.
+    needs: [compilar, revisar, usar, distribuciones, real]
+    if: always() && needs.compilar.result == 'success' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - env:
+          BIEN: ${{ !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
+        run: |
+          repo="https://github.com/$GITHUB_REPOSITORY.git"
+          gh auth setup-git
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --dir todo
+          git init --quiet --initial-branch medicion-linux medicion && cd medicion
+          if [ "$BIEN" = true ]; then
+            install -m 755 ../todo/sonus-linux/Sonus Sonus
+          else
+            # Uno que falló no se entrega: se queda el último que pasó todo, si lo hay.
+            git fetch --quiet --depth 1 "$repo" medicion-linux && git checkout --quiet FETCH_HEAD -- Sonus || true
+          fi
+          # Las cifras de todas partes. Las capturas, de un solo escritorio: las demás se ven igual.
+          for r in $(cd ../todo && find * -name resultados.json); do
+            install -D -m 644 "../todo/$r" "resultados/$(dirname "$r" | tr / -).json"
+          done
+          cp -r ../todo/wayland-*/capturas .
+          git add --all
+          git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com \
+            commit --quiet --message "Medición de $GITHUB_SHA"
+          git push --force "$repo" medicion-linux

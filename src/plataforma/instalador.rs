@@ -1,42 +1,38 @@
 //! Descarga e instala Soloist desde los servidores de Spotify.
 //!
 //! Corre en un proceso aparte (`Sonus.exe --instalar-motor`) que le cuenta a la app cómo va por su
-//! salida estándar. Nada se instala si no lleva la firma digital de Spotify AB.
+//! salida estándar. Lo que se descarga lo abre y lo revisa `paquete`, que cambia con el sistema.
 
-use std::ffi::c_void;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::Path;
-use std::ptr::null_mut;
 use std::thread;
 use std::time::Duration;
 
-use windows_sys::Win32::Foundation::{
-    CERT_E_REVOCATION_FAILURE, CRYPT_E_NO_REVOCATION_CHECK, CRYPT_E_REVOCATION_OFFLINE,
-};
-use windows_sys::Win32::Security::Cryptography::{
-    CERT_NAME_ATTR_TYPE, CertGetNameStringW, szOID_ORGANIZATION_NAME,
-};
-use windows_sys::Win32::Security::WinTrust::{
-    WINTRUST_ACTION_GENERIC_VERIFY_V2, WINTRUST_DATA, WINTRUST_DATA_0, WINTRUST_FILE_INFO, WTD_CHOICE_FILE,
-    WTD_DISABLE_MD2_MD4, WTD_REVOCATION_CHECK_CHAIN_EXCLUDE_ROOT, WTD_REVOKE_NONE, WTD_REVOKE_WHOLECHAIN,
-    WTD_STATEACTION_CLOSE, WTD_STATEACTION_VERIFY, WTD_UI_NONE, WTHelperGetProvCertFromChain,
-    WTHelperGetProvSignerFromChain, WTHelperProvDataFromStateData, WinVerifyTrust,
-};
-
 use super::archivos;
 use super::http::{self, Http, Peticion};
-use super::motor::{SIN_CONSOLA, carpeta};
-use super::proceso::{Orden, Trabajo, lanzar};
-use super::sistema::{ancho_ruta, carpeta_de_windows};
+use super::motor::carpeta;
+use super::paquete;
+use super::proceso::{Orden, SIN_CONSOLA, Trabajo, lanzar};
 use crate::nucleo::app::AvisoMotor;
 
 pub const ARGUMENTO: &str = "--instalar-motor";
-const RUTA: &str = "/soloist_release_windows_x86_64.zip";
 const TOPE: usize = 120 * 1024 * 1024;
-const FIRMANTE: &str = "Spotify AB";
-const PROGRAMA: &str = "soloist.exe";
-const LICENCIAS: &str = "THIRD_PARTY_LICENSES.txt";
+
+/// Por qué no se pudo instalar.
+#[derive(Debug, PartialEq)]
+pub enum Tropiezo {
+    Motivo(String),
+    /// Al sistema le falta una biblioteca, que se instala con esta orden.
+    #[cfg_attr(windows, expect(dead_code, reason = "allí no puede faltar nada"))]
+    Falta(String),
+}
+
+impl From<String> for Tropiezo {
+    fn from(motivo: String) -> Self {
+        Self::Motivo(motivo)
+    }
+}
 
 /// Entiende una línea del proceso que instala.
 pub fn leer_linea(linea: &str) -> Option<AvisoMotor> {
@@ -47,6 +43,7 @@ pub fn leer_linea(linea: &str) -> Option<AvisoMotor> {
             Some(AvisoMotor::Avance { hecho: hecho.parse().ok()?, total: total.parse().ok()? })
         }
         "listo" => Some(AvisoMotor::Instalado { fecha: resto.parse().ok()? }),
+        "falta" => Some(AvisoMotor::FaltaBiblioteca(resto.into())),
         "fallo" => Some(AvisoMotor::Fallo(resto.into())),
         _ => None,
     }
@@ -60,14 +57,18 @@ pub fn correr() {
     };
     match instalar(&mut |hecho, total| contar(format!("avance {hecho} {total}"))) {
         Ok(fecha) => contar(format!("listo {fecha}")),
-        Err(motivo) => {
-            archivos::anotar(&format!("instalación: {motivo}"));
-            contar(format!("fallo {motivo}"));
+        Err(tropiezo) => {
+            let (que, texto) = match &tropiezo {
+                Tropiezo::Motivo(texto) => ("fallo", texto),
+                Tropiezo::Falta(orden) => ("falta", orden),
+            };
+            archivos::anotar(&format!("instalación: {que}: {texto}"));
+            contar(format!("{que} {texto}"));
         }
     }
 }
 
-fn instalar(avance: &mut dyn FnMut(u32, u32)) -> Result<i64, String> {
+fn instalar(avance: &mut dyn FnMut(u32, u32)) -> Result<i64, Tropiezo> {
     let nuevo = carpeta("nuevo");
     let _ = fs::remove_dir_all(&nuevo);
     fs::create_dir_all(&nuevo).map_err(|e| format!("No se pudo crear la carpeta del motor: {e}."))?;
@@ -78,39 +79,26 @@ fn instalar(avance: &mut dyn FnMut(u32, u32)) -> Result<i64, String> {
     resultado
 }
 
-fn preparar(nuevo: &Path, avance: &mut dyn FnMut(u32, u32)) -> Result<i64, String> {
-    let zip = nuevo.join("soloist.zip");
-    descargar(&zip, avance)?;
-    extraer(&zip, nuevo, PROGRAMA).map_err(|e| {
-        archivos::anotar(&format!("extraer: {e}"));
-        "No se pudo abrir el archivo descargado. Vuelve a intentarlo.".to_string()
-    })?;
-    // Sin este archivo el motor funciona igual.
-    let _ = extraer(&zip, nuevo, LICENCIAS);
-    let _ = fs::remove_file(&zip);
-    let exe = nuevo.join(PROGRAMA);
-    match firmante(&exe) {
-        Ok(quien) if quien == FIRMANTE => {}
-        otro => {
-            archivos::anotar(&format!("firma: {otro:?}"));
-            return Err("El archivo descargado no lleva la firma de Spotify, así que no se instaló.".into());
-        }
-    }
+fn preparar(nuevo: &Path, avance: &mut dyn FnMut(u32, u32)) -> Result<i64, Tropiezo> {
+    let bajado = nuevo.join(paquete::ARCHIVO);
+    descargar(&bajado, avance)?;
+    paquete::abrir(&bajado, nuevo)?;
+    let exe = nuevo.join(paquete::PROGRAMA);
     let fecha = fecha_de_version(&exe)?;
     cambiar(nuevo, &carpeta("actual"))?;
     Ok(fecha)
 }
 
-fn descargar(zip: &Path, avance: &mut dyn FnMut(u32, u32)) -> Result<(), String> {
+fn descargar(destino: &Path, avance: &mut dyn FnMut(u32, u32)) -> Result<(), String> {
     let sin_red = |e: http::Falla| {
         archivos::anotar(&format!("descarga: {e}"));
         "No se pudo descargar el motor de Spotify. Revisa tu conexión y vuelve a intentarlo.".to_string()
     };
-    let mut archivo = File::create(zip).map_err(|e| format!("No se pudo guardar la descarga: {e}."))?;
+    let mut archivo = File::create(destino).map_err(|e| format!("No se pudo guardar la descarga: {e}."))?;
     let peticion = Peticion {
         metodo: "GET",
         servidor: http::DESCARGA_MOTOR,
-        ruta: RUTA,
+        ruta: paquete::RUTA,
         cabeceras: "",
         cuerpo: b"",
         tope: TOPE,
@@ -139,95 +127,8 @@ fn descargar(zip: &Path, avance: &mut dyn FnMut(u32, u32)) -> Result<(), String>
     archivo.sync_all().map_err(|e| format!("No se pudo guardar la descarga: {e}."))
 }
 
-/// Saca un solo archivo del zip con el `tar` que trae Windows.
-fn extraer(zip: &Path, destino: &Path, nombre: &str) -> Result<(), String> {
-    let error = |e: io::Error| e.to_string();
-    let trabajo = Trabajo::nuevo().map_err(error)?;
-    let proceso = lanzar(Orden {
-        exe: &carpeta_de_windows().join("tar.exe"),
-        argumentos: &["-xf", &zip.to_string_lossy(), "-C", &destino.to_string_lossy(), nombre],
-        carpeta: destino,
-        trabajo: &trabajo,
-        con_entrada: false,
-        con_salida: false,
-        registro: None,
-        banderas: SIN_CONSOLA,
-    })
-    .map_err(error)?;
-    match proceso.esperar(120_000) {
-        Some(0) if destino.join(nombre).is_file() => Ok(()),
-        codigo => Err(format!("{nombre}: tar terminó con {codigo:?}")),
-    }
-}
-
-/// Comprueba la firma digital y devuelve la organización que firmó.
-pub fn firmante(exe: &Path) -> Result<String, i32> {
-    match revisar_firma(exe, true) {
-        // Si no se puede preguntar por certificados anulados, la firma igual se comprueba.
-        Err(CERT_E_REVOCATION_FAILURE | CRYPT_E_REVOCATION_OFFLINE | CRYPT_E_NO_REVOCATION_CHECK) => {
-            revisar_firma(exe, false)
-        }
-        r => r,
-    }
-}
-
-fn revisar_firma(exe: &Path, anulados: bool) -> Result<String, i32> {
-    let ruta = ancho_ruta(exe);
-    let mut archivo = WINTRUST_FILE_INFO {
-        cbStruct: size_of::<WINTRUST_FILE_INFO>() as u32,
-        pcwszFilePath: ruta.as_ptr(),
-        hFile: null_mut(),
-        pgKnownSubject: null_mut(),
-    };
-    let mut datos = WINTRUST_DATA {
-        cbStruct: size_of::<WINTRUST_DATA>() as u32,
-        dwUIChoice: WTD_UI_NONE,
-        fdwRevocationChecks: if anulados { WTD_REVOKE_WHOLECHAIN } else { WTD_REVOKE_NONE },
-        dwUnionChoice: WTD_CHOICE_FILE,
-        Anonymous: WINTRUST_DATA_0 { pFile: &mut archivo },
-        dwStateAction: WTD_STATEACTION_VERIFY,
-        dwProvFlags: WTD_DISABLE_MD2_MD4 | if anulados { WTD_REVOCATION_CHECK_CHAIN_EXCLUDE_ROOT } else { 0 },
-        ..Default::default()
-    };
-    let mut accion = WINTRUST_ACTION_GENERIC_VERIFY_V2;
-    unsafe {
-        let estado = WinVerifyTrust(null_mut(), &mut accion, &mut datos as *mut _ as *mut c_void);
-        let quien = if estado == 0 { organizacion(&datos) } else { None };
-        datos.dwStateAction = WTD_STATEACTION_CLOSE;
-        WinVerifyTrust(null_mut(), &mut accion, &mut datos as *mut _ as *mut c_void);
-        if estado == 0 { Ok(quien.unwrap_or_default()) } else { Err(estado) }
-    }
-}
-
-/// Organización del certificado con el que se firmó, ya comprobado.
-unsafe fn organizacion(datos: &WINTRUST_DATA) -> Option<String> {
-    let proveedor = WTHelperProvDataFromStateData(datos.hWVTStateData);
-    if proveedor.is_null() {
-        return None;
-    }
-    let firma = WTHelperGetProvSignerFromChain(proveedor, 0, 0, 0);
-    if firma.is_null() {
-        return None;
-    }
-    let certificado = WTHelperGetProvCertFromChain(firma, 0);
-    if certificado.is_null() || (*certificado).pCert.is_null() {
-        return None;
-    }
-    let mut buf = [0_u16; 256];
-    let oid = szOID_ORGANIZATION_NAME as *const c_void;
-    let n = CertGetNameStringW(
-        (*certificado).pCert,
-        CERT_NAME_ATTR_TYPE,
-        0,
-        oid,
-        buf.as_mut_ptr(),
-        buf.len() as u32,
-    );
-    Some(String::from_utf16_lossy(&buf[..(n as usize).saturating_sub(1)]))
-}
-
 /// Le pregunta al programa de qué día es. De paso confirma que este equipo puede abrirlo.
-fn fecha_de_version(exe: &Path) -> Result<i64, String> {
+fn fecha_de_version(exe: &Path) -> Result<i64, Tropiezo> {
     let leer = || -> io::Result<String> {
         let trabajo = Trabajo::nuevo()?;
         let mut p = lanzar(Orden {
@@ -250,10 +151,14 @@ fn fecha_de_version(exe: &Path) -> Result<i64, String> {
         }
         Ok(String::from_utf8_lossy(&texto).into_owned())
     };
-    let texto = leer().map_err(|e| format!("El motor no se pudo abrir en este equipo: {e}."))?;
+    let texto = leer().map_err(|e| {
+        paquete::explicar(&e.to_string())
+            .unwrap_or_else(|| format!("El motor no se pudo abrir en este equipo: {e}.").into())
+    })?;
     fecha_en(&texto).ok_or_else(|| {
         archivos::anotar(&format!("versión: {}", texto.lines().next().unwrap_or_default()));
-        "El motor no se pudo abrir en este equipo.".into()
+        paquete::explicar(&texto)
+            .unwrap_or_else(|| "El motor no se pudo abrir en este equipo.".to_string().into())
     })
 }
 
@@ -304,6 +209,7 @@ mod pruebas {
         assert_eq!(leer_linea("avance 5 10"), Some(AvisoMotor::Avance { hecho: 5, total: 10 }));
         assert_eq!(leer_linea("listo 1798221707\r"), Some(AvisoMotor::Instalado { fecha: 1_798_221_707 }));
         assert_eq!(leer_linea("fallo Sin espacio."), Some(AvisoMotor::Fallo("Sin espacio.".into())));
+        assert_eq!(leer_linea("falta sudo algo"), Some(AvisoMotor::FaltaBiblioteca("sudo algo".into())));
         for mala in ["", "avance", "avance x y", "listo", "listo hoy", "otra cosa"] {
             assert_eq!(leer_linea(mala), None, "{mala}");
         }
@@ -329,11 +235,5 @@ mod pruebas {
         assert_eq!(fs::read_to_string(actual.join("x")).unwrap(), "b");
         assert_eq!(fs::read_dir(&base).unwrap().count(), 1);
         fs::remove_dir_all(base).unwrap();
-    }
-
-    #[test]
-    fn un_programa_sin_firma_no_pasa() {
-        let exe = std::env::current_exe().unwrap();
-        assert_ne!(firmante(&exe).ok().as_deref(), Some(FIRMANTE));
     }
 }

@@ -21,15 +21,14 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 use windows_sys::core::{GUID, HRESULT, PCWSTR};
 
+use super::anfitrion;
+use super::archivos::{self, misma};
 use super::sistema::{self, ancho, ancho_ruta};
-use super::{anfitrion, archivos};
 use crate::nucleo::app::NOMBRE;
+use crate::nucleo::instalacion::{
+    ACTUALIZADA, DESINSTALAR, INSTALADA, PREGUNTA, SIN_PREGUNTAR, VERSION, aviso_de_restos, numeros,
+};
 
-pub const DESINSTALAR: &str = "--desinstalar";
-const SIN_PREGUNTAR: &str = "--sin-preguntar";
-const INSTALADA: &str = "--instalada";
-const ACTUALIZADA: &str = "--actualizada";
-const VERSION: &str = env!("CARGO_PKG_VERSION");
 const FICHA: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Sonus";
 
 fn carpeta_de(variable: &str) -> Option<PathBuf> {
@@ -43,15 +42,6 @@ fn carpeta() -> Option<PathBuf> {
 fn acceso() -> Option<PathBuf> {
     let menu = carpeta_de("APPDATA")?.join("Microsoft\\Windows\\Start Menu\\Programs");
     Some(menu.join(format!("{NOMBRE}.lnk")))
-}
-
-/// Lo que se le cuenta a la persona cuando la copia recién instalada se abre por primera vez.
-pub fn novedad(argumento: &str) -> Option<&'static str> {
-    match argumento {
-        INSTALADA => Some("Sonus quedó instalado. Ya puedes borrar el archivo que descargaste."),
-        ACTUALIZADA => Some("Sonus quedó actualizado. Ya puedes borrar el archivo que descargaste."),
-        _ => None,
-    }
 }
 
 /// Si esta no es la copia instalada, la instala o la actualiza y la abre. Verdadero si ya se abrió la
@@ -77,10 +67,6 @@ pub fn ceder(en_bandeja: bool) -> bool {
     };
     let argumento = if en_bandeja { Some("--bandeja") } else { argumento };
     Command::new(&instalada).args(argumento).current_dir(&carpeta).spawn().is_ok()
-}
-
-fn misma(a: &Path, b: &Path) -> bool {
-    matches!((fs::canonicalize(a), fs::canonicalize(b)), (Ok(a), Ok(b)) if a == b)
 }
 
 fn instalar(esta: &Path, instalada: &Path) -> io::Result<Option<&'static str>> {
@@ -113,12 +99,6 @@ fn instalar(esta: &Path, instalada: &Path) -> io::Result<Option<&'static str>> {
     Ok(Some(if habia { ACTUALIZADA } else { INSTALADA }))
 }
 
-/// `1.10.0` es más nueva que `1.9.3`.
-fn numeros(version: &str) -> [u32; 3] {
-    let mut partes = version.split('.').map(|p| p.parse().unwrap_or(0));
-    std::array::from_fn(|_| partes.next().unwrap_or(0))
-}
-
 /// La ficha que Windows muestra en Aplicaciones instaladas.
 fn registrar(instalada: &Path, largo: usize) {
     let exe = instalada.display();
@@ -145,8 +125,7 @@ fn registrar(instalada: &Path, largo: usize) {
 /// Lo que abre Windows al pulsar Desinstalar.
 pub fn desinstalar(argumento: Option<&str>) {
     let callada = argumento == Some(SIN_PREGUNTAR);
-    let pregunta = "¿Desinstalar Sonus?\n\nTambién se borran de este equipo tu permiso de Spotify, la clave del motor y tus ajustes.";
-    if !callada && avisar(pregunta, MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES {
+    if !callada && avisar(PREGUNTA, MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES {
         return;
     }
     anfitrion::cerrar_la_abierta();
@@ -172,12 +151,7 @@ pub fn desinstalar(argumento: Option<&str>) {
     }
     sistema::borrar_llave(FICHA);
     if !quedan.is_empty() && !callada {
-        let lista: Vec<_> = quedan.iter().map(|r| r.display().to_string()).collect();
-        let texto = format!(
-            "Sonus se desinstaló, pero quedó algo sin borrar. Puedes borrar:\n\n{}",
-            lista.join("\n")
-        );
-        avisar(&texto, MB_ICONERROR);
+        avisar(&aviso_de_restos(&quedan), MB_ICONERROR);
     }
 }
 
@@ -253,14 +227,6 @@ fn crear_acceso(acceso: &Path, programa: &Path) -> Result<(), HRESULT> {
 #[cfg(test)]
 mod pruebas {
     use super::*;
-
-    #[test]
-    fn compara_versiones_por_numero() {
-        assert!(numeros("1.10.0") > numeros("1.9.3"));
-        assert!(numeros("2.0.0") > numeros("1.99.99"));
-        assert_eq!(numeros(""), [0, 0, 0]);
-        assert!(numeros(VERSION) > [0, 0, 0]);
-    }
 
     #[test]
     fn crea_un_acceso_de_verdad() {

@@ -1,6 +1,7 @@
 //! Colores: Obsidiana, blanco y negro. La barra de abajo va siempre al revés que la ventana.
 
 use super::geometria::Color;
+use super::segun;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ModoTema {
@@ -29,7 +30,7 @@ impl ModoTema {
 
     pub fn nombre(self) -> &'static str {
         match self {
-            Self::Sistema => "Como Windows",
+            Self::Sistema => segun("Como Windows", "Como el sistema"),
             Self::Claro => "Claro",
             Self::Oscuro => "Oscuro",
         }

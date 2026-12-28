@@ -1,6 +1,6 @@
 //! Rectángulos y colores.
 
-/// Color `0x00RRGGBB`, el mismo orden que usa un mapa de bits de Windows de 32 bits.
+/// Color `0x00RRGGBB`, el mismo orden que usan las imágenes de Windows y de los escritorios de Linux.
 pub type Color = u32;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

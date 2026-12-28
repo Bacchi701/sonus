@@ -1,6 +1,6 @@
 //! Estado de la app y las decisiones que toma.
 //!
-//! Aquí no se toca Windows ni la red: cada suceso cambia el estado y deja anotados efectos, que la
+//! Aquí no se toca el sistema ni la red: cada suceso cambia el estado y deja anotados efectos, que la
 //! plataforma ejecuta después. Así todo el comportamiento se puede probar sin abrir una ventana.
 
 pub mod entrada;
@@ -21,7 +21,8 @@ use super::panel::{Ajuste, Contenido, Destino, Panel};
 use super::pedido::Pedido;
 use super::reproduccion::{Reloj, Reproduccion};
 use super::rutas::Peticion;
-use super::soloist::{Entidad, Marcha, Opciones, Orden, Registro, Suceso};
+use super::segun;
+use super::soloist::{Entidad, Marcha, Opciones, Orden, Registro, Repetir, Suceso};
 use super::uri::Uri;
 
 /// Dirección a la que vuelve el navegador después de dar permiso. Hay que registrarla tal cual.
@@ -29,6 +30,8 @@ use super::uri::Uri;
 pub const RETORNO_LOCAL: &str = "http://127.0.0.1:8898/chincol";
 /// Nombre con que aparece en la lista de dispositivos de Spotify.
 pub const NOMBRE: &str = "Sonus";
+/// Se ofrece en los ajustes y en el menú de la bandeja.
+pub const INICIAR_SOLA: &str = segun("Iniciar con Windows", "Iniciar con el sistema");
 
 /// Pasado este tiempo la versión del motor se renueva sola; a los 90 días deja de funcionar.
 const MOTOR_VIEJO_S: i64 = 60 * 86_400;
@@ -84,6 +87,8 @@ pub enum PedidoMotor {
     Enviar(Orden),
     /// Mirar en su registro por qué no entra a la cuenta, o si la canción avanza de verdad.
     LeerRegistro,
+    /// Ver si el cortafuegos del equipo deja entrar al celular que lo va a emparejar.
+    MirarCortafuegos,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -98,10 +103,14 @@ pub enum AvisoMotor {
     ClaveGuardada,
     Suceso(Suceso),
     Registro(Registro),
+    /// Lo que hay que escribir en una terminal para que el cortafuegos deje entrar al celular, si hace falta.
+    Cortafuegos(Option<String>),
     /// Terminó sin que se lo pidieran.
     Cayo,
     /// Esta versión ya no sirve.
     Vencido,
+    /// No se instaló porque al sistema le falta una biblioteca. Se arregla con esta orden.
+    FaltaBiblioteca(String),
     Fallo(String),
 }
 
@@ -134,7 +143,7 @@ pub enum Efecto {
     InicioConWindows(bool),
     TeclasMultimedia(bool),
     Medir,
-    /// Devuelve a Windows la memoria que no se está usando, y si se pide, también la del motor.
+    /// Devuelve al sistema la memoria que no se está usando, y si se pide, también la del motor.
     Adelgazar {
         motor: bool,
     },
@@ -142,13 +151,20 @@ pub enum Efecto {
     Salir,
 }
 
-/// Algo que se puede pedir desde un menú, una tecla multimedia o la bandeja.
+/// Algo que se puede pedir desde un menú, una tecla multimedia, la bandeja o los controles del escritorio.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Comando {
     Alternar,
+    /// Que suene aquí. Si ya suena, o viene en camino, sigue igual.
+    Seguir,
     Detener,
     Siguiente,
     Anterior,
+    /// Lleva la aguja a ese milisegundo.
+    Ir(u32),
+    Volumen(u8),
+    Aleatorio(bool),
+    Repetir(Repetir),
     AbrirVentana,
     InicioConWindows,
     Salir,
@@ -179,6 +195,7 @@ pub enum BotonAsistente {
     SinBiblioteca,
     CrearClave,
     Instalar,
+    CopiarOrden,
     CambiarClave,
     Reintentar,
     Terminar,
@@ -274,6 +291,12 @@ pub struct App {
     pub ajustes: Ajustes,
     pub rep: Reproduccion,
     pub motor: EstadoMotor,
+    /// La orden que le abre el cortafuegos al celular, si hay uno que no lo deja entrar.
+    pub cortafuegos: Option<String>,
+    /// La última de esas que copiaron.
+    orden_copiada: Option<String>,
+    /// La orden que instala la biblioteca que le faltó al motor en este sistema.
+    pub dependencia: Option<String>,
     pub tiene_clave: bool,
     pub sesion: Sesion,
     pub biblioteca: Biblioteca,
@@ -359,6 +382,9 @@ impl App {
         Self {
             rep,
             motor,
+            cortafuegos: None,
+            orden_copiada: None,
+            dependencia: None,
             tiene_clave,
             sesion,
             biblioteca: Biblioteca::default(),
@@ -742,6 +768,18 @@ impl App {
                 self.efecto(Efecto::Navegar("https://developer.spotify.com/dashboard/soloist".into()))
             }
             BotonAsistente::Instalar => self.instalar(reloj),
+            BotonAsistente::CopiarOrden => {
+                let orden = if self.falta_motor() {
+                    self.dependencia.clone()
+                } else {
+                    self.orden_copiada.clone_from(&self.cortafuegos);
+                    self.cortafuegos.clone()
+                };
+                if let Some(orden) = orden {
+                    self.efecto(Efecto::Copiar(orden));
+                    self.anunciar("Orden copiada. En la terminal se pega con Ctrl+Mayús+V.", reloj);
+                }
+            }
             BotonAsistente::CambiarClave => self.cambiar_clave(reloj),
             BotonAsistente::Reintentar => self.encender(reloj),
             BotonAsistente::Terminar => {
@@ -750,6 +788,11 @@ impl App {
             }
         }
         self.ensuciar(Sucio::TODO);
+    }
+
+    /// La orden que copiaron le abría paso a un motor que ya no está: el de ahora atiende en otro puerto.
+    pub fn orden_vencida(&self) -> bool {
+        self.cortafuegos.is_some() && self.orden_copiada.is_some() && self.cortafuegos != self.orden_copiada
     }
 
     /// Con otra clave puede hacer falta emparejar de nuevo. Si no, el motor entra solo y no se nota.
@@ -782,6 +825,7 @@ impl App {
         }
         self.clave_por_guardar = Some(clave).filter(|c| !c.is_empty());
         self.encender_al_instalar = true;
+        self.dependencia = None;
         if self.ajustes.motor_fecha == 0 {
             self.motor = EstadoMotor::Instalando { hecho: 0, total: 0 };
             self.efecto(Efecto::Motor(PedidoMotor::Instalar));

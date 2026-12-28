@@ -100,6 +100,9 @@ impl Salientes {
     }
 }
 
+/// Programa de consola sin consola a la vista.
+pub const SIN_CONSOLA: u32 = windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
+
 pub struct Orden<'a> {
     pub exe: &'a Path,
     pub argumentos: &'a [&'a str],

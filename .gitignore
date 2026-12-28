@@ -6,6 +6,7 @@
 soloist/
 soloist.exe
 soloist*.zip
+soloist*.tar.gz
 
 # Datos de una sesión real: jamás se suben.
 *.token
@@ -14,4 +15,6 @@ datos/
 
 # Resultados de las pruebas
 /medicion/
+/medicion-linux/
+/sonus/
 __pycache__/

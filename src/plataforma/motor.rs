@@ -12,12 +12,10 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
-
 use super::buzon::{self, Aviso};
 use super::cripto::azar;
-use super::proceso::{Orden as Lanzar, Proceso, Salientes, Trabajo, lanzar};
-use super::{archivos, instalador, memoria};
+use super::proceso::{Orden as Lanzar, Proceso, SIN_CONSOLA, Salientes, Trabajo, lanzar};
+use super::{archivos, instalador, paquete};
 use crate::nucleo::app::{AvisoMotor, NOMBRE, PedidoMotor};
 use crate::nucleo::soloist::{Orden, Registro, Suceso, leer_registro, leer_suceso};
 use crate::nucleo::websocket::{
@@ -25,7 +23,8 @@ use crate::nucleo::websocket::{
 };
 
 /// RAM que Windows le deja usar al motor. Con esto y su proceso auxiliar, que ocupa unos 2 MB, el
-/// motor completo no pasa de 60 MB: lo que queda de la meta al descontar la app.
+/// motor completo no pasa de 60 MB: lo que queda de la meta al descontar la app. En Linux un tope así
+/// detendría la música, y al pasarlo se recupera lo que no esté usando.
 pub const MAXIMO: usize = 56 * 1024 * 1024;
 /// Código con el que termina cuando su versión ya no sirve.
 const VENCIDO: u32 = 10;
@@ -33,12 +32,15 @@ const PLAZO_ARRANQUE: Duration = Duration::from_secs(15);
 /// Lo que puede ocupar en el disco con música ya escuchada.
 const CACHE_MB: &str = "500";
 const REGISTRO: &str = "motor.log";
-/// Programa de consola sin consola a la vista.
-pub const SIN_CONSOLA: u32 = CREATE_NO_WINDOW;
 
 /// Carpeta del motor. Dentro van el programa (`actual`), sus datos y su copia de música.
 pub fn carpeta(nombre: &str) -> PathBuf {
     archivos::ruta(archivos::MOTOR).join(nombre)
+}
+
+/// En Linux, lo que se puede volver a descargar va en la carpeta de las cachés.
+fn carpeta_de_musica() -> PathBuf {
+    if cfg!(windows) { carpeta("cache") } else { archivos::ruta(archivos::CACHE).join("musica") }
 }
 
 pub fn programa() -> PathBuf {
@@ -46,7 +48,7 @@ pub fn programa() -> PathBuf {
     if let Some(r) = std::env::var_os("SONUS_MOTOR") {
         return r.into();
     }
-    carpeta("actual").join("soloist.exe")
+    carpeta("actual").join(paquete::PROGRAMA)
 }
 
 /// Soloist guarda la clave en su propia carpeta. La app no conserva ninguna copia.
@@ -129,12 +131,27 @@ impl Motor {
                     buzon::dejar(Aviso::Motor(self.numero, AvisoMotor::Registro(r)));
                 }
             }
+            PedidoMotor::MirarCortafuegos => self.mirar_cortafuegos(),
             PedidoMotor::Apagar => self.apagar(),
             PedidoMotor::Instalar => self.empezar(instalar),
             PedidoMotor::GuardarClave(clave) => self.empezar(move |c, _| guardar_clave(c, &clave)),
             PedidoMotor::Encender { volumen, igualar } => {
                 self.empezar(move |c, avisar| funcionar(c, volumen, igualar, avisar))
             }
+        }
+    }
+
+    /// Lo mira otro hilo, porque hay un cortafuegos que contesta cuando puede. En Windows no hace falta: el sistema
+    /// avisa por su cuenta.
+    fn mirar_cortafuegos(&self) {
+        #[cfg(target_os = "linux")]
+        if let Some(control) = self.control.clone() {
+            let numero = self.numero;
+            let mirar = move || {
+                let orden = super::cortafuegos::orden(&control.trabajo.procesos());
+                buzon::dejar(Aviso::Motor(numero, AvisoMotor::Cortafuegos(orden)));
+            };
+            let _ = thread::Builder::new().name("cortafuegos".into()).stack_size(128 * 1024).spawn(mirar);
         }
     }
 
@@ -211,7 +228,7 @@ fn direccion() -> Ipv4Addr {
 }
 
 fn funcionar(c: &Control, volumen: u8, igualar: bool, avisar: Avisar) -> AvisoMotor {
-    let (datos, cache) = (carpeta("datos"), carpeta("cache"));
+    let (datos, cache) = (carpeta("datos"), carpeta_de_musica());
     for d in [&datos, &cache] {
         if let Err(e) = fs::create_dir_all(d) {
             return AvisoMotor::Fallo(format!("No se pudo crear la carpeta del motor: {e}."));
@@ -251,11 +268,14 @@ fn funcionar(c: &Control, volumen: u8, igualar: bool, avisar: Avisar) -> AvisoMo
         registro: File::create(carpeta(REGISTRO)).ok(),
         banderas: SIN_CONSOLA,
     };
+    #[cfg(target_os = "linux")]
+    super::memoria::leer_de_nuevo(orden.exe);
     let proceso = match c.lanzar(orden) {
         Ok(p) => p,
         Err(e) => return AvisoMotor::Fallo(format!("No se pudo abrir el motor: {e}.")),
     };
-    if !memoria::limitar(proceso.id, MAXIMO) {
+    #[cfg(windows)]
+    if !super::memoria::limitar(proceso.id, MAXIMO) {
         archivos::anotar("Windows no aceptó el límite de memoria del motor");
     }
     match conectar(c, &proceso, direccion, &datos.join("ws.port")) {
@@ -379,7 +399,7 @@ fn guardar_clave(c: &Control, clave: &str) -> AvisoMotor {
     }
 }
 
-/// La descarga y la revisión de la firma cargan componentes grandes de Windows, así que ocurren en
+/// La descarga y la revisión de lo descargado cargan componentes grandes del sistema, así que ocurren en
 /// otro proceso que después desaparece.
 fn instalar(c: &Control, avisar: Avisar) -> AvisoMotor {
     #[cfg(feature = "simulacion")]

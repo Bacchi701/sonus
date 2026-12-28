@@ -6,7 +6,7 @@ use crate::nucleo::modelo::{Ficha, Pista};
 use crate::nucleo::pedido::{Accion as PorHacer, SUELTAS_MAXIMO, Veredicto, Via};
 use crate::nucleo::reproduccion::{Cambios, Retorno};
 use crate::nucleo::rutas;
-use crate::nucleo::soloist::{Referencia, Repetir};
+use crate::nucleo::soloist::Referencia;
 use crate::nucleo::uri::{Clase, ME_GUSTA};
 
 /// Caídas seguidas que se toleran antes de dejar de insistir.
@@ -115,6 +115,8 @@ impl App {
     fn soltar_motor(&mut self, reloj: Reloj) {
         self.rep.motor_apagado(reloj.mono);
         self.motor = EstadoMotor::Apagado;
+        // El próximo va a atender en otro puerto.
+        self.cortafuegos = None;
         self.dispositivo = None;
         self.sospecha = None;
         self.registro_en = None;
@@ -230,8 +232,10 @@ impl App {
         self.reproducir(continuar(&r), Some(r.pista), Some(r.opciones), reloj);
     }
 
-    pub(super) fn cambiar_aleatorio(&mut self) {
-        let nuevo = !self.rep.opciones.aleatorio;
+    pub(super) fn fijar_aleatorio(&mut self, nuevo: bool) {
+        if nuevo == self.rep.opciones.aleatorio {
+            return;
+        }
         if self.con_cancion() {
             self.ordenar(Orden::Aleatorio(nuevo));
         } else {
@@ -240,8 +244,10 @@ impl App {
         self.ensuciar(Sucio::BANDA);
     }
 
-    pub(super) fn cambiar_repetir(&mut self) {
-        let nuevo: Repetir = self.rep.opciones.repetir.siguiente();
+    pub(super) fn fijar_repetir(&mut self, nuevo: Repetir) {
+        if nuevo == self.rep.opciones.repetir {
+            return;
+        }
         if self.con_cancion() {
             self.ordenar(Orden::Repetir(nuevo));
         } else {
@@ -549,6 +555,12 @@ impl App {
             }
             AvisoMotor::Suceso(suceso) => self.suceso(suceso, reloj),
             AvisoMotor::Registro(registro) => self.segun_registro(registro, reloj),
+            AvisoMotor::Cortafuegos(orden) => {
+                if self.cortafuegos != orden {
+                    self.cortafuegos = orden;
+                    self.ensuciar(Sucio::PANEL);
+                }
+            }
             AvisoMotor::Cayo => self.motor_cayo(reloj),
             AvisoMotor::Vencido => {
                 let recien = self.instalado.is_some_and(|t| reloj.mono.saturating_sub(t) < 5 * 60_000);
@@ -562,6 +574,17 @@ impl App {
                     self.encender_al_instalar = true;
                     self.motor = EstadoMotor::Instalando { hecho: 0, total: 0 };
                     self.efecto(Efecto::Motor(PedidoMotor::Instalar));
+                }
+            }
+            AvisoMotor::FaltaBiblioteca(orden) => {
+                let motivo = format!(
+                    "Al motor de Spotify le falta una biblioteca de tu sistema. Instálala con “{orden}” y vuelve a intentarlo."
+                );
+                self.fallo_motor(motivo, reloj);
+                if self.falta_motor() {
+                    // El asistente lo deja escrito, con un botón para copiar la orden.
+                    self.anuncio = None;
+                    self.dependencia = Some(orden);
                 }
             }
             AvisoMotor::Fallo(motivo) => self.fallo_motor(motivo, reloj),
@@ -682,6 +705,7 @@ impl App {
     fn fuera_de_la_cuenta(&mut self, sonaba: bool, reloj: Reloj) {
         if !self.ajustes.emparejado {
             self.motor = EstadoMotor::SinEmparejar;
+            self.efecto(Efecto::Motor(PedidoMotor::MirarCortafuegos));
         } else if self.motor == EstadoMotor::Listo {
             self.motor = EstadoMotor::Arrancando;
             self.arranque = reloj.mono;
@@ -719,7 +743,7 @@ impl App {
     }
 
     /// Si la canción avanza, el motor no está pegado: la que iba adelantada era la aguja. Pasa cuando el
-    /// equipo estuvo detenido un rato o cuando Windows corrigió la hora.
+    /// equipo estuvo detenido un rato o cuando el sistema corrigió la hora.
     fn escuchar_avance(&mut self, posicion_ms: u32, reloj: Reloj) {
         let sonando = self.rep.marcha() == Marcha::Sonando;
         let Some(sospecha) = &mut self.sospecha else { return };
@@ -830,6 +854,9 @@ impl App {
     fn leer_registro(&mut self, ahora: u64) {
         self.registro_en = Some(ahora + REGISTRO_MS);
         self.efecto(Efecto::Motor(PedidoMotor::LeerRegistro));
+        if self.motor == EstadoMotor::SinEmparejar {
+            self.efecto(Efecto::Motor(PedidoMotor::MirarCortafuegos));
+        }
     }
 
     /// El equipo se va a suspender: la música queda en pausa, y así no parte sola cuando vuelva.

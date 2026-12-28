@@ -6,7 +6,7 @@ use crate::nucleo::api::Datos;
 use crate::nucleo::listas::pruebas::{pagina, pista};
 use crate::nucleo::modelo::{Dispositivo, Ficha, Imagenes, Pagina, Resultados};
 use crate::nucleo::panel::Fila;
-use crate::nucleo::soloist::{Ancla, Foto, Repetir};
+use crate::nucleo::soloist::{Ancla, Foto};
 use crate::nucleo::uri::ME_GUSTA;
 
 const EPOCA: i64 = 1_798_300_000_000;
@@ -318,6 +318,41 @@ fn a_los_diez_minutos_en_pausa_se_apaga_y_despues_retoma() {
     b.suena(&uri(7), LISTA, 30_000);
     assert!(b.motor.contains(&PedidoMotor::Enviar(Orden::Aleatorio(true))));
     assert!(b.motor.contains(&PedidoMotor::Enviar(Orden::Repetir(Repetir::Lista))));
+}
+
+#[test]
+fn los_controles_del_escritorio_piden_un_estado_y_no_un_cambio() {
+    let mut b = Banco::listo();
+    b.llenar();
+    b.hacer(|a, r| a.doble_clic(Some(Accion::Fila(6)), r));
+    b.hacer(|a, r| a.comando(Comando::Seguir, r));
+    assert!(b.app.esperando(), "pedir que suene lo que ya viene en camino no lo cancela");
+
+    b.dispositivo();
+    b.suena(&uri(5), ME_GUSTA, 10_000);
+    b.motor.clear();
+    for igual in
+        [Comando::Seguir, Comando::Aleatorio(false), Comando::Repetir(Repetir::No), Comando::Volumen(50)]
+    {
+        b.hacer(|a, r| a.comando(igual, r));
+    }
+    assert_eq!(b.ordenes(), [], "todo eso ya estaba así");
+    for nuevo in [
+        Comando::Aleatorio(true),
+        Comando::Repetir(Repetir::Pista),
+        Comando::Volumen(75),
+        Comando::Ir(90_000),
+    ] {
+        b.hacer(|a, r| a.comando(nuevo, r));
+    }
+    let ordenes =
+        [Orden::Aleatorio(true), Orden::Repetir(Repetir::Pista), Orden::Volumen(75), Orden::Ir(90_000)];
+    assert_eq!(b.ordenes(), ordenes);
+    assert_eq!(b.app.posicion(b.ms), 90_000);
+
+    b.marcha(Marcha::Pausada);
+    b.hacer(|a, r| a.comando(Comando::Seguir, r));
+    assert_eq!(b.ordenes(), [Orden::Seguir]);
 }
 
 #[test]
@@ -1005,6 +1040,99 @@ fn una_clave_que_spotify_no_acepta_se_explica() {
     assert_eq!(b.motor, [PedidoMotor::Apagar]);
     b.hacer(|a, r| a.accionar(Accion::Asistente(BotonAsistente::Reintentar), r));
     assert!(matches!(b.motor.last(), Some(PedidoMotor::Encender { .. })));
+}
+
+#[test]
+fn mientras_espera_al_celular_mira_si_el_cortafuegos_lo_deja_entrar() {
+    let ajustes = Ajustes { con_biblioteca: false, motor_fecha: EPOCA / 1000, ..Default::default() };
+    let mut b = Banco::con(ajustes, true, false);
+    b.hacer(|a, r| a.abrir_ventana(MEDIDAS, r));
+    b.motor.clear();
+    b.suceso(Suceso::Sesion { conectado: false, activo: Some(false) });
+    assert_eq!(b.motor, [PedidoMotor::MirarCortafuegos], "apenas aparece ese paso");
+    b.motor.clear();
+    b.avanzar(4_100);
+    assert_eq!(b.motor, [PedidoMotor::LeerRegistro, PedidoMotor::MirarCortafuegos], "y cada cierto rato");
+
+    let orden = "sudo abrir la puerta";
+    b.hacer(|a, r| a.aviso_motor(AvisoMotor::Cortafuegos(Some(orden.into())), r));
+    b.hacer(|a, r| a.accionar(Accion::Asistente(BotonAsistente::CopiarOrden), r));
+    assert_eq!(b.otros.last(), Some(&Efecto::Copiar(orden.into())));
+    assert!(b.app.anuncio.is_some());
+    b.hacer(|a, r| a.aviso_motor(AvisoMotor::Cortafuegos(None), r));
+    assert_eq!(b.app.cortafuegos, None, "lo apagaron");
+
+    // El próximo motor atiende en otro puerto, así que esa orden ya no sirve.
+    b.hacer(|a, r| a.aviso_motor(AvisoMotor::Cortafuegos(Some(orden.into())), r));
+    b.hacer(|a, r| a.aviso_motor(AvisoMotor::Cayo, r));
+    assert_eq!(b.app.cortafuegos, None);
+}
+
+#[test]
+fn si_el_motor_vuelve_a_partir_la_orden_que_copiaron_ya_no_sirve() {
+    let ajustes = Ajustes { con_biblioteca: false, motor_fecha: EPOCA / 1000, ..Default::default() };
+    let mut b = Banco::con(ajustes, true, false);
+    b.hacer(|a, r| a.abrir_ventana(MEDIDAS, r));
+    let copiar = Accion::Asistente(BotonAsistente::CopiarOrden);
+    let esperar = |b: &mut Banco, orden: &str| {
+        b.suceso(Suceso::Sesion { conectado: false, activo: Some(false) });
+        b.hacer(|a, r| a.aviso_motor(AvisoMotor::Cortafuegos(Some(orden.into())), r));
+    };
+    esperar(&mut b, "sudo abrir 35919");
+    assert!(!b.app.orden_vencida(), "todavía no copian ninguna");
+    b.hacer(|a, r| a.accionar(copiar, r));
+    assert!(!b.app.orden_vencida());
+    b.hacer(|a, r| a.aviso_motor(AvisoMotor::Cayo, r));
+    assert!(!b.app.orden_vencida(), "no se sabe qué puerto va a tener");
+    esperar(&mut b, "sudo abrir 59563");
+    assert!(b.app.orden_vencida());
+    b.hacer(|a, r| a.accionar(copiar, r));
+    assert!(!b.app.orden_vencida(), "ya tiene la nueva");
+}
+
+#[test]
+fn si_al_motor_le_falta_una_biblioteca_el_asistente_da_la_orden() {
+    let ajustes = Ajustes { con_biblioteca: false, ..Default::default() };
+    let mut b = Banco::con(ajustes, false, false);
+    b.hacer(|a, r| a.abrir_ventana(MEDIDAS, r));
+    b.hacer(|a, r| a.escribio(Cual::Clave, "una-clave-larga", r));
+    b.hacer(|a, r| a.accionar(Accion::Asistente(BotonAsistente::Instalar), r));
+    let orden = "sudo dnf install libatomic";
+    b.hacer(|a, r| a.aviso_motor(AvisoMotor::FaltaBiblioteca(orden.into()), r));
+    assert_eq!(b.app.motor, EstadoMotor::SinInstalar);
+    assert_eq!(b.app.dependencia.as_deref(), Some(orden));
+    assert!(b.app.anuncio.is_none(), "queda escrito en el paso, así que no hace falta un aviso que se va");
+    b.hacer(|a, r| a.accionar(Accion::Asistente(BotonAsistente::CopiarOrden), r));
+    assert_eq!(b.otros.last(), Some(&Efecto::Copiar(orden.into())));
+
+    b.motor.clear();
+    b.hacer(|a, r| a.accionar(Accion::Asistente(BotonAsistente::Instalar), r));
+    assert_eq!(b.motor, [PedidoMotor::Instalar], "la clave ya estaba escrita");
+    assert_eq!(b.app.dependencia, None, "a lo mejor ya la instaló");
+
+    b.hacer(|a, r| a.aviso_motor(AvisoMotor::Instalado { fecha: EPOCA / 1000 }, r));
+    b.hacer(|a, r| a.aviso_motor(AvisoMotor::Cortafuegos(Some("sudo abrir 35919".into())), r));
+    assert!(!b.app.orden_vencida(), "la que copió era otra cosa");
+}
+
+#[test]
+fn si_al_renovarlo_le_falta_una_biblioteca_lo_avisa_y_sigue_con_el_que_habia() {
+    let mut b = Banco::listo();
+    b.app.ajustes.motor_fecha = EPOCA / 1000 - 70 * 86_400;
+    b.avanzar(10 * 60_000);
+    assert!(matches!(b.app.motor, EstadoMotor::Instalando { .. }));
+    b.hacer(|a, r| a.aviso_motor(AvisoMotor::FaltaBiblioteca("sudo algo".into()), r));
+    assert_eq!(b.app.motor, EstadoMotor::Apagado);
+    assert!(b.app.anuncio.as_ref().is_some_and(|a| a.texto.contains("“sudo algo”")));
+}
+
+#[test]
+fn con_la_cuenta_ya_emparejada_el_cortafuegos_da_lo_mismo() {
+    let mut b = Banco::listo();
+    b.suceso(Suceso::Sesion { conectado: false, activo: Some(false) });
+    b.avanzar(8_100);
+    assert!(b.motor.contains(&PedidoMotor::LeerRegistro));
+    assert!(!b.motor.contains(&PedidoMotor::MirarCortafuegos));
 }
 
 #[test]

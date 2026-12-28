@@ -103,7 +103,7 @@ impl Trazada {
     }
 }
 
-/// Mide texto. En Windows lo hace GDI; en las pruebas, una aproximación.
+/// Mide texto. Lo hace quien lo dibuja, que en Windows es GDI; en las pruebas, una aproximación.
 pub trait Medidor {
     fn ancho(&self, texto: &str, fuente: Fuente) -> i32;
 }

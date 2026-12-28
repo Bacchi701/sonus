@@ -22,7 +22,7 @@ pub struct Zona {
     pub accion: Accion,
 }
 
-/// Dónde va el campo de texto. Es un control de Windows, así que lo coloca la plataforma.
+/// Dónde va el campo de texto. Lo coloca la plataforma: en Windows es un control del sistema.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Campo {
     pub r: Rect,

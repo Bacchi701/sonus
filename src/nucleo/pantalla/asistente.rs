@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::nucleo::app::{BotonAsistente, EstadoMotor, RETORNO_LOCAL, Sesion};
-use crate::nucleo::tiempo;
+use crate::nucleo::{segun, tiempo};
 
 const PASOS: [&str; 3] = ["Conecta tu biblioteca", "Instala el motor de sonido", "Empareja con tu cuenta"];
 
@@ -108,7 +108,7 @@ impl Obra<'_> {
         let alto = self.p(20);
         let dentro =
             Rect::nuevo(caja.x + self.p(12), caja.y + (caja.al - alto) / 2, caja.an - self.p(24), alto);
-        // Es un control de Windows y no se puede recortar: o se ve entero o no se muestra.
+        // En Windows es un control del sistema y no se puede recortar: o se ve entero o no se muestra.
         if dentro.cruce(&limite) == dentro {
             self.e.campo = Some(Campo { r: dentro, cual, sugerencia, secreto });
         }
@@ -164,7 +164,7 @@ impl Obra<'_> {
             let texto = if total == 0 {
                 "Descargando Soloist desde Spotify…".to_string()
             } else if hecho >= total {
-                "Revisando la firma digital de Spotify…".to_string()
+                segun("Revisando la firma digital de Spotify…", "Revisando la descarga…").to_string()
             } else {
                 format!(
                     "Descargando Soloist desde Spotify: {} de {}.",
@@ -181,8 +181,12 @@ impl Obra<'_> {
             }
             return pista.abajo();
         }
+        // Spotify solo firma el de Windows.
         let mut y = self.instruccion(
-            "Soloist es el reproductor oficial de Spotify sin ventana. Sonus lo descarga de Spotify y comprueba su firma digital antes de usarlo.",
+            segun(
+                "Soloist es el reproductor oficial de Spotify sin ventana. Sonus lo descarga de Spotify y comprueba su firma digital antes de usarlo.",
+                "Soloist es el reproductor oficial de Spotify sin ventana. Sonus lo descarga directamente de Spotify.",
+            ),
             r,
         );
         if !self.app.tiene_clave {
@@ -195,20 +199,44 @@ impl Obra<'_> {
             y = self.instruccion("2. Pégala aquí. Se guarda solo en este equipo.", Rect { y, ..r });
             y = self.campo(Rect { y, ..r }, limite, Cual::Clave, "Clave de Soloist", true) + self.p(14);
         }
-        self.botones(Rect { y, ..r }, limite, &[("Instalar", Boton::Principal, BotonAsistente::Instalar)])
+        let instalar = ("Instalar", Boton::Principal, BotonAsistente::Instalar);
+        let Some(orden) = &self.app.dependencia else {
+            return self.botones(Rect { y, ..r }, limite, &[instalar]);
+        };
+        y = self.instruccion(
+            "Al motor le falta una biblioteca de tu sistema. Copia esta orden, pégala en una terminal y pulsa «Instalar» otra vez.",
+            Rect { y, ..r },
+        );
+        y = self.instruccion(orden, Rect { y, ..r });
+        let copiar = ("Copiar la orden", Boton::Normal, BotonAsistente::CopiarOrden);
+        self.botones(Rect { y, ..r }, limite, &[copiar, instalar])
     }
 
     fn paso_emparejar(&mut self, r: Rect, limite: Rect) -> i32 {
-        let mut y =
-            self.instruccion("1. Si Windows pregunta por el firewall, permite las redes privadas.", r);
-        y = self.instruccion(
-            "2. Abre la app oficial de Spotify en este computador, o en tu celular conectado a la misma red, y pon cualquier canción.",
-            Rect { y, ..r },
-        );
-        y = self.instruccion(
-            "3. En el icono de dispositivos elige Sonus. La música pasará a este equipo y no tendrás que hacerlo más.",
-            Rect { y, ..r },
-        );
+        let app = self.app;
+        let (mut y, mut numero) = (r.y, 1);
+        if let Some(orden) = &app.cortafuegos {
+            let copia = if app.orden_vencida() {
+                "1. Sonus volvió a encenderse y la orden que copiaste ya no sirve. Si vas a usar el celular, copia esta otra y pégala en una terminal: le abre paso por una hora y después lo cierra sola."
+            } else {
+                "1. Si vas a usar el celular, copia esta orden y pégala en una terminal, porque el cortafuegos de este equipo no lo deja entrar. Le abre paso por una hora y después lo cierra sola. La orden cambia cada vez que abres Sonus."
+            };
+            y = self.instruccion(copia, r);
+            y = self.instruccion(orden, Rect { y, ..r });
+            y = self.botones(
+                Rect { y, ..r },
+                limite,
+                &[("Copiar la orden", Boton::Normal, BotonAsistente::CopiarOrden)],
+            ) + self.p(16);
+            numero = 2;
+        } else if cfg!(windows) {
+            y = self.instruccion("1. Si Windows pregunta por el firewall, permite las redes privadas.", r);
+            numero = 2;
+        }
+        let abre = "Abre la app oficial de Spotify en este computador, o en tu celular conectado a la misma red, y pon cualquier canción.";
+        y = self.instruccion(&format!("{numero}. {abre}"), Rect { y, ..r });
+        let elige = "En el icono de dispositivos elige Sonus. La música pasará a este equipo y no tendrás que hacerlo más.";
+        y = self.instruccion(&format!("{}. {elige}", numero + 1), Rect { y, ..r });
         y += self.p(6);
         let fallo = matches!(self.app.motor, EstadoMotor::Falla(_));
         let estado = match &self.app.motor {
@@ -220,7 +248,7 @@ impl Obra<'_> {
         };
         y = self.parrafo(&estado, Rect { y, ..r }, Fuente::CuerpoFuerte, self.t.acento) + self.p(18);
         y = self.parrafo(
-            "¿No aparece o no conecta? Prueba desde la otra app, la del celular o la del computador, y revisa que no haya una VPN encendida.",
+            "¿No aparece o no conecta? Revisa que no haya una VPN encendida y que Spotify tenga en tu celular el permiso para buscar equipos: «Dispositivos cercanos» en Android, «Red local» en iPhone. Si sigue igual, elígelo desde la app de Spotify de este computador.",
             Rect { y, ..r },
             Fuente::Menuda,
             self.t.suave,
