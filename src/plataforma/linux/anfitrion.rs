@@ -13,7 +13,7 @@ use super::enlace::{Encargo, Enlace};
 use super::motor::{self, MAXIMO, Motor};
 use super::pantalla::Testigo;
 use super::red::Red;
-use super::sesion::{Credencial, Entrada};
+use super::sesion::Entrada;
 use super::sistema::{self, reloj};
 use super::superficie::{self, Pedido, esperar, oido};
 use super::unica::{self, Recado, Unica};
@@ -446,15 +446,17 @@ pub fn correr(en_bandeja: bool, novedad: Option<&str>) {
     };
 
     let (ajustes, guardados) = leer_ajustes();
-    let credencial = Credencial::leer().filter(|c| c.id_cliente == ajustes.id_cliente);
-    let mut app = App::nueva(ajustes, motor::tiene_clave(), credencial.is_some(), reloj());
+    // Leer el permiso puede tardar unos segundos, así que la ventana se abre antes.
+    let con_permiso = !ajustes.id_cliente.is_empty() && archivos::ruta(archivos::SESION).is_file();
+    let red = if con_permiso { Red::por_leer(ajustes.id_cliente.clone()) } else { Red::nueva(None) };
+    let mut app = App::nueva(ajustes, motor::tiene_clave(), con_permiso, reloj());
     app.inicio_con_windows = sistema::inicia_con_la_sesion();
     let enlace = Enlace::nuevo(app.ajustes.teclas_multimedia);
     let mut a = Anfitrion {
         app,
         ventana: None,
         motor: Motor::default(),
-        red: Red::nueva(credencial),
+        red,
         entrada: None,
         entradas: 0,
         guardados,

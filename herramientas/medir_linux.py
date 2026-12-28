@@ -6,21 +6,25 @@ verdad: Sway para la ventana de Wayland, u Openbox para la de X11 con `--x11`. E
     /usr/bin/python3 herramientas/medir_linux.py --app target/…/Sonus --motor target/…/soloist_simulado
 
 Los paquetes que necesita están en `.github/workflows/probar-linux.yml`. Con `--pausa` espera los 10 minutos de verdad
-para medir el tercer caso. El paso `real` usa la app que se publica con el motor de Spotify y prueba los cortafuegos:
-cambia la red del equipo, así que solo sirve en una máquina que se vaya a botar.
+para medir el tercer caso. El paso `real` usa la app que se publica con el motor de Spotify y prueba los cortafuegos, y el
+paso `chip` se pone en el lugar de un servicio del sistema: solo sirven en una máquina que se vaya a botar.
 """
 
 import argparse
 import json
 import os
+import pty
 import re
+import select
 import shlex
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
 import time
 import urllib.request
+from base64 import b64decode, b64encode
 from pathlib import Path
 
 AQUI = Path(__file__).resolve().parent
@@ -35,6 +39,9 @@ cancion = lambda i: (640, 194 + 52 * i)
 
 VIGILANTE, RUTA_VIGILANTE = "org.kde.StatusNotifierWatcher", "/StatusNotifierWatcher"
 MPRIS, RUTA_MPRIS = "org.mpris.MediaPlayer2.sonus", "/org/mpris/MediaPlayer2"
+# Por aquí systemd cifra lo de cada cuenta, con el chip TPM si el equipo tiene uno.
+CREDENCIALES = Path("/run/systemd/io.systemd.Credentials")
+DEMORA_DEL_CHIP = 4
 ID = "sonus"
 
 HIJOS = []
@@ -118,6 +125,30 @@ def bandeja_de_mentira():
     _nombre = dbus.service.BusName(VIGILANTE, bus)
     _vigilante = Vigilante(bus, RUTA_VIGILANTE)
     GLib.MainLoop().run()
+
+
+def chip_de_mentira():
+    """Contesta en el lugar del servicio que cifra, con la demora de un chip lento. «Cifra» dando vuelta los bytes.
+
+    Corre como administrador en un proceso aparte, hasta que le llega un pedido vacío.
+    """
+    CREDENCIALES.parent.mkdir(exist_ok=True)
+    escucha = socket.socket(socket.AF_UNIX)
+    escucha.bind(str(CREDENCIALES))
+    CREDENCIALES.chmod(0o666)
+    escucha.listen()
+    while True:
+        conexion, pedido = escucha.accept()[0], b""
+        while not pedido.endswith(b"\0"):
+            pedido += conexion.recv(4096)
+        if pedido == b"\0":
+            return
+        pedido = json.loads(pedido[:-1])
+        time.sleep(DEMORA_DEL_CHIP)
+        de, a = ("data", "blob") if pedido["method"].endswith(".Encrypt") else ("blob", "data")
+        datos = b64encode(b64decode(pedido["parameters"][de])[::-1]).decode()
+        conexion.sendall(json.dumps({"parameters": {a: datos}}).encode() + b"\0")
+        conexion.close()
 
 
 def con_bandeja(si):
@@ -543,6 +574,42 @@ def sin_bandeja():
     con_bandeja(True)
 
 
+def con_chip():
+    """Si el equipo cifra con un chip lento, la ventana se abre igual de rápido. Solo las canciones llegan después."""
+    global ENTORNO
+    antes, aparte = ENTORNO, CREDENCIALES.with_suffix(".aparte")
+    datos = CORRIDA / "chip"
+    ENTORNO = antes | {"SONUS_DATOS": str(datos)}
+    if CREDENCIALES.exists():
+        sudo("mv", CREDENCIALES, aparte)
+    lanzar("sudo", sys.executable, "-B", __file__, "--chip-de-mentira")
+    esperar(CREDENCIALES.exists, motivo="el chip de mentira")
+    try:
+        abrir()
+        preparar()
+        cerrar()
+        guardado = (datos / "sesion.bin").read_bytes()
+        comprobar(guardado.startswith(b"sonus-systemd-1\n"), "el permiso queda cifrado con el chip")
+        control("olvidar-pedidos")
+        inicio = time.time()
+        abrir()
+        se_ve = time.time() - inicio
+        foto("32-chip-lento")
+        esperar(lambda: any("/me/tracks" in p for p in control("pedidos")), motivo="las canciones")
+        cargan = time.time() - inicio
+        bien = se_ve < DEMORA_DEL_CHIP - 1 < cargan < 2 * DEMORA_DEL_CHIP
+        comprobar(bien, f"la ventana no espera al chip: se ve en {se_ve:.1f} s, y las canciones cargan en {cargan:.1f} s")
+        cerrar()
+    finally:
+        with socket.socket(socket.AF_UNIX) as s:
+            s.connect(str(CREDENCIALES))
+            s.sendall(b"\0")
+        sudo("rm", "-f", CREDENCIALES)
+        if aparte.exists():
+            sudo("mv", aparte, CREDENCIALES)
+        ENTORNO = antes
+
+
 def borrar():
     """Con la música sonando, borra todo y revisa que en el disco no quede nada de la persona."""
     abrir()
@@ -694,6 +761,28 @@ def lo_encuentra():
     return desde_el_celular("python3", "-c", PREGUNTA)
 
 
+def pegar(orden, plazo=300):
+    """Pega la orden en una terminal, como haría la persona, y dice que sí a lo que pregunte."""
+    hijo, terminal = pty.fork()
+    if hijo == 0:
+        os.execvpe("bash", ("bash", "-c", orden), ESCRITORIO)
+    salida, limite = b"", time.time() + plazo
+    while time.time() < limite:
+        if not select.select([terminal], [], [], 1)[0]:
+            continue
+        try:
+            salida += os.read(terminal, 4096)
+        except OSError:
+            # Así avisa Linux que el programa terminó.
+            break
+        if re.search(rb"\[y/[^\]\n]*\][^\n]*$", salida, re.I):
+            os.write(terminal, b"y\n")
+            salida += b"\n"
+    os.close(terminal)
+    os.waitpid(hijo, 0)
+    return salida.decode(errors="replace").replace("\r", "")
+
+
 def orden_del_asistente(desde=150, hasta=260):
     """Aprieta «Copiar la orden» y devuelve lo que quedó copiado. En Wayland el portapapeles es otro."""
     x11 = ("xclip", "-selection", "clipboard")
@@ -766,7 +855,7 @@ def con_motor():
         foto("30-falta-una-biblioteca")
         orden = orden_del_asistente(290, 560)
         comprobar(orden == tropiezo()[-1][1], f"falta una biblioteca y la app da la orden: {orden}")
-        print(correr("bash", "-c", f"yes | {orden}", plazo=300)[-600:], flush=True)
+        print(pegar(orden)[-600:], flush=True)
         clic(560, 258)
         tecla("Return")
         esperar(lambda: len(motores()) >= 2, 120, "el motor, después de instalar lo que faltaba")
@@ -852,6 +941,7 @@ PASOS = {
     "celular": con_celular,
     "cortes": con_cortes,
     "sin_bandeja": sin_bandeja,
+    "chip": con_chip,
     "instalacion": instalacion,
     "borrar": borrar,
     "motor": con_motor,
@@ -863,6 +953,8 @@ def main():
     global A, BASE, ENTORNO, ESCRITORIO, CAPTURAS, RESULTADOS, REGISTRO, CORRIDA, PANEL
     if "--bandeja-de-mentira" in sys.argv:
         return bandeja_de_mentira()
+    if "--chip-de-mentira" in sys.argv:
+        return chip_de_mentira()
     p = argparse.ArgumentParser()
     p.add_argument("--app", type=Path, required=True)
     p.add_argument("--motor", type=Path, required=True)
@@ -906,7 +998,7 @@ def main():
         for paso in A.pasos.split(","):
             print(f"--- {paso}", flush=True)
             inicio = time.time()
-            if paso not in ("recorrido", "motor", "real"):
+            if paso not in ("recorrido", "chip", "motor", "real"):
                 con_cuenta()
             PASOS[paso]()
             print(f"({paso}: {time.time() - inicio:.0f} s)", flush=True)

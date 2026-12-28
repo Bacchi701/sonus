@@ -15,6 +15,7 @@ use zune_jpeg::JpegDecoder;
 
 use super::archivos;
 use super::buzon::{self, Aviso};
+use super::cripto;
 use super::http::{self, Http};
 use super::sesion::{self, Acceso, Credencial, FallaPermiso};
 use crate::nucleo::api::{Asunto, FallaApi, Respuesta, interpretar};
@@ -87,6 +88,8 @@ impl<T> Fila<T> {
 #[derive(Default)]
 struct Permiso {
     credencial: Option<Credencial>,
+    /// Client ID del permiso que está guardado y todavía no se lee.
+    por_leer: Option<String>,
     acceso: Option<Acceso>,
     /// Cambia al entrar o salir, para descartar una renovación que venía de antes.
     vuelta: u32,
@@ -111,17 +114,27 @@ fn hilo(nombre: &str, f: impl FnOnce() + Send + 'static) {
 
 impl Red {
     pub fn nueva(credencial: Option<Credencial>) -> Self {
+        Self::con(Permiso { credencial, ..Default::default() })
+    }
+
+    /// Para cuando leer el permiso guardado puede tardar: se deja para la primera vez que haga falta.
+    #[cfg(target_os = "linux")]
+    pub fn por_leer(id_cliente: String) -> Self {
+        Self::con(Permiso { por_leer: Some(id_cliente), ..Default::default() })
+    }
+
+    fn con(permiso: Permiso) -> Self {
         Self(Arc::new(Compartido {
             api: Fila::nueva(),
             caratulas: Fila::nueva(),
-            permiso: Mutex::new(Permiso { credencial, ..Default::default() }),
+            permiso: Mutex::new(permiso),
             espera: Mutex::new(None),
         }))
     }
 
     pub fn entrar(&self, credencial: Credencial, acceso: Option<Acceso>) {
         let mut p = self.0.permiso.lock().unwrap();
-        *p = Permiso { credencial: Some(credencial), acceso, vuelta: p.vuelta + 1 };
+        *p = Permiso { credencial: Some(credencial), por_leer: None, acceso, vuelta: p.vuelta + 1 };
     }
 
     pub fn salir(&self) {
@@ -238,13 +251,14 @@ impl Compartido {
 
     /// Permiso vigente. Con `forzar` pide uno nuevo aunque el actual parezca servir.
     fn acceso(&self, http: &mut Http, forzar: bool) -> Result<String, FallaApi> {
-        let (credencial, vuelta) = {
-            let p = self.permiso.lock().unwrap();
-            if let Some(a) = p.acceso.as_ref().filter(|a| !forzar && a.vence > Instant::now()) {
-                return Ok(a.token.clone());
-            }
-            (p.credencial.clone().ok_or(FallaApi::SinPermiso)?, p.vuelta)
-        };
+        if let Some(a) = &self.permiso.lock().unwrap().acceso
+            && !forzar
+            && a.vence > Instant::now()
+        {
+            return Ok(a.token.clone());
+        }
+        let (credencial, vuelta) = self.credencial(Credencial::leer)?;
+        cripto::preparar();
         // Mientras se espera la respuesta no se retiene nada que la ventana pueda necesitar.
         let resultado = sesion::renovar(http, &credencial);
         let mut p = self.permiso.lock().unwrap();
@@ -269,6 +283,18 @@ impl Compartido {
             }
             Err(FallaPermiso::Otra(_)) => Err(FallaApi::SinPermiso),
         }
+    }
+
+    /// El permiso de larga duración y la vuelta a la que pertenece. Lo saca del disco si todavía no se hace.
+    fn credencial(&self, leer: impl FnOnce() -> Option<Credencial>) -> Result<(Credencial, u32), FallaApi> {
+        let por_leer = self.permiso.lock().unwrap().por_leer.clone();
+        let leida = por_leer.and_then(|id| leer().filter(|c| c.id_cliente == id));
+        let mut p = self.permiso.lock().unwrap();
+        // Si mientras tanto la persona salió o entró de nuevo, ya no hay nada por leer y vale eso.
+        if p.por_leer.take().is_some() {
+            p.credencial = leida;
+        }
+        p.credencial.clone().map(|c| (c, p.vuelta)).ok_or(FallaApi::SinPermiso)
     }
 
     // ---- Carátulas ----------------------------------------------------------------------------
@@ -403,6 +429,48 @@ mod pruebas {
             sin_consulta("/v1/playlists/37i9dQZF1F5p3rmiWPIYgZ/items?limit=50"),
             "/v1/playlists/…/items"
         );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn el_permiso_guardado_se_lee_una_vez_y_sin_detener_a_nadie() {
+        let guardada = |id: &str| Some(Credencial { id_cliente: id.into(), renovacion: "R".into() });
+        let no_se_lee = || -> Option<Credencial> { panic!("ya se sabía") };
+
+        let red = Red::por_leer("mio".into());
+        let leida = red.0.credencial(|| {
+            assert!(red.0.permiso.try_lock().is_ok(), "la ventana puede necesitarlo mientras tanto");
+            guardada("mio")
+        });
+        assert_eq!(leida.unwrap().0.renovacion, "R");
+        assert_eq!(red.0.credencial(no_se_lee).unwrap().0.renovacion, "R");
+
+        // Uno que no se puede leer, o que es de otra app registrada, no sirve. Tampoco se insiste.
+        for otra in [None, guardada("otro")] {
+            let red = Red::por_leer("mio".into());
+            assert!(matches!(red.0.credencial(|| otra), Err(FallaApi::SinPermiso)));
+            assert!(matches!(red.0.credencial(no_se_lee), Err(FallaApi::SinPermiso)));
+        }
+
+        // Si mientras se leía la persona se desconectó o entró de nuevo, eso es lo que vale.
+        let red = Red::por_leer("mio".into());
+        let leida = red.0.credencial(|| {
+            red.salir();
+            guardada("mio")
+        });
+        assert!(matches!(leida, Err(FallaApi::SinPermiso)));
+        assert!(matches!(red.0.credencial(no_se_lee), Err(FallaApi::SinPermiso)));
+        let red = Red::por_leer("mio".into());
+        let leida = red.0.credencial(|| {
+            red.entrar(Credencial { id_cliente: "mio".into(), renovacion: "nueva".into() }, None);
+            guardada("mio")
+        });
+        assert_eq!(leida.unwrap().0.renovacion, "nueva");
+        assert_eq!(red.0.credencial(no_se_lee).unwrap().0.renovacion, "nueva");
+
+        // Como en Windows, donde ya viene leída, o no hay.
+        assert_eq!(Red::nueva(guardada("mio")).0.credencial(no_se_lee).unwrap().0.renovacion, "R");
+        assert!(matches!(Red::nueva(None).0.credencial(no_se_lee), Err(FallaApi::SinPermiso)));
     }
 
     #[test]

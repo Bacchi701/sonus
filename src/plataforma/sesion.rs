@@ -1,7 +1,7 @@
 //! Entrar con Spotify desde el navegador (OAuth con PKCE) y renovar el permiso.
 //!
 //! La contraseña se escribe en la página de Spotify, nunca aquí. El permiso de larga duración queda
-//! cifrado con la cuenta de Windows; el de una hora vive solo en la memoria.
+//! cifrado para la cuenta del equipo (ver `cripto`); el de una hora vive solo en la memoria.
 
 use std::io::{ErrorKind, Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
@@ -251,6 +251,8 @@ fn entrar(id: &str, cancelada: &AtomicBool) -> Result<(Credencial, Acceso), Opti
         ("code_challenge", &desafio),
     ]);
     abrir_navegador(&format!("https://{}/authorize?{consulta}", http::CUENTAS));
+    // Aprovecha que la persona está en el navegador, para que después guardar el permiso sea inmediato.
+    cripto::preparar();
 
     let limite = Instant::now() + PLAZO;
     let (mut navegador, codigo) = loop {

@@ -55,6 +55,9 @@ unsafe fn tomar(b: CRYPT_INTEGER_BLOB) -> Option<Vec<u8>> {
     Some(copia)
 }
 
+/// Windows cifra al momento. En Linux puede que antes haya que esperar.
+pub fn preparar() {}
+
 /// Cifra con DPAPI: solo la misma cuenta de Windows en el mismo equipo puede leerlo.
 pub fn proteger(datos: &[u8]) -> Option<Vec<u8>> {
     let mut salida = CRYPT_INTEGER_BLOB { cbData: 0, pbData: null_mut() };
