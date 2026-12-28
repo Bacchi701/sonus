@@ -39,6 +39,9 @@ mod ventana;
 #[path = "linux/campo.rs"]
 mod campo;
 #[cfg(target_os = "linux")]
+#[path = "linux/cursores.rs"]
+mod cursores;
+#[cfg(target_os = "linux")]
 #[path = "linux/escritorio.rs"]
 mod escritorio;
 #[cfg(target_os = "linux")]
@@ -59,6 +62,12 @@ mod superficie;
 #[cfg(target_os = "linux")]
 #[path = "linux/teclado.rs"]
 mod teclado;
+#[cfg(target_os = "linux")]
+#[path = "linux/unica.rs"]
+mod unica;
+#[cfg(target_os = "linux")]
+#[path = "linux/wayland.rs"]
+mod wayland;
 
 /// Lo que hace el ejecutable según cómo lo abrieron.
 pub fn principal() {

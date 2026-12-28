@@ -68,6 +68,18 @@ pub enum Suceso {
     Cerrar,
 }
 
+/// Cómo hay que abrirla.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Pedido<'a> {
+    /// Como quedó la última vez.
+    pub marco: Option<Marco>,
+    /// Lo entrega quien pidió abrirla, para que salga adelante de las demás.
+    pub permiso: Option<&'a str>,
+}
+
+/// Con qué título parte, mientras no suena nada.
+pub const TITULO: &str = "Sonus";
+
 /// Dibuja en los píxeles de una zona las partes que se piden.
 pub type Pintor<'a> = dyn FnMut(&mut [Color], Rect, &[Rect]) + 'a;
 
@@ -120,7 +132,50 @@ pub trait Superficie {
     fn lugar(&self) -> Marco;
 }
 
+/// Lo que un dedo o una rueda fina tienen que recorrer, en puntos, para contar como un punto de la rueda.
+pub const PUNTOS_POR_PASO: f32 = 112.0;
+
+/// Más partes sucias que estas se juntan en una sola.
+const PARTES: usize = 8;
+
+/// Agrega una parte por dibujar, sin repetir lo que otra ya cubre.
+pub fn juntar(partes: &mut Vec<Rect>, r: Rect) {
+    let dentro = |a: &Rect, b: &Rect| a.cruce(b) == *a;
+    if r.vacio() || partes.iter().any(|p| dentro(&r, p)) {
+        return;
+    }
+    partes.retain(|p| !dentro(p, &r));
+    partes.push(r);
+    if partes.len() > PARTES {
+        let unir = |a: Rect, b: &Rect| {
+            let (x, y) = (a.x.min(b.x), a.y.min(b.y));
+            Rect::nuevo(x, y, a.derecha().max(b.derecha()) - x, a.abajo().max(b.abajo()) - y)
+        };
+        *partes = vec![partes.iter().fold(r, unir)];
+    }
+}
+
 /// Descriptor para esperar lecturas, y escrituras si quedó algo por mandar.
 pub fn oido(fd: RawFd, escribir: bool) -> libc::pollfd {
     libc::pollfd { fd, events: libc::POLLIN | if escribir { libc::POLLOUT } else { 0 }, revents: 0 }
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    #[test]
+    fn junta_las_partes_sin_repetirlas() {
+        let r = |x, an| Rect::nuevo(x, 0, an, 10);
+        let mut v = Vec::new();
+        juntar(&mut v, r(0, 0));
+        juntar(&mut v, r(10, 10));
+        juntar(&mut v, r(12, 3));
+        assert_eq!(v, [r(10, 10)]);
+        juntar(&mut v, r(30, 5));
+        juntar(&mut v, r(5, 20));
+        assert_eq!(v, [r(30, 5), r(5, 20)], "la grande reemplaza a la que cubre");
+        (0..7).for_each(|i| juntar(&mut v, r(100 + 20 * i, 10)));
+        assert_eq!(v, [Rect::nuevo(5, 0, 225, 10)], "demasiadas: una sola que las cubre");
+    }
 }

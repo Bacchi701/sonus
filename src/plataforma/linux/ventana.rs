@@ -7,7 +7,7 @@ use super::campo::{Adonde, Edicion};
 use super::dibujo::Taller;
 use super::marco::{self, Aspecto, BotonDelMarco, Parte};
 use super::menu::{Menu, Renglon, Respuesta};
-use super::superficie::{Boton, Cursor, Estado, Suceso, Superficie};
+use super::superficie::{Boton, Cursor, Estado, Suceso, Superficie, juntar};
 use super::teclado::{Modos, Pulsacion, Simbolo};
 use crate::nucleo::ajustes::Marco;
 use crate::nucleo::app::entrada::Tecla;
@@ -26,8 +26,6 @@ const DOBLE_CLIC: i32 = 5;
 /// Cada cuánto aparece y desaparece el cursor del campo, y cuándo deja de hacerlo.
 const PARPADEO_MS: u64 = 530;
 const PARPADEO_HASTA_MS: u64 = 10_000;
-/// Más partes sucias que estas se juntan en una sola.
-const PARTES: usize = 8;
 
 /// Lo que se elige en un menú de la ventana.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -203,19 +201,7 @@ impl Ventana {
 
     fn ensuciar_parte(&mut self, r: Rect) {
         let r = r.cruce(&Rect::nuevo(0, -self.barra(), self.m.an, self.m.al));
-        let dentro = |a: &Rect, b: &Rect| a.cruce(b) == *a;
-        if r.vacio() || self.sucias.iter().any(|s| dentro(&r, s)) {
-            return;
-        }
-        self.sucias.retain(|s| !dentro(s, &r));
-        self.sucias.push(r);
-        if self.sucias.len() > PARTES {
-            let (x, y) = (self.sucias.iter().map(|r| r.x).min(), self.sucias.iter().map(|r| r.y).min());
-            let derecha = self.sucias.iter().map(Rect::derecha).max().unwrap_or(0);
-            let abajo = self.sucias.iter().map(Rect::abajo).max().unwrap_or(0);
-            let (x, y) = (x.unwrap_or(0), y.unwrap_or(0));
-            self.sucias = vec![Rect::nuevo(x, y, derecha - x, abajo - y)];
-        }
+        juntar(&mut self.sucias, r);
     }
 
     /// Anota las partes que la app dice que cambiaron.
