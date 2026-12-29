@@ -320,7 +320,7 @@ def memoria(pid):
     except OSError:
         return None
     valor = lambda clave: int(re.search(rf"^{clave}:\s+(\d+) kB", texto, re.M)[1]) / 1024
-    return {"pss": valor("Pss"), "residente": valor("Rss"), "propia": valor("Pss_Anon")}
+    return {"pss": valor("Pss"), "residente": valor("Rss"), "propia": valor("Pss_Anon"), "apartada": valor("SwapPss")}
 
 
 def medir(etiqueta, segundos=6, app=None, total=None):
@@ -1022,20 +1022,22 @@ def volver_a_usar(grupo):
     """Le pide algo al motor y a la app, y cuenta cuántas veces leyeron del disco y cuánto se detuvieron a esperarlo."""
 
     def cuenta():
-        lecturas = re.search(r"^pgmajfault (\d+)", (grupo / "memory.stat").read_text(), re.M)[1]
+        estado = dict(l.split() for l in (grupo / "memory.stat").read_text().splitlines())
         espera = re.search(r"^some .*total=(\d+)", (grupo / "io.pressure").read_text(), re.M)[1]
-        return int(lecturas), int(espera) / 1000
+        # Lo que estaba comprimido en la RAM vuelve sin pasar por el disco.
+        comprimidas = int(estado.get("pswpin", 0))
+        return int(estado["pgmajfault"]) - comprimidas, int(espera) / 1000, comprimidas
 
-    lecturas, espera = cuenta()
+    lecturas, espera, comprimidas = cuenta()
     pregunta = f"http://{CASA}:{puerto_del_motor()}/zc?action=getInfo"
     respuesta = correr("curl", "-s", "-o", "/dev/null", "-m", 4, "-w", "%{time_total}", pregunta)
     clic(244, 592)
     clic(100, 592)
     despues = cuenta()
-    lecturas, espera = despues[0] - lecturas, despues[1] - espera
+    lecturas, espera, comprimidas = (d - a for d, a in zip(despues, (lecturas, espera, comprimidas)))
     return lecturas, (
         f"el motor contesta en {float(respuesta) * 1000:.1f} ms, y entre él y dos clics en la ventana leen del disco "
-        f"{lecturas} veces y lo esperan {espera:.1f} ms"
+        f"{lecturas} veces y lo esperan {espera:.1f} ms, y descomprimen {comprimidas} páginas"
     )
 
 
@@ -1078,7 +1080,9 @@ def de_verdad():
     # A los 8 segundos de abrir la ventana se mira por otros 5 qué está usando, y se devuelve lo demás.
     time.sleep(10)
     queda = medir("motor real, después de devolver lo que no usa")["motor"]
-    comprobar(queda < 12 and saluda() == "Sonus", f"el motor devuelve la memoria que no usa ({queda} MB) y sigue atendiendo")
+    comprobar(queda < 4 and saluda() == "Sonus", f"el motor devuelve la memoria que no usa ({queda} MB) y sigue atendiendo")
+    apartada = sum(memoria(p)["apartada"] for p in motores())
+    comprobar(apartada > 2, f"sus datos quedan comprimidos en la RAM ({apartada:.1f} MB)")
 
     crecer_y_volver(queda)
 

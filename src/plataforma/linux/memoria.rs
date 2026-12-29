@@ -4,7 +4,7 @@
 //! PSS: lo que ocupa el proceso, con cada página compartida repartida entre los programas que la usan.
 
 use std::fs::{self, File};
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Write};
 use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -19,6 +19,11 @@ const SOBRANTE_MINIMO: u64 = 1024 * 1024;
 const CRECIDA: u64 = 8 * 1024 * 1024;
 /// Lo menos que pasa entre una vez y la siguiente.
 const ENTRE_RECUPERACIONES: Duration = Duration::from_secs(120);
+
+/// Con qué se le dice al núcleo que recupere solo copias de lo que está en el disco.
+const SOLO_COPIAS: u8 = 0;
+/// O solo datos. Van a dar al intercambio.
+const SOLO_DATOS: u8 = 200;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Medida {
@@ -118,8 +123,8 @@ fn iguales_al_disco(lineas: impl Iterator<Item = String>) -> Vec<(usize, usize)>
 // Un programa no puede soltar memoria de otro. Pero el escritorio pone cada programa que abre en un grupo (un cgroup),
 // con todo lo que ese programa lance, y a la persona dueña del grupo el núcleo le acepta que recupere su memoria.
 
-/// Hace que el sistema recupere lo que el motor y la app tienen en la RAM sin usarlo. Es sobre todo el programa del
-/// motor, que se carga casi entero al partir y después usa solo una parte. Lo que haga falta vuelve a leerse del disco.
+/// Hace que el sistema recupere lo que el motor y la app tienen en la RAM sin usarlo. Son copias de lo que está en el disco,
+/// como el programa del motor, que se carga casi entero al partir. Y son datos, como la canción que todavía no suena.
 pub fn recuperar(motor: Vec<u32>) {
     static MIRANDO: AtomicBool = AtomicBool::new(false);
     if motor.is_empty() || MIRANDO.swap(true, Ordering::Relaxed) {
@@ -128,7 +133,8 @@ pub fn recuperar(motor: Vec<u32>) {
     let tarea = move || {
         let procesos: Vec<_> = motor.into_iter().chain([std::process::id()]).collect();
         if let Some(grupo) = grupo() {
-            recuperar_en(&grupo, &procesos, VISTAZO);
+            let cabe = libre_comprimido(&fs::read_to_string("/proc/swaps").unwrap_or_default());
+            recuperar_en(&grupo, &procesos, VISTAZO, cabe);
         }
         // Para hacer esto volvieron a la RAM algunas partes de este programa.
         adelgazar();
@@ -175,23 +181,51 @@ impl Vigia {
     }
 }
 
-fn recuperar_en(grupo: &Path, procesos: &[u32], vistazo: Duration) {
+/// `cabe` es cuántos datos se pueden apartar.
+fn recuperar_en(grupo: &Path, procesos: &[u32], vistazo: Duration, cabe: u64) {
     if !esta_solo(grupo, procesos) {
         return;
     }
     procesos.iter().for_each(|id| empezar_a_mirar(*id));
     thread::sleep(vistazo);
-    let usado = procesos.iter().filter_map(|id| usada(*id)).sum();
-    let estado = fs::read_to_string(grupo.join("memory.stat")).unwrap_or_default();
-    if let Some(cuanto) = sobrante(&estado, usado) {
-        // El cero es para que solo suelte copias de lo que está en el disco: nada va a dar al intercambio. Los núcleos
-        // anteriores al 6.9 no lo entienden, y ahí todo queda como estaba.
-        let _ = fs::write(grupo.join("memory.reclaim"), format!("{cuanto} swappiness=0"));
-        // Windows deja a mano lo que le quita a un programa. Linux lo bota, y lo primero que hiciera el motor después
-        // tendría que esperar al disco: la próxima canción, por ejemplo. La copia que se trae no se le cuenta a nadie, y el
-        // sistema la suelta si le falta RAM.
-        procesos.iter().for_each(|id| traer_copia(Path::new(&format!("/proc/{id}/exe"))));
+    let (mut copias_usadas, mut datos) = (0, 0);
+    for visto in procesos.iter().filter_map(|id| mirar(*id)) {
+        copias_usadas += visto.copias_usadas;
+        datos += visto.datos_sin_usar;
     }
+    let estado = fs::read_to_string(grupo.join("memory.stat")).unwrap_or_default();
+    let copias = sobrante(&estado, copias_usadas);
+    let datos = Some(datos.min(cabe)).filter(|d| *d >= SOBRANTE_MINIMO);
+    if copias.is_none() && datos.is_none() {
+        return;
+    }
+    let Ok(mut pedido) = File::options().write(true).open(grupo.join("memory.reclaim")) else { return };
+    // Las copias van primero: mientras las haya, algunos núcleos no miran los datos. Los anteriores al 6.9 no entienden el
+    // pedido, y ahí todo queda como estaba.
+    for (cuanto, de_que) in [(copias, SOLO_COPIAS), (datos, SOLO_DATOS)] {
+        if let Some(cuanto) = cuanto {
+            let _ = pedido.write_all(format!("{cuanto} swappiness={de_que}\n").as_bytes());
+        }
+    }
+    // Windows deja a mano lo que le quita a un programa. Linux bota las copias, y lo primero que hiciera el motor después
+    // tendría que esperar al disco: la próxima canción, por ejemplo. La que se trae no se le cuenta a nadie, y el sistema la
+    // suelta si le falta RAM.
+    procesos.iter().for_each(|id| traer_copia(Path::new(&format!("/proc/{id}/exe"))));
+}
+
+/// Cuántos datos puede guardar el sistema comprimidos en la RAM, según `/proc/swaps`. Ninguno si los manda a un disco: lo que
+/// hiciera falta para seguir sonando tendría que esperarlo.
+fn libre_comprimido(lugares: &str) -> u64 {
+    let entender = |l: &str| {
+        let mut partes = l.split_ascii_whitespace();
+        let (lugar, _tipo) = (partes.next()?, partes.next()?);
+        let mut numero = || partes.next()?.parse::<i64>().ok();
+        let (total, usado, prioridad) = (numero()?, numero()?, numero()?);
+        let libre = if lugar.starts_with("/dev/zram") { (total - usado).max(0) as u64 * 1024 } else { 0 };
+        Some((prioridad, libre))
+    };
+    // El núcleo llena primero el de más prioridad.
+    lugares.lines().skip(1).filter_map(entender).max().map_or(0, |(_, libre)| libre)
 }
 
 fn grupo() -> Option<PathBuf> {
@@ -214,16 +248,23 @@ fn empezar_a_mirar(id: u32) {
     let _ = fs::write(format!("/proc/{id}/clear_refs"), "1");
 }
 
-/// Cuánto de lo que leyó del disco tocó un proceso desde que se lo empezó a mirar.
-fn usada(id: u32) -> Option<u64> {
-    let mapas = File::open(format!("/proc/{id}/smaps")).ok()?;
-    Some(usadas_del_disco(BufReader::new(mapas).lines().map_while(Result::ok)))
+/// Lo que se vio de la memoria de un proceso desde que se lo empezó a mirar.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Visto {
+    /// De lo que leyó del disco, lo que tocó.
+    copias_usadas: u64,
+    /// De sus datos, lo que no tocó.
+    datos_sin_usar: u64,
 }
 
-/// Entiende `/proc/<id>/smaps`. Los datos del programa no cuentan, porque no son algo que se vaya a recuperar: sumarlos
-/// podría hacer creer que no sobra nada.
-fn usadas_del_disco(lineas: impl Iterator<Item = String>) -> u64 {
-    let (mut suma, mut del_disco, mut residente, mut tocada) = (0, false, 0, 0);
+fn mirar(id: u32) -> Option<Visto> {
+    let mapas = File::open(format!("/proc/{id}/smaps")).ok()?;
+    Some(entender(BufReader::new(mapas).lines().map_while(Result::ok)))
+}
+
+/// Entiende `/proc/<id>/smaps`.
+fn entender(lineas: impl Iterator<Item = String>) -> Visto {
+    let (mut visto, mut del_disco, mut residente, mut tocada) = (Visto::default(), false, 0, 0);
     for l in lineas {
         let mut partes = l.split_ascii_whitespace();
         let Some(primera) = partes.next() else { continue };
@@ -237,12 +278,18 @@ fn usadas_del_disco(lineas: impl Iterator<Item = String>) -> u64 {
         match clave {
             "Rss" => residente = valor,
             "Referenced" => tocada = valor,
-            // Lo que el programa cambió ya no es una copia. De las demás, a lo más se usaron todas las que tocó.
-            "Anonymous" if del_disco => suma += tocada.min(residente.saturating_sub(valor)),
+            // Lo que el programa cambió de un archivo ya no es una copia, es un dato. No se sabe cuál de los dos tocó, así que
+            // en ambos se supone que fue ese.
+            "Anonymous" => {
+                visto.datos_sin_usar += valor.saturating_sub(tocada);
+                if del_disco {
+                    visto.copias_usadas += tocada.min(residente.saturating_sub(valor));
+                }
+            }
             _ => {}
         }
     }
-    suma
+    visto
 }
 
 /// Cuánto pedirle al núcleo según `memory.stat`: lo leído del disco, menos todo lo que se está usando.
@@ -362,7 +409,7 @@ mod pruebas {
     }
 
     #[test]
-    fn los_datos_en_uso_no_cuentan_como_copias_del_disco() {
+    fn distingue_las_copias_del_disco_de_los_datos_y_lo_que_se_usa_de_cada_uno() {
         // El programa del motor, con una parte corregida al partir; sus datos; y una imagen que comparte.
         let mapas = "\
 55e0a0000000-55e0a2000000 r-xp 00000000 00:1f 42                         /home/x/mi música/soloist
@@ -375,14 +422,44 @@ Referenced:         1024 kB
 Anonymous:           768 kB
 7f0000000000-7f0004000000 rw-p 00000000 00:00 0                          [heap]
 Rss:               18432 kB
-Referenced:        18432 kB
+Referenced:         4096 kB
 Anonymous:         18432 kB
+7f0010000000-7f0010800000 rw-p 00000000 00:00 0
+Rss:                2048 kB
+Referenced:            0 kB
+Anonymous:          2048 kB
 7f1000000000-7f1000400000 rw-s 00000000 00:01 77                         /memfd:sonus (deleted)
 Rss:                4096 kB
 Referenced:         4096 kB
 Anonymous:             0 kB
 ";
-        assert_eq!(usadas_del_disco(mapas.lines().map(String::from)), (3072 + 256) * 1024);
+        let visto = entender(mapas.lines().map(String::from));
+        assert_eq!(
+            visto,
+            Visto { copias_usadas: (3072 + 256) * 1024, datos_sin_usar: (14336 + 2048) * 1024 }
+        );
+    }
+
+    #[test]
+    fn los_datos_se_apartan_solo_donde_quedan_comprimidos_en_la_ram() {
+        let cabe = |lugares: &str| {
+            libre_comprimido(&format!("Filename\t\t\t\tType\t\tSize\t\tUsed\t\tPriority\n{lugares}"))
+        };
+        // Así viene CachyOS.
+        assert_eq!(
+            cabe("/dev/zram0                              partition\t32546812\t1024\t\t100\n"),
+            32545788 * 1024
+        );
+        // En un disco, lo que hiciera falta para seguir sonando tendría que esperarlo.
+        assert_eq!(cabe("/dev/nvme0n1p3                          partition\t8388604\t\t0\t\t-2\n"), 0);
+        assert_eq!(cabe(""), 0);
+        // Con varios, el núcleo parte por el de más prioridad.
+        let disco = |prioridad| {
+            format!("/swapfile                               file\t\t8388604\t\t0\t\t{prioridad}\n")
+        };
+        let zram = "/dev/zram0                              partition\t4194300\t\t0\t\t5\n";
+        assert_eq!(cabe(&(disco(-2) + zram)), 4194300 * 1024);
+        assert_eq!(cabe(&(zram.to_string() + &disco(10))), 0);
     }
 
     #[test]
@@ -478,14 +555,38 @@ Anonymous:             0 kB
             renglon(&texto, "Referenced").unwrap()
         };
         let antes = tocado();
-        recuperar_en(&carpeta, &[otro.id()], Duration::from_millis(20));
-        let pedido = fs::read_to_string(carpeta.join("memory.reclaim")).unwrap();
-        let cuanto = pedido.strip_suffix(" swappiness=0").and_then(|n| n.parse::<u64>().ok());
-        let usado = LEIDO - cuanto.unwrap_or_else(|| panic!("{pedido:?}"));
-        // Las copias de `sh` las pueden estar usando también las demás pruebas.
-        assert!(usado < 4 << 20, "{usado}");
+        assert_eq!(pedidos(&carpeta, &otro, 0).len(), 1, "aquí los datos irían a dar al disco");
         assert!(antes > 4 << 20 && tocado() < antes / 2, "se empezó a mirar de nuevo: {antes}");
+        let pedidos = pedidos(&carpeta, &otro, u64::MAX);
+        let [(copias, 0), (datos, 200)] = pedidos[..] else { panic!("{pedidos:?}") };
+        // Las copias de `sh` las pueden estar usando también las demás pruebas.
+        assert!(LEIDO - copias < 4 << 20, "{copias}");
+        assert!((4 << 20..6 << 20).contains(&datos), "{datos}");
         fs::remove_dir_all(carpeta).unwrap();
+    }
+
+    #[test]
+    fn no_aparta_mas_datos_de_los_que_caben() {
+        let otro = Dormido::nuevo(Path::new("sh"));
+        let carpeta = grupo_de_mentira("estrecho", &[otro.id()]);
+        assert_eq!(pedidos(&carpeta, &otro, 3 << 20)[1..], [(3 << 20, 200)]);
+        assert_eq!(pedidos(&carpeta, &otro, 1 << 10).len(), 1, "por tan poco no vale la pena");
+        // Aunque no sobren copias del disco.
+        fs::write(carpeta.join("memory.stat"), "file 0\nshmem 0\nfile_mapped 0\n").unwrap();
+        assert_eq!(pedidos(&carpeta, &otro, 3 << 20), [(3 << 20, 200)]);
+        fs::remove_dir_all(carpeta).unwrap();
+    }
+
+    /// Lo que se le pide al núcleo: cuánto, y si son copias del disco (0) o datos (200).
+    fn pedidos(carpeta: &Path, otro: &Dormido, cabe: u64) -> Vec<(u64, u8)> {
+        fs::write(carpeta.join("memory.reclaim"), "").unwrap();
+        recuperar_en(carpeta, &[otro.id()], Duration::from_millis(20), cabe);
+        let pedido = fs::read_to_string(carpeta.join("memory.reclaim")).unwrap();
+        let entender = |l: &str| {
+            let (cuanto, de_que) = l.split_once(" swappiness=")?;
+            Some((cuanto.parse().ok()?, de_que.parse().ok()?))
+        };
+        pedido.lines().map(|l| entender(l).unwrap_or_else(|| panic!("{pedido:?}"))).collect()
     }
 
     #[test]
@@ -494,7 +595,7 @@ Anonymous:             0 kB
         // Por ejemplo, si se abrió desde una consola.
         let carpeta = grupo_de_mentira("ajeno", &[yo, 1]);
         let inicio = Instant::now();
-        recuperar_en(&carpeta, &[yo], Duration::from_secs(2));
+        recuperar_en(&carpeta, &[yo], Duration::from_secs(2), u64::MAX);
         assert!(inicio.elapsed() < Duration::from_secs(1), "ni siquiera se queda mirando");
         assert_eq!(fs::read_to_string(carpeta.join("memory.reclaim")).unwrap(), "");
         fs::remove_dir_all(carpeta).unwrap();
@@ -561,7 +662,7 @@ Anonymous:             0 kB
         soltar_copia(&programa.0);
         assert!(en_la_ram(&programa.0) < programa.paginas() / 2);
         let carpeta = grupo_de_mentira("a-mano", &[otro.id()]);
-        recuperar_en(&carpeta, &[otro.id()], Duration::ZERO);
+        recuperar_en(&carpeta, &[otro.id()], Duration::ZERO, 0);
         assert!(programa.llega_a_la_ram(), "{} de {}", en_la_ram(&programa.0), programa.paginas());
         fs::remove_dir_all(carpeta).unwrap();
     }
