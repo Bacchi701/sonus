@@ -1,0 +1,63 @@
+# De paso: con qué pide memoria el motor, y si en un corredor se puede usar zram.
+name: Mirar
+on:
+  push:
+    paths:
+      - .github/workflows/mirar.yml
+permissions:
+  contents: read
+jobs:
+  mirar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Mirar
+        shell: bash
+        run: |
+          set +e
+          d=$(mktemp -d "$RUNNER_TEMP/m.XXXX"); mkdir "$d/app" "$d/datos" "$d/cache"
+          curl -fsS --proto '=https' -o "$d/s.tgz" https://soloist-builds.spotifycdn.com/soloist_release_x86_64.tar.gz
+          tar -xzf "$d/s.tgz" -C "$d/app" --no-same-owner; exe=$d/app/soloist
+          echo "=== Con qué pide memoria"
+          readelf --dyn-syms -W "$exe" | awk '$7 == "UND" {print $8}' | grep -E '^(malloc|calloc|realloc|free|posix_memalign|aligned_alloc|memalign|mallopt|malloc_trim|malloc_usable_size|mallinfo2?|mmap|mmap64|madvise|munmap|brk|sbrk)(@|$)' | tr '\n' ' '; echo
+          strings -n 5 "$exe" | grep -iE 'mimalloc|jemalloc|tcmalloc|rpmalloc|snmalloc|partition.?alloc|MALLOC_' | sort -u | head -20
+          echo "=== Paquetes"
+          sudo apt-get -qq update >/dev/null 2>&1
+          sudo apt-get -qq install -y libatomic1 "linux-modules-extra-$(uname -r)" >/dev/null 2>&1; echo "código $?"
+          echo "=== zram"
+          uname -r; sudo modprobe zram num_devices=1; echo "modprobe: $?"; swapon --show; cat /sys/kernel/mm/lru_gen/enabled
+          sudo swapoff -a
+          cat /sys/block/zram0/comp_algorithm
+          echo zstd | sudo tee /sys/block/zram0/comp_algorithm; echo 4G | sudo tee /sys/block/zram0/disksize
+          sudo mkswap /dev/zram0 && sudo swapon -p 100 /dev/zram0; cat /proc/swaps
+          sudo loginctl enable-linger "$(id -un)"; sesion=/run/user/$(id -u)
+          for _ in $(seq 50); do [ -S "$sesion/bus" ] && break; sleep 0.2; done
+          export XDG_RUNTIME_DIR=$sesion DBUS_SESSION_BUS_ADDRESS=unix:path=$sesion/bus
+          echo clave-falsa-solo-para-medir | "$exe" setup-api-key -D "$d/datos"
+          tipos() { python3 - "$1" <<'PY'
+          import importlib.util, sys
+          e = importlib.util.spec_from_file_location("s", "herramientas/medir-sonando.py")
+          s = importlib.util.module_from_spec(e); e.loader.exec_module(s)
+          print([round(v, 1) for v in s.medir(sys.argv[1])]); s.mostrar("", s.tipos(sys.argv[1]), True)
+          PY
+          }
+          for con in "" "MALLOC_ARENA_MAX=1 MALLOC_TRIM_THRESHOLD_=131072 MALLOC_MMAP_THRESHOLD_=131072" "MALLOC_ARENA_MAX=2" "GLIBC_TUNABLES=glibc.malloc.tcache_count=0"; do
+            echo "=== Con «$con»"
+            # shellcheck disable=SC2086
+            systemd-run --user --scope --quiet --collect -- env $con "$exe" -n Prueba-CI --integrator-name prueba-ci -D "$d/datos" -C "$d/cache" -z 0 -w 127.0.0.1:0 >"$d/salida.txt" 2>&1 </dev/null &
+            m=$!; sleep 15; tipos $m
+            if [ -z "$con" ]; then
+              g=/sys/fs/cgroup$(cut -d: -f3 /proc/$m/cgroup); ls -l "$g/memory.reclaim"
+              for p in $(cat "$g/cgroup.procs"); do echo 1 > "/proc/$p/clear_refs"; done; sleep 5; tipos $m
+              cat /sys/block/zram0/mm_stat; grep -E '^(anon|file|shmem) ' "$g/memory.stat" | tr '\n' ' '
+              t=$(date +%s%N); echo "5000000 swappiness=200" > "$g/memory.reclaim"; echo "código $? en $((($(date +%s%N) - t) / 1000)) µs"
+              grep -E '^(anon|file|shmem|pgmajfault) ' "$g/memory.stat" | tr '\n' ' '; cat /sys/block/zram0/mm_stat; tipos $m
+              sleep 30; echo "30 s después"; grep -E '^(anon|file|shmem|pgmajfault) ' "$g/memory.stat" | tr '\n' ' '; tipos $m
+              echo "5000000 swappiness=max" > "$g/memory.reclaim"; echo "con max: código $?"
+            fi
+            kill $m; wait $m; sleep 2
+          done
+          rm -rf "$d"
