@@ -1,10 +1,9 @@
-"""Mide qué ocupa Sonus en Linux mientras suena la música, y cuánto de eso no está usando.
+"""Mide qué ocupa Sonus en Linux mientras suena la música, y cuánto de eso quedó comprimido.
 
     python3 herramientas/medir-sonando.py [segundos]
 
-Va con Sonus abierto y una canción sonando. Muestra solo cantidades: ni canciones ni nada de la cuenta. No cambia nada en
-Sonus. Al final le pide al sistema que guarde comprimido en la RAM lo que el motor tiene sin usar, que es lo que el sistema hace
-solo cuando le falta memoria. Lo que haga falta vuelve al tocarlo.
+Va con Sonus abierto y una canción sonando. Muestra solo cantidades: ni canciones ni nada de la cuenta. Solo lee: no cambia
+nada en Sonus ni en el equipo.
 """
 
 import json
@@ -15,7 +14,7 @@ import sys
 import time
 from pathlib import Path
 
-CADA = 10
+CADA = 5
 MONTON = 64 << 20
 """Los montones que la biblioteca de C le da a cada hilo parten en un múltiplo de esto."""
 
@@ -42,13 +41,13 @@ def buscar():
 
 
 def medir(proceso):
-    """Datos, programa, imágenes y lo guardado aparte, en MB."""
+    """Datos, programa, imágenes y lo que quedó aparte, en MB."""
     valores = dict(re.findall(r"^(\w+): +(\d+) kB", leer(f"/proc/{proceso}/smaps_rollup"), re.M))
     return [int(valores.get(c, 0)) / 1024 for c in ("Pss_Anon", "Pss_File", "Pss_Shmem", "SwapPss")]
 
 
 def tipos(proceso):
-    """Los datos de un proceso según de dónde salieron: por cada tipo, una lista con lo que ocupa y lo que tocó cada zona."""
+    """Los datos de un proceso según de dónde salieron, estén en la RAM o aparte: por cada tipo, lo que mide cada zona."""
     zonas, tipo, guardia = {}, None, 0
     for linea in leer(f"/proc/{proceso}/smaps").splitlines():
         if zona := re.match(r"([0-9a-f]+)-([0-9a-f]+) (\S+) \S+ \S+ \d+ *(.*)", linea):
@@ -66,21 +65,20 @@ def tipos(proceso):
                 tipo = "pilas"
             else:
                 tipo = "bloques sueltos"
-            zonas.setdefault(tipo, []).append([0, 0])
-        elif tipo and (valor := re.match(r"(Anonymous|Referenced): +(\d+) kB", linea)):
-            zonas[tipo][-1][valor[1] == "Referenced"] = int(valor[2]) / 1024
-    return {t: sorted(([a, min(a, r)] for a, r in z if a), reverse=True) for t, z in zonas.items()}
+            zonas.setdefault(tipo, []).append(0)
+        elif tipo and (valor := re.match(r"(Anonymous|Swap): +(\d+) kB", linea)):
+            zonas[tipo][-1] += int(valor[2]) / 1024
+    return {t: sorted((mb for mb in z if mb >= 0.05), reverse=True) for t, z in zonas.items()}
 
 
 def cancion():
-    """Algo que cambia con la canción, y cuánto dura. No dice cuál es."""
+    """Algo que cambia con la canción. No dice cuál es."""
     try:
         orden = "busctl --user --json=short get-property org.mpris.MediaPlayer2.sonus /org/mpris/MediaPlayer2"
         orden = [*orden.split(), "org.mpris.MediaPlayer2.Player", "Metadata"]
-        datos = json.loads(subprocess.run(orden, capture_output=True, text=True, timeout=2).stdout)["data"]
-        return datos["mpris:trackid"]["data"], int(datos["mpris:length"]["data"]) // 1_000_000
+        return json.loads(subprocess.run(orden, capture_output=True, text=True, timeout=2).stdout)["data"]["mpris:trackid"]["data"]
     except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired):
-        return None, 0
+        return None
 
 
 def zram():
@@ -91,14 +89,19 @@ def zram():
 
 
 def guardado():
-    """Lo que hay guardado comprimido y lo que ocupa así, en MB."""
+    """Lo que hay guardado comprimido, lo que mide comprimido y lo que ocupa en total, en MB."""
     lugar = zram()
     numeros = leer(lugar / "mm_stat").split() if lugar else []
-    return [int(n) / (1 << 20) for n in (numeros[0], numeros[2])] if numeros else [0, 0]
+    return [int(n) / (1 << 20) for n in numeros[:3]] or [0, 0, 0]
 
 
-def lecturas(proceso):
-    return int((leer(f"/proc/{proceso}/stat").rpartition(")")[2].split() or [0] * 10)[9])
+def trabajo(procesos):
+    """Segundos de procesador que ha usado cada uno, y las veces que tuvo que ir a buscar algo que no tenía en la RAM."""
+    hecho = {}
+    for nombre, proceso in procesos.items():
+        partes = leer(f"/proc/{proceso}/stat").rpartition(")")[2].split() or ["0"] * 13
+        hecho[nombre] = (int(partes[11]) + int(partes[12])) / os.sysconf("SC_CLK_TCK"), int(partes[9])
+    return hecho
 
 
 def equipo():
@@ -107,97 +110,58 @@ def equipo():
     print(f"núcleo {os.uname().release}, {ram:.0f} GB, {os.cpu_count()} hilos, swappiness {leer('/proc/sys/vm/swappiness').strip()}, {cambios}")
     if lugar := zram():
         algoritmo = re.search(r"\[(.*?)\]", leer(lugar / "comp_algorithm") or "[?]")[1]
-        dentro, ocupa = guardado()
-        print(f"zram {algoritmo} de {int(leer(lugar / 'disksize')) >> 30} GB: guarda {dentro:.0f} MB en {ocupa:.0f}")
+        print(f"zram {algoritmo} de {int(leer(lugar / 'disksize')) >> 30} GB")
     else:
         print("sin zram:", leer("/proc/swaps").replace("\n", " | "))
 
 
-def renglon(segundo, medidas, nota=""):
-    sonus, motor, avisos = (medidas[n] for n in ("sonus", "soloist", "avisos"))
-    total = sum(sum(m[:3]) for m in medidas.values())
-    print(
-        f"{segundo:4}  {total:5.1f}  {motor[0]:7.1f} {motor[1]:8.1f}  {sum(avisos[:3]):6.1f}  {sum(sonus[:3]):6.1f}"
-        f"  {sum(m[3] for m in medidas.values()):6.1f}  {nota}",
-        flush=True,
-    )
-
-
-def medir_todo(procesos):
-    return {n: medir(procesos[n]) if n in procesos else [0] * 4 for n in ("sonus", "soloist", "avisos")}
-
-
-def total(medidas):
+def en_la_ram(medidas):
     return sum(sum(m[:3]) for m in medidas.values())
 
 
 def mirar(procesos, segundos):
-    """Una medida por segundo. Muestra la más alta de cada diez, y devuelve los datos del motor en el peor momento."""
+    """Una medida por segundo. Muestra la más alta de cada tramo, y devuelve todos los totales."""
     print(f"\nCambia de canción cada medio minuto. Tarda {segundos} segundos en decir algo más.")
     print("  s  total   motor: datos programa  avisos  Sonus  aparte")
-    peor, en_lo_peor, suena, inicio = 0, {}, cancion()[0], time.time()
+    totales, suena, inicio = [], cancion(), time.time()
     for tramo in range(CADA, segundos + 1, CADA):
         alta, nota = None, ""
         while time.time() - inicio < tramo:
-            ahora = medir_todo(procesos)
-            if not alta or total(ahora) > total(alta):
+            ahora = {n: medir(procesos[n]) if n in procesos else [0] * 4 for n in ("sonus", "soloist", "avisos")}
+            totales.append(en_la_ram(ahora))
+            if not alta or totales[-1] > en_la_ram(alta):
                 alta = ahora
-            if total(ahora) > peor + 1:
-                peor, en_lo_peor = total(ahora), tipos(procesos["soloist"])
             time.sleep(1)
-        ultima, dura = cancion()
-        if ultima != suena:
-            suena, nota = ultima, f"otra canción, de {dura // 60}:{dura % 60:02}"
-        renglon(tramo, alta, nota)
-    return en_lo_peor
-
-
-def mostrar(titulo, zonas, usado=False):
-    print(titulo)
-    for tipo, lista in sorted(zonas.items(), key=lambda z: -sum(a for a, _ in z[1])):
-        if (suma := sum(a for a, _ in lista)) >= 0.1:
-            tocado = f", usa {sum(r for _, r in lista):.1f}" if usado else ""
-            print(f"  {tipo}: {suma:.1f}{tocado}, en {len(lista)}: {' '.join(f'{a:.1f}' for a, _ in lista[:9])}")
-
-
-def guardar_aparte(procesos, sin_usar):
-    """La prueba: que el sistema guarde comprimido lo que el motor no usa."""
-    grupo = Path("/sys/fs/cgroup" + re.search(r"^0::(.*)", leer(f"/proc/{procesos['sonus']}/cgroup"), re.M)[1])
-    if not zram():
-        return print("\nEste equipo no tiene zram: aquí no hay nada más que probar.")
-    if set(leer(grupo / "cgroup.procs").split()) - {str(p) for p in procesos.values()}:
-        return print("\nSonus comparte su grupo con otros programas: aquí no hay nada más que probar.")
-    print(f"\nAhora el sistema guarda comprimidos {sin_usar:.0f} MB sin usar. Fíjate si la música se corta.")
-    antes, faltas = guardado(), sum(map(lecturas, procesos.values()))
-    inicio = time.time()
-    try:
-        (grupo / "memory.reclaim").write_text(f"{int(sin_usar * (1 << 20))} swappiness=200")
-    except OSError as e:
-        print(f"  el sistema contesta: {e.strerror}")
-    dentro, ocupa = (d - a for d, a in zip(guardado(), antes))
-    print(f"  tardó {(time.time() - inicio) * 1000:.0f} ms: {dentro:.1f} MB quedaron en {ocupa:.1f}")
-    print("  s  total   motor: datos programa  avisos  Sonus  aparte")
-    for segundo in (1, 10, 30, 60):
-        time.sleep(max(0, inicio + segundo - time.time()))
-        vuelven = sum(map(lecturas, procesos.values())) - faltas
-        renglon(segundo, medir_todo(procesos), f"{vuelven} veces fue a buscar algo")
+        if (ultima := cancion()) != suena:
+            suena, nota = ultima, "otra canción"
+        sonus, motor, avisos = alta.values()
+        print(
+            f"{tramo:3}  {en_la_ram(alta):5.1f}  {motor[0]:7.1f} {motor[1]:8.1f}  {sum(avisos[:3]):6.1f}  {sum(sonus[:3]):6.1f}"
+            f"  {sum(m[3] for m in alta.values()):6.1f}  {nota}",
+            flush=True,
+        )
+    return sorted(totales)
 
 
 def main():
-    segundos = int(sys.argv[1]) if len(sys.argv) > 1 else 180
+    segundos = int(sys.argv[1]) if len(sys.argv) > 1 else 120
     procesos = buscar()
     if "sonus" not in procesos or "soloist" not in procesos:
         sys.exit("Abre Sonus, pon una canción y vuelve a pegar esto.")
     equipo()
-    en_lo_peor = mirar(procesos, segundos)
-    mostrar("\nDatos del motor en el momento más alto:", en_lo_peor)
-    motor = [procesos[n] for n in ("soloist", "avisos") if n in procesos]
-    for proceso in motor:
-        Path(f"/proc/{proceso}/clear_refs").write_text("1")
-    time.sleep(CADA)
-    zonas = [tipos(p) for p in motor]
-    mostrar(f"Ahora, y lo que usa en {CADA} segundos:", zonas[0], True)
-    guardar_aparte(procesos, sum(a - r for z in zonas for lista in z.values() for a, r in lista))
+    antes = trabajo(procesos)
+    totales = mirar(procesos, segundos)
+    parte = lambda p: totales[int(p * (len(totales) - 1))]
+    print(f"\nEntre {totales[0]:.0f} y {totales[-1]:.0f} MB. La mitad del tiempo, {parte(0.5):.0f} o menos; el 90 %, {parte(0.9):.0f} o menos.")
+    for nombre, (uso, buscó) in trabajo(procesos).items():
+        uso, buscó = uso - antes[nombre][0], buscó - antes[nombre][1]
+        print(f"  {nombre}: {uso / segundos * 100:.1f} % de un procesador, y {buscó} veces fue a buscar algo")
+    print("Datos del motor, estén en la RAM o aparte:")
+    for tipo, lista in sorted(tipos(procesos["soloist"]).items(), key=lambda z: -sum(z[1])):
+        if sum(lista) >= 0.1:
+            print(f"  {tipo}: {sum(lista):.1f}, en {len(lista)}: {' '.join(f'{a:.1f}' for a in lista[:9])}")
+    dentro, comprimido, ocupa = guardado()
+    print(f"Todo lo que el equipo tiene comprimido: {dentro:.1f} MB que miden {comprimido:.1f} y ocupan {ocupa:.1f}")
     print("\nListo. Mándame una foto de todo esto, y dime si la música se cortó.")
 
 

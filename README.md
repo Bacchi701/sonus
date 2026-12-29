@@ -29,7 +29,8 @@ suena no se pudo medir aquí.
 - **En Windows** el sistema le hace respetar un tope de 56 MB. Con eso, lo más que puede llegar a sumar todo son 67 MB con
   la ventana abierta y 62 MB en la bandeja.
 - **En Linux** un tope así cortaría la música. En Plasma y GNOME, Sonus le pide al sistema que recupere lo que el motor no
-  está usando, y lo repite cada vez que crece: en reposo pasa de 25 a 7 MB. Con música no hay una cifra asegurada.
+  está usando, y lo repite con cada canción: sin cuenta pasa de 28 a 1 MB. Una parte queda comprimida en la RAM, donde hay
+  zram, como en CachyOS y Fedora. Con música no hay una cifra asegurada.
 
 **Las dos columnas no cuentan lo mismo.** Windows deja fuera las copias de lo que está en el disco, y Linux las incluye. El
 programa del motor es sobre todo eso: recién abierto y sin cuenta, Windows muestra 6 MB y Linux 25, aunque es el mismo.

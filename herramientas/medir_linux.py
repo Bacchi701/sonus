@@ -1051,7 +1051,10 @@ def con_musica():
     antes = ENTORNO
     motor, propio = CORRIDA / "con-musica" / A.motor.name, A.motor.read_bytes()
     motor.parent.mkdir()
-    motor.write_bytes(propio + os.urandom((35 << 20) - len(propio)))
+    with motor.open("wb") as f:
+        f.write(propio + os.urandom((35 << 20) - len(propio)))
+        # Mientras no llegue al disco, la app no puede leerlo de nuevo, y lo que ocupa se le seguiría contando a esta prueba.
+        os.fsync(f.fileno())
     motor.chmod(0o755)
     ENTORNO = antes | {"SONUS_MOTOR": str(motor), "SONUS_RAM_CON_MUSICA": "1"}
     abrir_en_su_grupo(A.app)
@@ -1067,13 +1070,14 @@ def con_musica():
         return cifras
 
     doble(*cancion(3))
-    seguir(35)
+    primera = seguir(27)
     clic(*SIGUIENTE, pausa=0)
-    cambio = seguir(35)
-    RESULTADOS["motor con música, al cambiar de canción"] = cambio
-    comprobar(max(cambio[:4]) > 30, f"con cada canción el motor pasa por casi todo su programa ({max(cambio[:4])} MB)")
-    comprobar(max(cambio[8:15]) <= 15, f"a los 8 segundos ya lo devolvió ({max(cambio[8:15])} MB)")
-    comprobar(max(cambio[8:]) <= 20, f"y no vuelve a crecer ({max(cambio[8:])} MB)")
+    siguiente = seguir(27)
+    RESULTADOS["motor con música, por segundo"] = [primera, siguiente]
+    for cual, cifras in (("primera", primera), ("siguiente", siguiente)):
+        al_partir, despues = max(cifras[:4]), max(cifras[8:])
+        que = f"con la {cual}, el motor sube a {al_partir} MB, y desde los 8 segundos no pasa de {despues}"
+        comprobar(al_partir > 30 and despues <= 20, que)
     demoras = re.findall(r"en (\d+) µs", next(Path(ENTORNO["SONUS_DATOS"]).rglob("motor.log")).read_text())
     comprobar(int(demoras[-1]) < 20_000, f"sin que la canción espere al disco ({', '.join(demoras)} µs)")
     cerrar(A.app)

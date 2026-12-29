@@ -212,21 +212,37 @@ De lo que ocupa con la ventana abierta, cerca de 4 MB son el propio programa y 2
 medias con el escritorio. Los datos rondan 2 MB. La letra casi no pesa: se lee del archivo que ya usan los demás programas.
 
 El tope que Windows le pone al motor aquí no sirve, porque Linux detiene al programa que lo pasa mientras le busca memoria, y
-la música se cortaría. En vez de eso se recupera lo que no usa. El motor se carga casi entero al partir y después toca una
-parte chica: sin cuenta, 0,4 de 25 MB en cinco segundos. Al abrir y cerrar la ventana, al empezar a sonar y cada vez que
-crece 8 MB, Sonus mira por cinco segundos qué está usando y le pide al núcleo que recupere el resto, a lo más cada dos
-minutos. Si con dos veces seguidas no baja, eso es lo que necesita y no se lo molesta más. Los datos del motor no entran en
-la cuenta de lo que usa, porque no se pueden recuperar así: sumarlos podría hacer creer que no sobra nada. En reposo queda en
-7 MB. Con música no se pudo medir. El motor además parte con las páginas grandes apagadas, porque CachyOS reparte la memoria de
-a 2 MB aunque se use una parte.
+la música se cortaría. En vez de eso se recupera lo que no usa: Sonus mira por dos segundos qué tocan él y el motor, y le pide
+al núcleo que recupere el resto. Lo hace al abrir y cerrar la ventana, a los 3 y a los 20 segundos de empezar cada canción, y
+cuando el motor crece 8 MB por otra razón, a lo más cada dos minutos. Si con dos veces seguidas no baja, eso es lo que
+necesita y no se lo molesta más. Con la ventana cerrada, la app no despierta por esto cuando una canción sigue sola.
 
-Lo que se recupera son copias de lo que ya está en el disco, así que nada va a dar al intercambio y lo que haga falta vuelve
-solo. Pero Windows deja a mano lo que le quita a un programa, y Linux lo bota: lo primero que hicieran después el motor o la
-app, como cambiar de canción, esperaría al disco. Por eso Sonus pide enseguida que esos dos programas se lean de nuevo. Quedan
-en la memoria que el sistema usa para sus copias, que no se le cuenta a ningún programa y que suelta sola si le falta.
+Lo que sobra es de dos clases:
 
-Eso solo se puede en un grupo de procesos propio, que es como abren los programas Plasma y GNOME, y con un núcleo 6.9 o más
-nuevo. En Cinnamon, XFCE o MATE todos comparten uno, y la app no toca la memoria de los demás: el motor queda como está.
+- **Copias de lo que está en el disco**, sobre todo el programa del motor, que mide 35 MB. Al partir y con cada canción lo
+  recorre casi entero: toca 9 MB, pero Linux le cuenta 21, porque con cada página le entrega también las vecinas. Una app no
+  puede cambiar eso, así que se devuelven apenas suena. Windows deja a mano lo que le quita a un programa y Linux lo bota: lo
+  próximo, como cambiar de canción, esperaría al disco. Por eso Sonus pide enseguida que los dos programas se lean de nuevo.
+  Quedan en la memoria que el sistema usa para sus copias, que no se le cuenta a nadie y que suelta sola si le falta.
+- **Datos.** En un equipo real con CachyOS, el motor guardaba 26 MB mientras sonaba la música y en diez segundos usaba menos
+  de 5. Los que no toca quedan comprimidos en la RAM, si el sistema tiene zram, como CachyOS y Fedora. Nunca van a un disco,
+  porque lo que hiciera falta para seguir sonando tendría que esperarlo. Ahí Windows y Linux hacen lo mismo: lo comprimido
+  sigue ocupando algo, pero ya no se le cuenta al programa. Cuánto se comprimen los datos de una canción no se ha medido.
+
+| El motor, con Sonus en su propio grupo de procesos | Antes | Después |
+|---|---:|---:|
+| El de Spotify, sin cuenta, recién encendido | 27,7 | 0,8 |
+| El mismo, después de hacerlo crecer | 37,7 | 0,6 |
+| Uno simulado que usa la memoria como en ese equipo, al empezar la primera canción | 46 | 7 a 11 |
+| El simulado, al cambiar de canción | 33 | 7 a 15 |
+
+Dos cosas más se deciden al encenderlo. Parte con las páginas grandes apagadas, porque CachyOS reparte la memoria de a 2 MB
+aunque se use una parte. Y su biblioteca de C parte con un límite fijo para lo que se guarda de lo que él suelta: sin eso se
+guarda más cada vez que suelta un bloque más grande. En un programa de prueba, después de soltar dos bloques de 8 y 7 MB se
+quedaba con 15,5, y así con 0,1. En el motor con música falta medirlo.
+
+Recuperar solo se puede en un grupo de procesos propio, que es como abren los programas Plasma y GNOME, y con un núcleo 6.9 o
+más nuevo. En Cinnamon, XFCE o MATE todos comparten uno, y la app no toca la memoria de los demás: el motor queda como está.
 
 **Lo que no cubre.** La escritura de chino, japonés o coreano con un método de entrada, las pantallas táctiles en Wayland y
 los equipos que no son x86 de 64 bits. En XFCE y MATE no siempre se sabe si el tema es oscuro, así que ahí puede hacer falta
