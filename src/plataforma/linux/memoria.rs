@@ -142,24 +142,35 @@ pub fn recuperar(motor: Vec<u32>) {
 /// Decide cuándo recuperar mientras el motor funciona. En Windows el sistema le pone un tope; aquí se mira si creció.
 #[derive(Debug, Default)]
 pub struct Vigia {
-    /// Lo menos que ocupó el motor desde la última vez.
+    /// Lo menos que ha ocupado el motor. Si crece y no hay cómo bajarlo, se parte de nuevo desde donde quedó.
     piso: Option<u64>,
     ultima: Option<Instant>,
+    /// Veces seguidas que se recuperó sin que bajara.
+    intentos: u8,
 }
 
 impl Vigia {
-    /// Recibe cada medida del motor. Si no se pudo recuperar nada, el piso queda donde está y no se insiste.
+    /// Recibe cada medida del motor.
     pub fn conviene(&mut self, motor: u64, ahora: Instant) -> bool {
         if motor == 0 {
             *self = Self::default();
             return false;
         }
         let piso = *self.piso.insert(self.piso.map_or(motor, |p| p.min(motor)));
-        let descanso = self.ultima.is_none_or(|u| ahora.duration_since(u) >= ENTRE_RECUPERACIONES);
-        if motor < piso + CRECIDA || !descanso {
+        if motor < piso + CRECIDA {
+            self.intentos = 0;
             return false;
         }
-        *self = Self { piso: None, ultima: Some(ahora) };
+        if self.ultima.is_some_and(|u| ahora.duration_since(u) < ENTRE_RECUPERACIONES) {
+            return false;
+        }
+        // La primera pudo pillarlo a medio crecer, y lo que tocaba en ese momento se quedó. Si con la segunda tampoco
+        // baja, es lo que necesita.
+        if self.intentos == 2 {
+            (self.piso, self.intentos) = (Some(motor), 0);
+            return false;
+        }
+        (self.ultima, self.intentos) = (Some(ahora), self.intentos + 1);
         true
     }
 }
@@ -205,8 +216,8 @@ fn usada(id: u32) -> Option<u64> {
     Some(usadas_del_disco(BufReader::new(mapas).lines().map_while(Result::ok)))
 }
 
-/// Entiende `/proc/<id>/smaps`. Los datos del programa no cuentan, porque no son algo que se vaya a recuperar. Mientras
-/// suena la música son varios MB, y contarlos haría creer que no sobra nada.
+/// Entiende `/proc/<id>/smaps`. Los datos del programa no cuentan, porque no son algo que se vaya a recuperar: sumarlos
+/// podría hacer creer que no sobra nada.
 fn usadas_del_disco(lineas: impl Iterator<Item = String>) -> u64 {
     let (mut suma, mut del_disco, mut residente, mut tocada) = (0, false, 0, 0);
     for l in lineas {
@@ -359,12 +370,31 @@ Anonymous:             0 kB
         assert!(!v.conviene(23 * MB, a_los(35)));
         assert!(!v.conviene(40 * MB, a_los(100)), "acaba de hacerlo");
         assert!(v.conviene(40 * MB, a_los(141)));
-        // Si no hubo nada que recuperar, no se insiste.
-        assert!((29..100).all(|i| !v.conviene(40 * MB, a_los(i * 5))));
         // Otro motor empieza de nuevo.
         assert!(!v.conviene(0, a_los(600)));
         assert!(!v.conviene(12 * MB, a_los(605)));
         assert!(v.conviene(20 * MB, a_los(610)));
+    }
+
+    #[test]
+    fn si_el_motor_sigue_crecido_se_prueba_una_vez_mas() {
+        const MB: u64 = 1024 * 1024;
+        let inicio = Instant::now();
+        // La medida se toma cada cinco segundos.
+        let veces = |v: &mut Vigia, mb: u64, desde: u64, hasta: u64| {
+            let mide = |s: &u64| v.conviene(mb * MB, inicio + Duration::from_secs(*s));
+            (desde..hasta).step_by(5).filter(mide).collect::<Vec<_>>()
+        };
+        let mut v = Vigia::default();
+        assert!(veces(&mut v, 7, 0, 60).is_empty());
+        // Se lo pilló a medio crecer: lo que tocó mientras se lo miraba quedó como si lo usara.
+        assert_eq!(veces(&mut v, 20, 60, 65), [60]);
+        assert_eq!(veces(&mut v, 38, 65, 185), [180], "ahora que no lo toca, vuelve");
+        assert!(veces(&mut v, 7, 185, 400).is_empty());
+        // Con dos veces seguidas sin que baje, eso es lo que necesita: no se lo molesta más.
+        assert_eq!(veces(&mut v, 30, 400, 1200), [400, 520]);
+        assert!(veces(&mut v, 37, 1200, 1500).is_empty());
+        assert_eq!(veces(&mut v, 38, 1500, 1505), [1500], "creció desde ahí");
     }
 
     /// Un programa que ya usó más de 4 MB y no los va a tocar más.

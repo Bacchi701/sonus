@@ -103,6 +103,41 @@ def asentar(segundos):
     time.sleep(1 if A.rapido else segundos)
 
 
+def procesador():
+    """Lo que ha trabajado la app, en milisegundos."""
+    tiempos = [w.FILETIME() for _ in range(4)]
+    p = k.OpenProcess(0x1000, False, APP.pid)
+    k.GetProcessTimes(w.HANDLE(p), *map(ctypes.byref, tiempos))
+    k.CloseHandle(p)
+    return sum((t.dwHighDateTime << 32) + t.dwLowDateTime for t in tiempos[2:]) / 1e4
+
+
+def esfuerzo():
+    """Cuánto trabaja la app al usarla. `medir_linux.py` hace lo mismo en Linux, para poder comparar."""
+    r = RESULTADOS["procesador"]
+
+    def apuntar(x, y):
+        # Con mensajes no basta: Windows avisa enseguida que el puntero de verdad está en otra parte.
+        p = w.POINT(x, y)
+        u.ClientToScreen(ventana(), ctypes.byref(p))
+        u.SetCursorPos(p.x, p.y)
+        time.sleep(0.08)
+
+    apuntar(700, 400)
+    antes = procesador()
+    rueda(700, 400, -60)
+    rueda(700, 400, 60)
+    time.sleep(0.5)
+    r["ms por paso de la rueda"] = (procesador() - antes) / 120
+    antes = procesador()
+    for i in range(60):
+        apuntar(700, cancion(i * 3 % 7)[1])
+    time.sleep(0.5)
+    r["ms por fila que cruza el puntero"] = (procesador() - antes) / 60
+    u.SetCursorPos(5, 5)
+    print("procesador: " + ", ".join(f"{v:.2f} {c}" for c, v in r.items()), flush=True)
+
+
 def medir(etiqueta, segundos=6):
     """Muestras de un segundo de la app y de todo lo que cuelga de ella."""
     segundos = 1 if A.rapido else segundos
@@ -415,9 +450,12 @@ def recorrido():
     tamano(980, 700)
     teclas()
     medir("ventana, recién usada")
+    antes, inicio = procesador(), time.time()
     asentar(45)
+    RESULTADOS["procesador"] = {"ms por segundo, quieta": (procesador() - antes) / (time.time() - inicio)}
     medir("1. ventana abierta, con música")
     foto("15-quieta")
+    esfuerzo()
     u.PostMessageW(ventana(), WM_CLOSE, 0, 0)
     esperar(lambda: not ventana(), motivo="que se cierre la ventana")
     time.sleep(2)

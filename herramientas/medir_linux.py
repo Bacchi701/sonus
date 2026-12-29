@@ -346,6 +346,29 @@ def asentar(segundos):
     time.sleep(1 if A.rapido else segundos)
 
 
+def procesador():
+    """Lo que ha trabajado la app, en milisegundos."""
+    hilos = Path(f"/proc/{APP.pid}/task").glob("*/schedstat")
+    return sum(int(h.read_text().split()[0]) for h in hilos) / 1e6
+
+
+def esfuerzo():
+    """Cuánto trabaja la app al usarla. `medir.py` hace lo mismo en Windows, para poder comparar."""
+    r = RESULTADOS["procesador"]
+    antes = procesador()
+    rueda(700, 400, -60)
+    rueda(700, 400, 60)
+    time.sleep(0.5)
+    r["ms por paso de la rueda"] = (procesador() - antes) / 120
+    antes = procesador()
+    for i in range(60):
+        raton(700, cancion(i * 3 % 7)[1])
+    time.sleep(0.5)
+    r["ms por fila que cruza el puntero"] = (procesador() - antes) / 60
+    raton(640, 20)
+    print("procesador: " + ", ".join(f"{v:.2f} {c}" for c, v in r.items()), flush=True)
+
+
 # ---- El recorrido ------------------------------------------------------------------------------
 
 
@@ -469,9 +492,12 @@ def recorrido():
     teclas()
     raton(640, 20)
     medir("ventana, recién usada")
+    antes, inicio = procesador(), time.time()
     asentar(45)
+    RESULTADOS["procesador"] = {"ms por segundo, quieta": (procesador() - antes) / (time.time() - inicio)}
     medir("1. ventana abierta, con música", app=15, total=75)
     foto("15-quieta")
+    esfuerzo()
     tecla("alt+F4")
     esperar(lambda: not ventana(), motivo="que se cierre la ventana")
     medir("bandeja, recién cerrada", 2)
@@ -944,10 +970,13 @@ def crecer_y_volver(reposo):
     if generaciones.exists():
         sudo("sh", "-c", f"echo 7 > {generaciones}")
         print(f"generaciones: {generaciones.read_text().strip()}", flush=True)
-    # Leer la memoria de un programa desde fuera se la trae a la RAM.
+    grupo = Path("/sys/fs/cgroup" + Path(f"/proc/{APP.pid}/cgroup").read_text().strip().removeprefix("0::"))
+    # Leer la memoria de un programa desde fuera se la trae a la RAM. Quien la lee entra un momento al grupo de la app:
+    # lo que se trae del disco se le cuenta al grupo de quien lo pidió, y el motor lo habría pedido él mismo.
     traer = (
         "import sys\n"
-        "for p in sys.argv[1:]:\n"
+        "open(sys.argv[1] + '/cgroup.procs', 'w').write('0')\n"
+        "for p in sys.argv[2:]:\n"
         "    m = open(f'/proc/{p}/mem', 'rb', 0)\n"
         "    for l in open(f'/proc/{p}/maps'):\n"
         "        if l.rstrip().endswith('/soloist'):\n"
@@ -956,15 +985,38 @@ def crecer_y_volver(reposo):
         "                try: m.seek(d); m.read(1)\n"
         "                except OSError: pass\n"
     )
-    fallo = sudo("python3", "-c", traer, *motores())
+    fallo = sudo("python3", "-c", traer, grupo, *motores())
     crecido = medir("motor real, crecido", 2)["motor"]
     comprobar(crecido > reposo + 10, f"el motor creció de {reposo} a {crecido} MB {fallo}")
     motor = lambda: sum(memoria(p)["pss"] for p in motores())
     inicio = time.time()
     while motor() > reposo + 6 and time.time() - inicio < 150:
         time.sleep(1)
+    # Lo que se use de nuevo hay que leerlo del disco. Aquí se ve cuánto se nota.
+    demoras = [volver_a_usar(grupo), volver_a_usar(grupo)]
+    print("tras recuperar: " + "; la segunda vez, ".join(demoras), flush=True)
     quedo, demora = medir("motor real, tras crecer con la ventana abierta", 2)["motor"], time.time() - inicio
     comprobar(quedo <= reposo + 6 and saluda() == "Sonus", f"lo recupera sin cerrar la ventana: {quedo} MB a los {demora:.0f} s")
+
+
+def volver_a_usar(grupo):
+    """Le pide algo al motor y a la app, y cuenta qué leyeron del disco y cuánto se detuvieron a esperarlo."""
+
+    def cuenta():
+        lecturas = re.search(r"^pgmajfault (\d+)", (grupo / "memory.stat").read_text(), re.M)[1]
+        espera = re.search(r"^some .*total=(\d+)", (grupo / "io.pressure").read_text(), re.M)[1]
+        return int(lecturas), int(espera) / 1000
+
+    lecturas, espera = cuenta()
+    pregunta = f"http://{CASA}:{puerto_del_motor()}/zc?action=getInfo"
+    respuesta = correr("curl", "-s", "-o", "/dev/null", "-m", 4, "-w", "%{time_total}", pregunta)
+    clic(244, 592)
+    clic(100, 592)
+    despues = cuenta()
+    return (
+        f"el motor contesta en {float(respuesta) * 1000:.1f} ms, y entre él y dos clics en la ventana leen del disco "
+        f"{despues[0] - lecturas} veces y lo esperan {despues[1] - espera:.1f} ms"
+    )
 
 
 def de_verdad():
