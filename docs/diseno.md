@@ -232,7 +232,7 @@ Lo que sobra es de dos clases:
 | El motor, con Sonus en su propio grupo de procesos | Antes | Después |
 |---|---:|---:|
 | El de Spotify, sin cuenta, recién encendido | 27,7 | 0,8 |
-| El mismo, después de hacerlo crecer | 37,7 | 0,6 |
+| El mismo, después de hacerlo crecer | 37,7 | 1,1 |
 | Uno simulado que usa la memoria como en ese equipo, al empezar la primera canción | 46 | 7 a 11 |
 | El simulado, al cambiar de canción | 33 | 7 a 15 |
 
