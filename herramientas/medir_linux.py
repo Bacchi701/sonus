@@ -620,7 +620,7 @@ def sin_bandeja():
 
 def con_chip():
     """Si el equipo cifra con un chip lento, la ventana se abre igual de rápido y las canciones llegan después. Eso pasa una
-    sola vez: hasta que se cierre la sesión, la llave la recuerda el sistema."""
+    sola vez: hasta que se apague el equipo, la llave la recuerda el sistema."""
     global ENTORNO
     antes, aparte = ENTORNO, CREDENCIALES.with_suffix(".aparte")
     datos = CORRIDA / "chip"
@@ -645,8 +645,8 @@ def con_chip():
         cerrar()
         guardado = (datos / "sesion.bin").read_bytes()
         comprobar(guardado.startswith(b"sonus-systemd-1\n"), "el permiso queda cifrado con el chip")
-        _, cargan = abrir_y_esperar("31-misma-sesion")
-        comprobar(cargan < DEMORA_DEL_CHIP - 1, f"mientras dura la sesión no se espera al chip: las canciones cargan en {cargan:.1f} s")
+        _, cargan = abrir_y_esperar("31-llave-recordada")
+        comprobar(cargan < DEMORA_DEL_CHIP - 1, f"al abrirla otra vez no se espera al chip: las canciones cargan en {cargan:.1f} s")
         cerrar()
         comprobar(olvidar_la_llave(), "la llave estaba en el llavero de la cuenta")
         se_ve, cargan = abrir_y_esperar("32-chip-lento")
@@ -664,7 +664,7 @@ def con_chip():
 
 
 def olvidar_la_llave():
-    """Lo que hace el sistema al cerrar la sesión. Dice si la llave estaba."""
+    """Lo que pasa al apagar el equipo. Dice si la llave estaba."""
     keyctl, cuenta, quitar, buscar = 250, -4, 9, 10
     nucleo = ctypes.CDLL(None).syscall
     cual = nucleo(keyctl, buscar, cuenta, b"user", b"sonus", 0)

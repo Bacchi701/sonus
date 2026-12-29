@@ -185,9 +185,9 @@ buscar equipos en la red, que en Android se llama «Dispositivos cercanos» y en
 en su lista.
 
 **El permiso.** Donde hay un chip TPM, systemd lo usa, y contestar puede tomarle varios segundos. Por eso solo se le pide una
-llave, con la que la app cifra el permiso cada vez que Spotify lo renueva, y solo la primera vez que se abre después de entrar
-al equipo. Entre una apertura y otra queda en el llavero que el núcleo le guarda a cada cuenta, que se borra al cerrar la
-sesión: no se la muestra a nadie nuevo, porque a cualquier programa de la misma cuenta systemd también se la entregaría. Se lee
+llave, con la que la app cifra el permiso cada vez que Spotify lo renueva, y solo la primera vez que se abre desde que se
+enciende el equipo. Entre una apertura y otra queda en el llavero que el núcleo le guarda a cada cuenta, que se pierde al
+apagar: no se la muestra a nadie nuevo, porque a cualquier programa de la misma cuenta systemd también se la entregaría. Se lee
 cuando hace falta la primera lista, con la ventana ya abierta.
 
 **La memoria** es la columna Memoria del Monitor del sistema de Plasma, que los demás monitores llaman PSS: cada parte que

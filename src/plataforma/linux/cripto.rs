@@ -117,7 +117,7 @@ impl Llave {
 }
 
 /// Recuerda la llave para no volver a preguntarle a systemd. Mientras la app está abierta la tiene ella, y después queda en
-/// el llavero de la cuenta hasta que se cierre la sesión. Eso no se la muestra a nadie más: a cualquier programa de la misma
+/// el llavero de la cuenta hasta que se apague el equipo. Eso no se la muestra a nadie más: a cualquier programa de la misma
 /// cuenta systemd también se la entregaría.
 struct Cofre {
     servicio: PathBuf,
@@ -262,7 +262,7 @@ mod pruebas {
     struct Falso {
         ruta: PathBuf,
         pedidos: Arc<Mutex<Vec<String>>>,
-        sesion: Llavero,
+        llavero: Llavero,
     }
 
     impl Falso {
@@ -277,7 +277,7 @@ mod pruebas {
                     anotados.lock().unwrap().push(Self::contestar(conexion.unwrap(), como));
                 }
             });
-            Self { ruta, pedidos, sesion: Llavero::de_prueba() }
+            Self { ruta, pedidos, llavero: Llavero::de_prueba() }
         }
 
         fn contestar(mut c: UnixStream, como: Como) -> String {
@@ -318,12 +318,12 @@ mod pruebas {
 
         /// Lo que hace la app al abrirse: no se acuerda de nada.
         fn cofre(&self) -> Cofre {
-            Cofre::nuevo(self.ruta.to_str().unwrap(), self.sesion)
+            Cofre::nuevo(self.ruta.to_str().unwrap(), self.llavero)
         }
 
-        /// La persona cierra su sesión y entra de nuevo.
-        fn otra_sesion(&mut self) {
-            self.sesion = Llavero::de_prueba();
+        /// La persona apaga el equipo y lo enciende de nuevo.
+        fn reiniciar(&mut self) {
+            self.llavero = Llavero::de_prueba();
         }
 
         fn pedidos(&self) -> Vec<String> {
@@ -369,9 +369,9 @@ mod pruebas {
         let despues = s.cofre();
         assert_eq!(despues.desproteger(&otro).unwrap(), SECRETO);
         let tercero = despues.proteger(b"el de una hora mas tarde");
-        assert_eq!(s.pedidos(), [""; 0], "la recuerda el sistema mientras no se cierre la sesión");
+        assert_eq!(s.pedidos(), [""; 0], "la recuerda el sistema mientras el equipo siga encendido");
 
-        s.otra_sesion();
+        s.reiniciar();
         let otro_dia = s.cofre();
         assert_eq!(otro_dia.desproteger(&tercero).unwrap(), b"el de una hora mas tarde");
         let cuarto = otro_dia.proteger(SECRETO);
@@ -386,7 +386,7 @@ mod pruebas {
         let s = Falso::nuevo("ajena", Como::Bien);
         let guardado = s.cofre().proteger(SECRETO);
         s.pedidos();
-        s.sesion.guardar(NOMBRE, &[7; 32]);
+        s.llavero.guardar(NOMBRE, &[7; 32]);
         assert_eq!(s.cofre().desproteger(&guardado).unwrap(), SECRETO);
         assert_eq!(s.pedidos(), ["Decrypt"]);
     }
@@ -396,9 +396,9 @@ mod pruebas {
         let s = Falso::nuevo("olvidada", Como::Bien);
         let cofre = s.cofre();
         cofre.proteger(SECRETO);
-        assert!(s.sesion.leer::<32>(NOMBRE).is_some());
+        assert!(s.llavero.leer::<32>(NOMBRE).is_some());
         cofre.olvidar();
-        assert_eq!(s.sesion.leer::<32>(NOMBRE), None);
+        assert_eq!(s.llavero.leer::<32>(NOMBRE), None);
         s.pedidos();
         cofre.proteger(SECRETO);
         assert_eq!(s.pedidos(), ["Encrypt", "Decrypt"], "para la cuenta que entre después hace otra");

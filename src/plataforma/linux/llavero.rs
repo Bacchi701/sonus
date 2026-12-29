@@ -1,5 +1,5 @@
 //! El llavero que el núcleo le guarda a cada cuenta. Lo comparten los programas de esa cuenta, vive en la memoria del núcleo,
-//! que no va a dar al intercambio, y se borra cuando la persona cierra su sesión.
+//! que no va a dar al intercambio, y se pierde al apagar el equipo. Cerrar la sesión no lo borra.
 
 use std::ffi::{CString, c_long};
 
