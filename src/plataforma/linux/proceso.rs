@@ -376,7 +376,13 @@ mod pruebas {
         let mut p = lanzar(Orden { con_salida: true, ..o }).unwrap();
         let mut listo = [0; 6];
         p.salida.as_mut().unwrap().read_exact(&mut listo).unwrap();
-        let todos = trabajo.procesos();
+        // El separado alcanza a ser otros dos programas, y mientras cambia de uno a otro no se lo ve.
+        let limite = Instant::now() + Duration::from_secs(10);
+        let mut todos = trabajo.procesos();
+        while todos.len() < 2 && Instant::now() < limite {
+            thread::sleep(Duration::from_millis(5));
+            todos = trabajo.procesos();
+        }
         assert_eq!((todos.len(), todos[0]), (2, p.hijo.id));
         let otro = Trabajo::nuevo().unwrap();
         assert!(otro.procesos().is_empty(), "los de otro grupo no se mezclan");
