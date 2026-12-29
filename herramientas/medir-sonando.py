@@ -121,7 +121,7 @@ def en_la_ram(medidas):
 
 def mirar(procesos, segundos):
     """Una medida por segundo. Muestra la más alta de cada tramo, y devuelve todos los totales."""
-    print(f"\nCambia de canción cada medio minuto. Tarda {segundos} segundos en decir algo más.")
+    print(f"\nCambia de canción cada medio minuto. Termina solo, en {segundos} segundos.")
     print("  s  total   motor: datos programa  avisos  Sonus  aparte")
     totales, suena, inicio = [], cancion(), time.time()
     for tramo in range(CADA, segundos + 1, CADA):
@@ -153,9 +153,9 @@ def main():
     totales = mirar(procesos, segundos)
     parte = lambda p: totales[int(p * (len(totales) - 1))]
     print(f"\nEntre {totales[0]:.0f} y {totales[-1]:.0f} MB. La mitad del tiempo, {parte(0.5):.0f} o menos; el 90 %, {parte(0.9):.0f} o menos.")
-    for nombre, (uso, buscó) in trabajo(procesos).items():
-        uso, buscó = uso - antes[nombre][0], buscó - antes[nombre][1]
-        print(f"  {nombre}: {uso / segundos * 100:.1f} % de un procesador, y {buscó} veces fue a buscar algo")
+    for nombre, (uso, veces) in trabajo(procesos).items():
+        uso, veces = uso - antes[nombre][0], veces - antes[nombre][1]
+        print(f"  {nombre}: {uso / segundos * 100:.1f} % de un procesador, y {veces} veces buscó algo que no estaba en la RAM")
     print("Datos del motor, estén en la RAM o aparte:")
     for tipo, lista in sorted(tipos(procesos["soloist"]).items(), key=lambda z: -sum(z[1])):
         if sum(lista) >= 0.1:
