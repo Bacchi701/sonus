@@ -91,6 +91,7 @@ def j_pista(id_, con_album=True):
 def j_lista(id_):
     p = C.listas[id_]
     de_spotify = {"owner": {"display_name": "Spotify", "id": "spotify", "type": "user"}, "items": None} if p["n"] < 0 else {}
+    de_radio = p["n"] % 5 == 0
     return {
         "collaborative": p["n"] == 13,
         "description": "",
@@ -99,7 +100,11 @@ def j_lista(id_):
         "id": id_,
         "images": [{"url": f"https://i.scdn.co/image/lis{id_}-300", "height": None, "width": None}] if p["pistas"] else [],
         "name": p["name"],
-        "owner": {"display_name": "Bruno" if p["n"] % 5 else "Radio Volantín", "id": "bruno", "type": "user"},
+        "owner": {
+            "display_name": "Radio Volantín" if de_radio else "Bruno",
+            "id": "volantin" if de_radio else "bruno",
+            "type": "user",
+        },
         "public": False,
         "snapshot_id": "AAAA",
         "items": {"href": "", "total": len(p["pistas"])},
@@ -197,6 +202,7 @@ class Motor:
             self.lista, self.indice, self.contexto, self.cola = [], 0, "", []
             self.sonando, self.posicion, self.desde = False, 0, ahora()
             self.aleatorio, self.repetir = False, "off"
+            self.sola = False
         self.volumen, self.activo, self.molestias = 40, False, []
         self.avance = 0
 
@@ -354,9 +360,9 @@ class Motor:
 
     # -- Órdenes --
 
-    def abrir(self, contexto, lista, indice, posicion):
+    def abrir(self, contexto, lista, indice, posicion, sola=False):
         with CANDADO:
-            self.celular, self.contexto = False, contexto
+            self.celular, self.contexto, self.sola = False, contexto, sola
             self.lista, self.indice = lista, indice
             self.ubicar(True)
             self.decir(type="context_changed", context=self.j_contexto())
@@ -398,6 +404,11 @@ class Motor:
         elif self.aleatorio and paso > 0 and not self.cola:
             paso = random.randrange(1, max(2, len(self.lista)))
         siguiente = self.indice + paso
+        if self.sola and siguiente >= len(self.lista):
+            if not solo:
+                # Mientras no termina, Spotify todavía no elige lo que sigue y no hay a dónde ir.
+                return
+            self.lista += self.parecidas()
         if siguiente >= len(self.lista) and self.repetir == "off" and not self.aleatorio:
             self.sonar(False, 0)
             self.indice = 0
@@ -405,6 +416,12 @@ class Motor:
             return
         self.indice = siguiente % max(1, len(self.lista))
         self.empezar()
+
+    def parecidas(self):
+        """Lo que Spotify llama Autoplay: cuando termina una canción pedida sola, sigue con otras de su artista."""
+        ultima = C.pistas[self.actual().split(":")[-1]]
+        suyas = [p["uri"] for p in C.pistas.values() if p["artistas"][0] == ultima["artistas"][0] and p["disponible"]]
+        return [u for u in suyas if u not in self.lista][:5]
 
     def vigilar(self):
         while True:
@@ -433,7 +450,7 @@ class Motor:
         if nombre == "play" and "uri" in m:
             pistas = pistas_de(m["uri"])
             es_lista = m["uri"].split(":")[1] != "track"
-            return self.abrir(m["uri"] if es_lista else "", pistas, 0, 0)
+            return self.abrir(m["uri"] if es_lista else "", pistas, 0, 0, sola=not es_lista)
         if nombre == "add_to_queue":
             self.cola.append(m["uri"])
             return self.decir(type="queue_changed", previous=[], upcoming=[])
@@ -498,6 +515,13 @@ class Pruebas:
     pedidos = []
     falla = None  # (estado, veces, reintentar)
     demora = 0.03
+    # Lo que la persona aceptó al entrar. Con «viejos» se hace como si hubiera entrado antes de que se pidieran más.
+    permisos = ""
+
+
+def puede_cambiar(id_):
+    p = C.listas[id_]
+    return p["n"] == 13 or p["n"] > 0 and p["n"] % 5 != 0
 
 
 def api(metodo, ruta, q, cuerpo):
@@ -557,6 +581,25 @@ def api(metodo, ruta, q, cuerpo):
                 indice = lista.index(desde["uri"])
             threading.Timer(M.demora, M.abrir, (contexto, lista, indice, pedido.get("position_ms", 0))).start()
             return 204, None
+        case ("POST", "me", "playlists") | ("POST" | "DELETE", "playlists", _, "items") if (
+            "playlist-modify-private" not in Pruebas.permisos
+        ):
+            return 403, {"error": {"status": 403, "message": "Insufficient client scope"}}
+        case ("POST", "me", "playlists"):
+            pedido = json.loads(cuerpo)
+            id_ = id_de(f"lista nueva {len(C.listas)}")
+            nueva = {"id": id_, "name": pedido["name"], "uri": uri("playlist", id_), "pistas": [], "n": 1}
+            C.listas = {id_: nueva} | C.listas
+            return 201, j_lista(id_) | {"public": pedido.get("public", True)}
+        case ("POST" | "DELETE", "playlists", id_, "items") if not puede_cambiar(id_):
+            return 403, {"error": {"status": 403, "message": "You cannot modify a playlist you don't own."}}
+        case ("POST", "playlists", id_, "items"):
+            C.listas[id_]["pistas"] += [u.split(":")[-1] for u in json.loads(cuerpo)["uris"]]
+            return 201, {"snapshot_id": "AAAB"}
+        case ("DELETE", "playlists", id_, "items"):
+            fuera = {i["uri"].split(":")[-1] for i in json.loads(cuerpo)["items"]}
+            C.listas[id_]["pistas"] = [i for i in C.listas[id_]["pistas"] if i not in fuera]
+            return 200, {"snapshot_id": "AAAC"}
         case ("GET", "playlists", id_, "items") if C.listas.get(id_, {"n": 0})["n"] < 0:
             return 404, {"error": {"status": 404, "message": "Resource not found"}}
         case ("GET", "playlists", id_, "items"):
@@ -586,6 +629,12 @@ def control(ruta, q):
             Pruebas.pedidos = []
         case ["falla"]:
             Pruebas.falla = [int(q["estado"]), int(q.get("veces", 1)), q.get("reintentar")]
+        case ["permisos"]:
+            Pruebas.permisos = q["son"]
+        case ["listas"]:
+            return [{"nombre": p["name"], "canciones": [C.pistas[i] for i in p["pistas"]]} for p in C.listas.values()]
+        case ["gustan"]:
+            return [C.pistas[i]["uri"] for i in C.gustan]
         case ["demora"]:
             Pruebas.demora = float(q["s"])
         case ["emparejar"]:
@@ -672,6 +721,7 @@ class Servidor(BaseHTTPRequestHandler):
     def cuentas(self, ruta, q, cuerpo):
         if ruta == "/authorize":
             # Hace de navegador: la persona acepta y vuelve a la app.
+            Pruebas.permisos = q.get("scope", "")
             vuelta = f"{q['redirect_uri']}?code=codigo-de-prueba&state={q['state']}"
             threading.Timer(0.4, lambda: urlopen(vuelta, timeout=5).read()).start()
             return self.responder(200, b"<p>ok</p>", "text/html")

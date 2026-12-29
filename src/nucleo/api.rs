@@ -36,6 +36,31 @@ impl Grupo {
     }
 }
 
+/// Un cambio en una playlist, con lo que hace falta para contarlo y para mandarlo otra vez.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Cambio {
+    pub que: EnLista,
+    pub pista: Uri,
+    pub titulo: String,
+    /// Ya se le pidió a la persona el permiso que faltaba.
+    pub con_permiso: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EnLista {
+    /// Crear una playlist con el nombre de la canción, para ponerla ahí.
+    Crear,
+    Agregar {
+        lista: Uri,
+        nombre: String,
+        recien_creada: bool,
+    },
+    Quitar {
+        lista: Uri,
+        nombre: String,
+    },
+}
+
 /// Para qué se hizo una petición. `vuelta` identifica la pantalla que la pidió: si al llegar la
 /// respuesta ya se está en otra, se descarta.
 #[derive(Debug, Clone, PartialEq)]
@@ -69,6 +94,12 @@ pub enum Asunto {
     },
     Guardada(Uri),
     Guardar(Uri, bool),
+    /// Si están en «Canciones que te gustan» las que se ven.
+    Guardadas(Vec<Uri>),
+    Usuario {
+        cuenta: u32,
+    },
+    Cambio(Box<Cambio>),
     Dispositivos,
     Reproducir,
 }
@@ -82,6 +113,8 @@ pub enum Datos {
     Cola(Vec<Pista>),
     Dispositivos(Vec<Dispositivo>),
     Guardada(bool),
+    Guardadas(Vec<bool>),
+    Usuario(String),
     Hecho,
 }
 
@@ -98,6 +131,11 @@ pub enum FallaApi {
 }
 
 impl FallaApi {
+    /// La persona dio permiso cuando Sonus todavía no pedía lo que ahora hace falta.
+    pub fn falta_autorizar(&self) -> bool {
+        matches!(self, Self::Rechazada(403, motivo) if motivo.to_lowercase().contains("scope"))
+    }
+
     pub fn mensaje(&self) -> String {
         match self {
             Self::SinInternet => "Sin conexión con Spotify. Revisa tu internet.".into(),
@@ -149,8 +187,11 @@ fn leer(asunto: &Asunto, cuerpo: &[u8]) -> Resultado<Datos> {
         Asunto::Cola { .. } => Datos::Cola(modelo::cola(cuerpo)?),
         Asunto::Dispositivos => Datos::Dispositivos(modelo::dispositivos(cuerpo)?),
         Asunto::Guardada(_) => Datos::Guardada(modelo::guardadas(cuerpo)?.first() == Some(&true)),
+        Asunto::Guardadas(_) => Datos::Guardadas(modelo::guardadas(cuerpo)?),
+        Asunto::Usuario { .. } => Datos::Usuario(modelo::usuario(cuerpo)?),
+        Asunto::Cambio(c) if c.que == EnLista::Crear => Datos::Ficha(Box::new(modelo::una_ficha(cuerpo)?)),
         // Estas responden vacío, o con un cuerpo que no importa.
-        Asunto::Guardar(..) | Asunto::Reproducir => Datos::Hecho,
+        Asunto::Guardar(..) | Asunto::Cambio(_) | Asunto::Reproducir => Datos::Hecho,
     })
 }
 
@@ -168,7 +209,12 @@ mod pruebas {
         assert_eq!(interpretar(&Asunto::Reproducir, 204, b"", None), Ok(Datos::Hecho));
         let e =
             interpretar(&a, 403, br#"{"error":{"status":403,"message":"Insufficient client scope"}}"#, None);
-        assert_eq!(e.unwrap_err().mensaje(), "Spotify respondió con un error 403: Insufficient client scope");
+        let e = e.unwrap_err();
+        assert!(e.falta_autorizar());
+        assert_eq!(e.mensaje(), "Spotify respondió con un error 403: Insufficient client scope");
+        // Que la playlist sea de otra persona no se arregla con otro permiso.
+        assert!(!FallaApi::Rechazada(403, "You cannot modify this playlist".into()).falta_autorizar());
+        assert!(!FallaApi::Rechazada(400, "Invalid scope".into()).falta_autorizar());
         assert_eq!(FallaApi::Espera(45).mensaje(), "Spotify pide esperar 45 segundos.");
         assert_eq!(FallaApi::Espera(600).mensaje(), "Spotify pide esperar 10 minutos.");
         assert_eq!(

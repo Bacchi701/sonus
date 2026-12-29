@@ -12,6 +12,8 @@ pub struct ListaPistas {
     /// Ordenadas por uso: la última es la más reciente.
     paginas: Vec<(u32, Box<[Pista]>)>,
     en_camino: Vec<u32>,
+    /// Páginas que ya cambiaron en Spotify. Se siguen mostrando hasta que llega la nueva.
+    vencidas: Vec<u32>,
 }
 
 impl ListaPistas {
@@ -32,10 +34,13 @@ impl ListaPistas {
         let desde = desde.min(ultima);
         let mut salida = Vec::new();
         for pagina in desde as u32 / POR_PAGINA_PISTAS..=ultima as u32 / POR_PAGINA_PISTAS {
-            if let Some(i) = self.paginas.iter().position(|(p, _)| *p == pagina) {
+            let guardada = self.paginas.iter().position(|(p, _)| *p == pagina);
+            if let Some(i) = guardada {
                 let usada = self.paginas.remove(i);
                 self.paginas.push(usada);
-            } else if !self.en_camino.contains(&pagina) {
+            }
+            let sirve = guardada.is_some() && !self.vencidas.contains(&pagina);
+            if !sirve && !self.en_camino.contains(&pagina) {
                 self.en_camino.push(pagina);
                 salida.push(pagina * POR_PAGINA_PISTAS);
             }
@@ -46,6 +51,7 @@ impl ListaPistas {
     pub fn recibir(&mut self, desde: u32, recibida: Pagina<Pista>) {
         let pagina = desde / POR_PAGINA_PISTAS;
         self.en_camino.retain(|p| *p != pagina);
+        self.vencidas.retain(|p| *p != pagina);
         self.paginas.retain(|(p, _)| *p != pagina);
         self.total = Some(recibida.total as usize);
         self.paginas.push((pagina, recibida.elementos.into()));
@@ -56,6 +62,13 @@ impl ListaPistas {
 
     pub fn fallo(&mut self, desde: u32) {
         self.en_camino.retain(|p| *p != desde / POR_PAGINA_PISTAS);
+    }
+
+    /// La lista cambió: hay que volver a pedir cada página cuando esté a la vista.
+    pub fn vencer(&mut self) {
+        self.vencidas = self.paginas.iter().map(|(p, _)| *p).collect();
+        // Lo que venía en camino puede ser de antes del cambio.
+        self.en_camino.clear();
     }
 
     /// Direcciones de las canciones que se pueden reproducir desde `i`, hasta el primer hueco sin
@@ -115,6 +128,7 @@ pub mod pruebas {
             album: "Un disco".into(),
             album_id: None,
             artista_id: None,
+            autores: Box::default(),
             duracion_ms: 200_000,
             explicita: false,
             disponible: n % 10 != 3,
@@ -124,6 +138,23 @@ pub mod pruebas {
 
     pub fn pagina(desde: usize, total: usize) -> Pagina<Pista> {
         Pagina::de((desde..total.min(desde + 50)).map(pista).collect(), total as u32)
+    }
+
+    #[test]
+    fn al_vencer_se_pide_de_nuevo_sin_vaciar_la_pantalla() {
+        let mut l = ListaPistas::default();
+        assert_eq!(l.faltan(0, 20), [0]);
+        l.recibir(0, pagina(0, 120));
+        assert_eq!(l.faltan(0, 80), [50]);
+        l.vencer();
+        assert!(l.pista(0).is_some() && l.total == Some(120));
+        assert_eq!(l.faltan(0, 80), [0, 50]);
+        assert_eq!(l.faltan(0, 80), [0; 0], "una sola vez");
+        l.recibir(0, pagina(0, 119));
+        assert_eq!((l.total, l.faltan(0, 20).len()), (Some(119), 0));
+        // Si quedó más corta que lo que se estaba mirando, no se pide lo que ya no existe.
+        l.recibir(0, pagina(0, 0));
+        assert_eq!(l.faltan(0, 80), [0; 0]);
     }
 
     #[test]
@@ -180,6 +211,8 @@ pub mod pruebas {
             detalle: "2020".into(),
             imagenes: Default::default(),
             total: 10,
+            dueno: Box::default(),
+            compartida: false,
         };
         let mut l = ListaFichas::default();
         assert_eq!(l.falta(5), Some(0));

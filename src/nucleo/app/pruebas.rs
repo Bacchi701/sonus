@@ -30,6 +30,8 @@ impl Banco {
     fn listo() -> Self {
         let ajustes = Ajustes {
             id_cliente: ID.into(),
+            usuario: "violeta".into(),
+            cambia_listas: true,
             motor_fecha: EPOCA / 1000 - 86_400,
             emparejado: true,
             ..Default::default()
@@ -173,6 +175,8 @@ fn ficha(n: usize, nombre: &str) -> Ficha {
         detalle: "De Violeta".into(),
         imagenes: Imagenes::default(),
         total: 3,
+        dueno: "violeta".into(),
+        compartida: false,
     }
 }
 
@@ -678,6 +682,388 @@ fn el_menu_actua_sobre_la_fila_elegida() {
     assert!(b.otros.is_empty(), "donde no hay nada que hacer no aparece menú");
 }
 
+// ---- Canciones parecidas ---------------------------------------------------------------------
+
+/// Con el buscador abierto y diez canciones halladas.
+fn buscando() -> Banco {
+    let mut b = Banco::listo();
+    b.llenar();
+    b.api.clear();
+    b.hacer(|a, r| a.escribio(Cual::Buscador, "violeta", r));
+    b.avanzar(400);
+    let hallados = Resultados { pistas: Pagina::de((0..10).map(pista).collect(), 40), ..Default::default() };
+    b.responder(|a| matches!(a, Asunto::Busqueda { .. }), Ok(Datos::Resultados(Box::new(hallados))));
+    b
+}
+
+fn en_menu(b: &mut Banco, accion: Accion) -> Vec<Opcion> {
+    b.otros.clear();
+    b.hacer(|a, _| a.menu(Some(accion)));
+    let Some(Efecto::Menu(opciones)) = b.otros.pop() else { panic!("no hubo menú") };
+    opciones
+}
+
+fn rotulos(opciones: &[Opcion]) -> Vec<&str> {
+    let rotulo = |o| match o {
+        &Opcion::Comando { ref texto, .. } | &Opcion::Submenu { ref texto, .. } => texto.as_str(),
+        Opcion::Separador => "-",
+    };
+    opciones.iter().map(rotulo).collect()
+}
+
+fn submenu<'a>(opciones: &'a [Opcion], cual: &str) -> &'a [Opcion] {
+    let hallado = opciones.iter().find_map(|o| match o {
+        Opcion::Submenu { texto, opciones, activa: true } if texto == cual => Some(&opciones[..]),
+        _ => None,
+    });
+    hallado.unwrap_or_else(|| panic!("no está «{cual}»: {opciones:?}"))
+}
+
+#[test]
+fn una_cancion_buscada_suena_sola_para_que_siga_spotify() {
+    let mut b = buscando();
+    // En la fila 0 está el nombre del grupo.
+    b.hacer(|a, r| a.accionar(Accion::ReproducirFila(2), r));
+    assert_eq!(b.ordenes(), [Orden::Activar]);
+    b.suceso(Suceso::Dispositivo { activo: true });
+    assert!(b.ordenes().contains(&Orden::Abrir(uri(1))));
+    assert_eq!(b.reproducciones(), [""; 0], "por la Web API no seguiría con nada");
+    b.suena(&uri(1), "", 0);
+    assert!(!b.app.esperando());
+    assert!(b.ordenes().iter().all(|o| !matches!(o, Orden::Encolar(_))), "ni los demás resultados");
+    // La que elige Spotify se muestra como cualquier otra.
+    b.suena(&uri(77), "", 0);
+    assert_eq!(b.app.a_la_vista().uri, uri(77));
+}
+
+#[test]
+fn siguiente_en_una_cancion_sola_va_al_final() {
+    let mut b = buscando();
+    b.app.rep.activo = true;
+    b.hacer(|a, r| a.accionar(Accion::ReproducirFila(2), r));
+    b.suena(&uri(1), "", 0);
+    b.motor.clear();
+    b.hacer(|a, r| a.comando(Comando::Siguiente, r));
+    assert_eq!(b.ordenes(), [Orden::Ir(199_000)]);
+    // Insistir mientras termina no hace nada más.
+    b.hacer(|a, r| a.comando(Comando::Siguiente, r));
+    assert_eq!(b.ordenes(), []);
+    // La que eligió Spotify ya tiene otras detrás.
+    b.suena(&uri(77), "", 0);
+    b.motor.clear();
+    b.hacer(|a, r| a.comando(Comando::Siguiente, r));
+    assert_eq!(b.ordenes(), [Orden::Siguiente]);
+    // En pausa, además hay que ponerla en marcha.
+    b.hacer(|a, r| a.accionar(Accion::ReproducirFila(2), r));
+    b.suena(&uri(1), "", 0);
+    b.marcha(Marcha::Pausada);
+    b.motor.clear();
+    b.hacer(|a, r| a.comando(Comando::Siguiente, r));
+    assert_eq!(b.ordenes(), [Orden::Ir(199_000), Orden::Seguir]);
+    // Desde una lista, Siguiente es la siguiente.
+    b.hacer(|a, r| a.reproducir_ficha(&ficha(1, "Antología"), r));
+    b.dispositivo();
+    b.suena(&uri(1), &ficha(1, "").uri.to_string(), 0);
+    b.avanzar(3_000);
+    b.suena(&uri(1), &ficha(1, "").uri.to_string(), 3_000);
+    b.motor.clear();
+    b.hacer(|a, r| a.comando(Comando::Siguiente, r));
+    assert_eq!(b.ordenes(), [Orden::Siguiente]);
+}
+
+#[test]
+fn descubrir_parecidas_deja_la_cancion_sola() {
+    let mut b = Banco::listo();
+    b.llenar();
+    b.suena(&uri(7), LISTA, 60_000);
+    b.app.rep.opciones.repetir = Repetir::Pista;
+    b.motor.clear();
+    en_menu(&mut b, Accion::Fila(3));
+    b.hacer(|a, r| a.comando(Comando::Descubrir, r));
+    assert_eq!(b.ordenes(), [Orden::Abrir(uri(2))]);
+    assert_eq!(b.app.a_la_vista().nombre, "Canción 2");
+    b.suena(&uri(2), "", 0);
+    assert_eq!(b.ordenes(), [Orden::Repetir(Repetir::No)], "repetida no terminaría nunca");
+
+    // La que ya suena no vuelve a empezar.
+    b.avanzar(30_000);
+    b.app.rep.opciones.repetir = Repetir::No;
+    b.motor.clear();
+    let opciones = en_menu(&mut b, Accion::VerAlbum);
+    assert!(rotulos(&opciones).contains(&"Descubrir parecidas"));
+    b.hacer(|a, r| a.comando(Comando::Descubrir, r));
+    assert_eq!(b.ordenes(), [Orden::Abrir(uri(2))]);
+    b.suena(&uri(2), "", 0);
+    let [Orden::Ir(ms)] = b.ordenes()[..] else { panic!() };
+    assert!(ms.abs_diff(30_000) < 1_500, "{ms}");
+
+    // Una que Spotify no tiene se dice de inmediato.
+    en_menu(&mut b, Accion::Fila(4));
+    b.hacer(|a, r| a.comando(Comando::Descubrir, r));
+    assert!(b.ordenes().is_empty() && b.app.anuncio.is_some());
+}
+
+#[test]
+fn repetir_la_lista_no_deja_atrapada_a_la_cancion_buscada() {
+    for (antes, manda) in [(Repetir::Lista, true), (Repetir::Pista, false), (Repetir::No, false)] {
+        let mut b = buscando();
+        b.app.rep.activo = true;
+        b.app.rep.opciones.repetir = antes;
+        b.hacer(|a, r| a.accionar(Accion::ReproducirFila(2), r));
+        b.suena(&uri(1), "", 0);
+        assert_eq!(b.ordenes().contains(&Orden::Repetir(Repetir::No)), manda, "{antes:?}");
+    }
+}
+
+// ---- Menú de una canción ---------------------------------------------------------------------
+
+/// Con una playlist propia abierta, otra más en la biblioteca y una ajena.
+fn en_una_propia() -> Banco {
+    let mut b = Banco::listo();
+    let ajena = Ficha { dueno: "spotify".into(), ..ficha(9, "Éxitos") };
+    let fichas = vec![ficha(1, "Antología"), ajena, ficha(2, "Asado & más")];
+    b.responder(|a| matches!(a, Asunto::Estante { .. }), Ok(Datos::Fichas(Pagina::de(fichas, 3))));
+    b.hacer(|a, r| a.abrir_ficha(&ficha(1, "Antología"), r));
+    b.api.retain(|(a, _)| matches!(a, Asunto::Pistas { .. }));
+    b.api.remove(0);
+    b.llenar();
+    b.api.clear();
+    b.otros.clear();
+    b
+}
+
+#[test]
+fn el_menu_completo_de_una_cancion() {
+    let mut b = en_una_propia();
+    let opciones = en_menu(&mut b, Accion::Fila(3));
+    assert_eq!(
+        rotulos(&opciones),
+        [
+            "Reproducir",
+            "Descubrir parecidas",
+            "Agregar a la cola",
+            "-",
+            "Guardar en Canciones que te gustan",
+            "Agregar a una playlist",
+            "Quitar de esta playlist",
+            "-",
+            "Abrir en Spotify",
+            "Copiar enlace"
+        ]
+    );
+    let listas = submenu(&opciones, "Agregar a una playlist");
+    assert_eq!(rotulos(listas), ["Nueva playlist", "-", "Antología", "Asado & más"], "la ajena no se ofrece");
+    // Fuera de una playlist propia no hay de dónde quitarla.
+    b.hacer(|a, r| a.abrir(Destino::MeGusta, None, r));
+    b.llenar();
+    let opciones = en_menu(&mut b, Accion::Fila(3));
+    assert!(!rotulos(&opciones).contains(&"Quitar de esta playlist"));
+    // Una playlist entera no tiene nada de esto.
+    let opciones = en_menu(&mut b, Accion::FilaBiblioteca(1));
+    assert_eq!(rotulos(&opciones), ["Reproducir", "Abrir", "-", "Abrir en Spotify", "Copiar enlace"]);
+}
+
+#[test]
+fn se_puede_ir_a_cualquiera_de_sus_artistas() {
+    use crate::nucleo::modelo::Autor;
+    use crate::nucleo::uri::Id;
+    let id = |n: usize| Id::leer(&format!("{n:022}")).unwrap();
+    let mut b = Banco::listo();
+    let mut varias = pagina(0, 2);
+    let p = &mut varias.elementos[0];
+    p.artistas = "Tyler, The Creator, Otra".into();
+    p.artista_id = Some(id(1));
+    p.autores = [(1, "Tyler, The Creator"), (2, "Otra")]
+        .map(|(n, nombre)| Autor { id: id(n), nombre: nombre.into() })
+        .into();
+    varias.elementos[1].artista_id = Some(id(3));
+    b.responder(|a| matches!(a, Asunto::Pistas { .. }), Ok(Datos::Pistas(varias)));
+    let opciones = en_menu(&mut b, Accion::Fila(1));
+    assert_eq!(rotulos(submenu(&opciones, "Ir al artista")), ["Tyler, The Creator", "Otra"]);
+    // Con uno solo no hace falta elegir.
+    let artista = |n| Uri::nueva(crate::nucleo::uri::Clase::Artista, id(n));
+    let opciones = en_menu(&mut b, Accion::Fila(2));
+    let directa =
+        |o: &Opcion| matches!(o, Opcion::Comando { comando: Comando::IrArtista(u), .. } if *u == artista(3));
+    assert!(opciones.iter().any(directa));
+    en_menu(&mut b, Accion::Fila(1));
+    // También mientras empieza a sonar.
+    b.hacer(|a, r| a.accionar(Accion::ReproducirFila(1), r));
+    let opciones = en_menu(&mut b, Accion::VerArtista);
+    assert_eq!(rotulos(submenu(&opciones, "Ir al artista")), ["Tyler, The Creator", "Otra"]);
+    b.hacer(|a, r| a.comando(Comando::IrArtista(artista(2)), r));
+    assert_eq!(b.app.panel.destino, Destino::Ficha(artista(2)));
+}
+
+#[test]
+fn el_menu_sabe_si_la_cancion_esta_guardada() {
+    let mut b = buscando();
+    let dice = |b: &mut Banco, fila| {
+        let opciones = en_menu(b, Accion::Fila(fila));
+        rotulos(&opciones).iter().find(|t| t.contains("que te gustan")).unwrap().to_string()
+    };
+    let i = b.api.iter().position(|(a, _)| matches!(a, Asunto::Guardadas(_))).expect("pregunta sola");
+    let Asunto::Guardadas(uris) = &b.api[i].0 else { panic!() };
+    assert_eq!(uris.len(), 6, "las que se ven del grupo");
+    let valores = (0..6).map(|n| n == 1).collect();
+    b.responder(|a| matches!(a, Asunto::Guardadas(_)), Ok(Datos::Guardadas(valores)));
+    assert_eq!(dice(&mut b, 1), "Guardar en Canciones que te gustan");
+    assert_eq!(dice(&mut b, 2), "Quitar de Canciones que te gustan");
+    b.hacer(|a, r| a.comando(Comando::Guardar(false), r));
+    assert_eq!(dice(&mut b, 2), "Guardar en Canciones que te gustan");
+    b.responder(|a| matches!(a, Asunto::Guardar(..)), Err(FallaApi::SinInternet));
+    assert_eq!(dice(&mut b, 2), "Quitar de Canciones que te gustan", "no se pudo");
+    // No se pregunta de nuevo por lo que ya se sabe.
+    b.api.clear();
+    b.hacer(|a, r| a.rueda(600, 300, -1.0, r));
+    b.avanzar(500);
+    assert!(!b.api.iter().any(|(a, _)| matches!(a, Asunto::Guardadas(_))), "{:?}", b.api);
+    // Lo que se guardó mientras llegaba la respuesta no se pierde.
+    let mut b = buscando();
+    en_menu(&mut b, Accion::Fila(1));
+    b.hacer(|a, r| a.comando(Comando::Guardar(true), r));
+    b.responder(|a| matches!(a, Asunto::Guardadas(_)), Ok(Datos::Guardadas(vec![false; 6])));
+    assert_eq!(dice(&mut b, 1), "Quitar de Canciones que te gustan");
+}
+
+#[test]
+fn quitar_de_las_que_te_gustan_actualiza_la_lista() {
+    let mut b = Banco::listo();
+    b.llenar();
+    b.api.clear();
+    b.hacer(|a, r| a.rueda(600, 500, -5.0, r));
+    let antes = b.app.panel.desplazamiento;
+    en_menu(&mut b, Accion::Fila(6));
+    b.hacer(|a, r| a.comando(Comando::Guardar(false), r));
+    b.api.retain(|(a, _)| matches!(a, Asunto::Guardar(..)));
+    b.responder(|a| matches!(a, Asunto::Guardar(..)), Ok(Datos::Hecho));
+    assert!(b.app.panel.pista(Fila::Pista(5)).is_some(), "la pantalla no se vacía");
+    b.responder(|a| matches!(a, Asunto::Pistas { .. }), Ok(Datos::Pistas(pagina(0, 999))));
+    assert_eq!((b.app.panel.cuenta(), b.app.panel.desplazamiento), (1000, antes));
+    assert_eq!(b.app.panel.encabezado.detalle, "999 canciones");
+}
+
+// ---- Cambios en las playlists ----------------------------------------------------------------
+
+fn es_usuario(a: &Asunto) -> bool {
+    matches!(a, Asunto::Usuario { .. })
+}
+
+fn es_cambio(a: &Asunto) -> bool {
+    matches!(a, Asunto::Cambio(_))
+}
+
+fn anuncio(b: &Banco) -> &str {
+    &b.app.anuncio.as_ref().unwrap().texto
+}
+
+#[test]
+fn agregar_a_una_playlist_y_quitar_de_ella() {
+    let mut b = en_una_propia();
+    b.hacer(|a, r| a.rueda(600, 500, -5.0, r));
+    let antes = b.app.panel.desplazamiento;
+    en_menu(&mut b, Accion::Fila(3));
+    let otra = ficha(2, "").uri;
+    b.hacer(|a, r| a.comando(Comando::AgregarALista(otra), r));
+    let (_, p) = &b.api[0];
+    assert_eq!(p.metodo.como_texto(), "POST");
+    assert_eq!(p.ruta, format!("/v1/playlists/{}/items", otra.id.como_texto()));
+    b.responder(es_cambio, Ok(Datos::Hecho));
+    assert_eq!(anuncio(&b), "«Canción 2» quedó en «Asado & más».");
+    assert!(b.api.iter().any(|(a, _)| matches!(a, Asunto::Estante { .. })), "cambió su cantidad");
+    assert!(!b.api.iter().any(|(a, _)| matches!(a, Asunto::Pistas { .. })), "la abierta es otra");
+
+    b.api.clear();
+    en_menu(&mut b, Accion::Fila(3));
+    b.hacer(|a, r| a.comando(Comando::QuitarDeLista, r));
+    assert_eq!(b.api[0].1.metodo.como_texto(), "DELETE");
+    b.responder(es_cambio, Ok(Datos::Hecho));
+    assert_eq!(anuncio(&b), "«Canción 2» ya no está en «Antología».");
+    b.responder(|a| matches!(a, Asunto::Pistas { .. }), Ok(Datos::Pistas(pagina(0, 999))));
+    assert_eq!((b.app.panel.cuenta(), b.app.panel.desplazamiento), (1000, antes), "sigue donde estaba");
+
+    en_menu(&mut b, Accion::Fila(3));
+    b.hacer(|a, r| a.comando(Comando::QuitarDeLista, r));
+    b.responder(es_cambio, Err(FallaApi::SinInternet));
+    assert_eq!(anuncio(&b), FallaApi::SinInternet.mensaje());
+}
+
+#[test]
+fn una_playlist_nueva_lleva_el_nombre_de_la_cancion() {
+    let mut b = en_una_propia();
+    en_menu(&mut b, Accion::Fila(3));
+    b.hacer(|a, r| a.comando(Comando::AgregarAListaNueva, r));
+    assert!(b.api[0].1.cuerpo.as_ref().unwrap().contains(r#""name":"Canción 2""#));
+    let nueva = ficha(50, "Canción 2");
+    b.responder(es_cambio, Ok(Datos::Ficha(Box::new(nueva.clone()))));
+    assert!(b.api[0].1.ruta.contains(nueva.uri.id.como_texto()));
+    assert!(b.api[0].1.cuerpo.as_ref().unwrap().contains(&uri(2)));
+    b.responder(es_cambio, Ok(Datos::Hecho));
+    assert_eq!(anuncio(&b), "Se creó la playlist «Canción 2» con la canción.");
+
+    // Si se corta entre los dos pasos, se dice cómo quedó.
+    en_menu(&mut b, Accion::Fila(3));
+    b.hacer(|a, r| a.comando(Comando::AgregarAListaNueva, r));
+    b.responder(es_cambio, Ok(Datos::Ficha(Box::new(ficha(51, "Canción 2")))));
+    b.responder(es_cambio, Err(FallaApi::SinInternet));
+    assert!(anuncio(&b).starts_with("Se creó «Canción 2», pero quedó vacía."));
+}
+
+#[test]
+fn el_permiso_que_falta_se_pide_una_vez_y_el_cambio_sigue_solo() {
+    let entrar = Efecto::IniciarSesion(ID.into());
+    let agregar = |b: &mut Banco| {
+        en_menu(b, Accion::Fila(3));
+        b.hacer(|a, r| a.comando(Comando::AgregarALista(ficha(2, "").uri), r));
+    };
+    let mut b = en_una_propia();
+    b.app.ajustes.cambia_listas = false;
+    agregar(&mut b);
+    assert!(b.api.is_empty(), "se sabe que Spotify diría que no");
+    assert!(b.otros.contains(&entrar) && anuncio(&b).contains("permiso"));
+    assert_eq!(b.app.sesion, Sesion::Lista, "lo demás sigue funcionando");
+    // Se arrepiente: no pierde nada de lo que tenía.
+    b.hacer(|a, r| a.sesion(AvisoSesion::Cancelada, r));
+    assert_eq!(b.app.sesion, Sesion::Lista);
+    assert!(b.api.is_empty() && anuncio(&b).contains("quedó igual"));
+
+    agregar(&mut b);
+    let vuelta = b.app.panel.vuelta;
+    b.hacer(|a, r| a.sesion(AvisoSesion::Lista, r));
+    assert!(b.app.ajustes.cambia_listas && b.app.panel.vuelta == vuelta, "la pantalla no se recarga");
+    b.responder(es_cambio, Ok(Datos::Hecho));
+    assert_eq!(anuncio(&b), "«Canción 2» quedó en «Asado & más».");
+    b.responder(es_usuario, Ok(Datos::Usuario("violeta".into())));
+
+    // Si Spotify lo retira, se vuelve a pedir; si aun así dice que no, no se insiste.
+    let sin_permiso = || Err(FallaApi::Rechazada(403, "Insufficient client scope".into()));
+    b.otros.clear();
+    agregar(&mut b);
+    b.otros.clear();
+    b.responder(es_cambio, sin_permiso());
+    assert!(b.otros.contains(&entrar));
+    b.hacer(|a, r| a.sesion(AvisoSesion::Lista, r));
+    b.otros.clear();
+    b.responder(es_cambio, sin_permiso());
+    assert!(!b.otros.contains(&entrar), "sería dar vueltas sin fin");
+    assert!(anuncio(&b).contains("403"));
+}
+
+#[test]
+fn se_averigua_quien_es_para_saber_cuales_son_suyas() {
+    let mut b = Banco::con(Ajustes { id_cliente: ID.into(), ..Default::default() }, true, true);
+    b.hacer(|a, r| a.abrir_ventana(MEDIDAS, r));
+    assert_eq!(b.api.iter().filter(|(a, _)| es_usuario(a)).count(), 1);
+    b.responder(
+        |a| matches!(a, Asunto::Estante { .. }),
+        Ok(Datos::Fichas(Pagina::de(vec![ficha(1, "A")], 1))),
+    );
+    assert_eq!(b.app.listas_propias().count(), 0);
+    b.responder(es_usuario, Ok(Datos::Usuario("violeta".into())));
+    assert_eq!(b.app.listas_propias().count(), 1);
+    assert!(b.otros.contains(&Efecto::GuardarAjustes));
+}
+
 #[test]
 fn navegar_no_molesta_al_motor() {
     let mut b = Banco::listo();
@@ -737,6 +1123,12 @@ fn lo_que_venia_en_camino_no_vuelve_a_guardarse_al_desconectar() {
         assert!(!guarda(&b), "{s:?} reaparece en el disco");
         assert!(b.app.biblioteca.estante(s).fichas.is_empty(), "{s:?} reaparece en la ventana");
     }
+
+    let mut b = Banco::con(Ajustes { id_cliente: ID.into(), ..Default::default() }, true, true);
+    b.hacer(|a, r| a.abrir_ventana(MEDIDAS, r));
+    b.hacer(|a, r| a.desconectar(r));
+    b.responder(es_usuario, Ok(Datos::Usuario("violeta".into())));
+    assert_eq!(b.app.ajustes.usuario, "");
 
     // Tampoco si mientras tanto entró otra cuenta, que además no pierde su permiso por una falla ajena.
     let mut b = pidiendo();

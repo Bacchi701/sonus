@@ -3,6 +3,7 @@
 //! Aquí no se toca el sistema ni la red: cada suceso cambia el estado y deja anotados efectos, que la
 //! plataforma ejecuta después. Así todo el comportamiento se puede probar sin abrir una ventana.
 
+mod cambios;
 pub mod entrada;
 pub mod navegar;
 #[cfg(test)]
@@ -10,9 +11,10 @@ mod pruebas;
 pub mod sonido;
 
 use std::cell::Cell;
+use std::collections::HashMap;
 
 use super::ajustes::Ajustes;
-use super::api::{Asunto, FallaApi, Grupo};
+use super::api::{Asunto, Cambio, FallaApi, Grupo};
 use super::biblioteca::{Biblioteca, Seccion};
 use super::caratulas::Caratulas;
 use super::consumo::{Medicion, Situacion};
@@ -169,11 +171,17 @@ pub enum Comando {
     InicioConWindows,
     Salir,
     ReproducirObjetivo,
+    /// Solo esa canción. Después sigue Spotify con otras parecidas.
+    Descubrir,
     AbrirObjetivo,
     Encolar,
     Guardar(bool),
+    AgregarALista(Uri),
+    AgregarAListaNueva,
+    /// De la playlist que se está mirando.
+    QuitarDeLista,
     IrAlbum,
-    IrArtista,
+    IrArtista(Uri),
     /// La lista de la que viene lo que suena.
     IrContexto,
     AbrirEnSpotify,
@@ -182,7 +190,18 @@ pub enum Comando {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Opcion {
-    Comando { comando: Comando, texto: String, activa: bool, marcada: bool },
+    Comando {
+        comando: Comando,
+        texto: String,
+        activa: bool,
+        marcada: bool,
+    },
+    /// Se abre al lado con más opciones.
+    Submenu {
+        texto: String,
+        opciones: Vec<Opcion>,
+        activa: bool,
+    },
     Separador,
 }
 
@@ -283,7 +302,10 @@ struct Objetivo {
     uri: Uri,
     titulo: String,
     album: Option<Uri>,
-    artista: Option<Uri>,
+    /// Nombre y dirección de cada uno.
+    artistas: Vec<(String, Uri)>,
+    /// La playlist en la que está, si se puede sacar de ahí.
+    lista: Option<(Uri, String)>,
     accion: Accion,
 }
 
@@ -321,6 +343,11 @@ pub struct App {
     pub anuncio: Option<Anuncio>,
     /// Si lo que suena está en «Canciones que te gustan». `None` mientras no se sabe.
     pub guardada: Option<(Uri, bool)>,
+    /// Lo mismo de las canciones que se han visto. `None` si se preguntó y no ha llegado.
+    gustan: HashMap<Uri, Option<bool>>,
+    usuario_en_camino: bool,
+    /// Cambio en una playlist que espera a que la persona dé permiso en el navegador.
+    cambio_pendiente: Option<Cambio>,
     pub inicio_con_windows: bool,
     /// Canción que se pidió y todavía no empieza.
     anticipo: Option<Entidad>,
@@ -336,6 +363,8 @@ pub struct App {
     despachar_en: Option<u64>,
     /// Volumen elegido mientras la cuenta sonaba en otro lado.
     volumen_pendiente: Option<u8>,
+    /// Canción que se puso sola, sin lista detrás.
+    suelta: Option<String>,
     /// Última canción por la que hubo que reiniciar el motor.
     pegada: String,
     registro_en: Option<u64>,
@@ -402,6 +431,9 @@ impl App {
             con_teclado: false,
             anuncio: None,
             guardada: None,
+            gustan: HashMap::new(),
+            usuario_en_camino: false,
+            cambio_pendiente: None,
             inicio_con_windows: false,
             anticipo: None,
             pedido: None,
@@ -413,6 +445,7 @@ impl App {
             activando: false,
             despachar_en: None,
             volumen_pendiente: None,
+            suelta: None,
             pegada: String::new(),
             registro_en: None,
             sin_entrar: None,
@@ -555,6 +588,8 @@ impl App {
         self.mostrar(Panel::nuevo(destino, 0), reloj);
         self.columna = if destino == Destino::Asistente { Columna::Panel } else { Columna::Biblioteca };
         self.poner_al_dia(self.biblioteca.seccion, false, reloj);
+        // El menú de una canción ofrece las playlists aunque se esté mirando otra sección.
+        self.poner_al_dia(Seccion::Listas, false, reloj);
         self.revisar_guardada();
         // El motor parte junto con la ventana para que la primera canción no tarde.
         self.encender(reloj);
@@ -589,6 +624,7 @@ impl App {
         self.historial = Vec::new();
         self.biblioteca = Biblioteca::en(self.biblioteca.seccion);
         self.caratulas.vaciar();
+        self.gustan = HashMap::new();
         self.encima = None;
         self.rotulo = false;
         self.rotulo_en = None;
@@ -723,6 +759,18 @@ impl App {
     // ---- Preparación ------------------------------------------------------------------------
 
     pub fn sesion(&mut self, aviso: AvisoSesion, reloj: Reloj) {
+        if aviso == AvisoSesion::Lista {
+            self.ajustes.cambia_listas = true;
+            // Pudo entrar con otra cuenta.
+            self.ajustes.usuario = String::new();
+        }
+        if self.sesion == Sesion::Lista && self.cambio_pendiente.is_some() {
+            // Solo faltaba ampliar el permiso: el que había sigue sirviendo, resulte o no.
+            self.efecto(Efecto::GuardarAjustes);
+            self.preguntar_usuario();
+            return self.seguir_con_el_cambio(&aviso, reloj);
+        }
+        self.cambio_pendiente = None;
         match aviso {
             AvisoSesion::Lista => {
                 self.sesion = Sesion::Lista;
@@ -860,6 +908,9 @@ impl App {
         self.sesion = Sesion::SinEntrar;
         self.tiene_clave = false;
         self.guardada = None;
+        self.gustan = HashMap::new();
+        self.cambio_pendiente = None;
+        self.usuario_en_camino = false;
         self.dispositivo = None;
         self.biblioteca = Biblioteca::default();
         self.cuenta += 1;

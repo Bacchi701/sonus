@@ -65,7 +65,7 @@ jobs:
             -addext 'subjectAltName=IP:127.0.0.1' -keyout clave.pem -out cert.pem 2>$null
           Import-Certificate -FilePath cert.pem -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
           $r = "target\simulacion\$env:OBJETIVO\release"
-          $pasos = 'recorrido,inicio,celular,cortes,lastre,mudanza,instalacion,borrar'
+          $pasos = 'recorrido,inicio,celular,cortes,menu,lastre,mudanza,instalacion,borrar'
           if ('${{ inputs.real }}' -eq 'true') { $pasos += ',real' }
           $pausa = if ('${{ inputs.pausa }}' -eq 'true') { '--pausa' } else { @() }
           python -X utf8 herramientas/medir.py --app "$r\Sonus.exe" --motor "$r\examples\soloist_simulado.exe" `

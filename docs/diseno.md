@@ -88,6 +88,23 @@ Las órdenes de cada día (pausar, saltar, volumen, posición) van directas a So
 Web API solo se usa para lo que Soloist no sabe hacer: leer la biblioteca, buscar y empezar una lista
 en una canción concreta.
 
+## Canciones parecidas y playlists
+
+Las recomendaciones de la Web API están cerradas para apps nuevas, así que las parecidas las elige Spotify con su
+Reproducción automática. Eso solo ocurre si el motor abre la canción por sí sola: una lista de canciones sueltas mandada
+por la Web API se detiene al terminar. Por eso una canción del buscador y «Descubrir parecidas» van directo a Soloist.
+
+Spotify elige lo que sigue recién cuando la canción termina. Hasta entonces la cola sale vacía y «Siguiente» no tendría a
+dónde ir: en ese caso Sonus salta al último segundo. Tampoco puede quedar puesto «Repetir», porque la canción no
+terminaría nunca.
+
+Para que el menú diga «Guardar» o «Quitar» sin demora, la app pregunta de una vez por las canciones que están a la vista,
+hasta 40 por consulta. Las playlists que se ofrecen son las propias y las colaborativas. Después de un cambio, la que está
+abierta se vuelve a leer sin perder el lugar.
+
+Las parecidas se probaron con el Spotify de mentira. Con el motor real se sabe por lo que cuentan otros proyectos, no
+porque se haya medido aquí.
+
 ## Instalación
 
 No hay un instalador aparte. El mismo ejecutable, abierto desde cualquier otra carpeta, cierra la app si está abierta, se
@@ -133,6 +150,10 @@ registro, que la app lee cada 4 segundos hasta que entra:
 **La canción pedida no es la que suena.** Soloist a veces abre una lista por la primera canción, o no logra abrir
 «Canciones que te gustan». La app vigila qué empieza a sonar y prueba de tres maneras: la lista, las canciones
 sueltas y solo esa canción.
+
+**Falta un permiso.** Quien entró antes de la 1.4.0 no le dio permiso a Sonus para cambiar playlists. Se pide la primera
+vez que hace falta, sin salir de la cuenta: el cambio espera y se hace solo cuando la persona acepta. Si no acepta, la
+playlist queda igual y todo lo demás sigue funcionando.
 
 **El motor se pega.** Si una canción no carga en 25 segundos, o debió terminar hace 10, la app le pregunta al motor
 cómo va y mira su registro, donde anota el avance cada 10 segundos. Si avanza, lo que estaba corrido era el reloj de
@@ -279,4 +300,4 @@ ejecutable.
 
 ## Fuera de alcance
 
-Letras, podcasts como sección propia, edición de playlists, ecualizador y reproducción sin conexión.
+Letras, podcasts como sección propia, cambiar el nombre o el orden de una playlist, ecualizador y reproducción sin conexión.

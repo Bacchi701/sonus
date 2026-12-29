@@ -43,7 +43,7 @@ WM_CLOSE, WM_KEYDOWN, WM_CHAR, WM_MOUSEMOVE, WM_BANDEJA = 0x10, 0x100, 0x102, 0x
 WM_CONTEXTMENU, WM_CANCELMODE = 0x7B, 0x1F
 WM_POWERBROADCAST, SUSPENDER, VOLVER = 0x218, 4, 18
 ABAJO, ARRIBA, DOBLE, RUEDA = 0x201, 0x202, 0x203, 0x20A
-RETORNO, ESCAPE = 0x0D, 0x1B
+RETORNO, ESCAPE, DERECHA, BAJAR = 0x0D, 0x1B, 0x27, 0x28
 
 # Dónde está cada cosa con la ventana en 980 × 700.
 BUSCADOR, LISTAS, ALBUMES, ARTISTAS = (134, 30), (43, 77), (114, 77), (193, 77)
@@ -518,6 +518,79 @@ def con_cortes():
     cerrar()
 
 
+def elegir(donde, *teclas):
+    """Abre el menú de una canción y lo recorre con el teclado. El último Intro elige."""
+    p = w.POINT(*donde)
+    u.ClientToScreen(ventana(), ctypes.byref(p))
+    u.PostMessageW(ventana(), WM_CONTEXTMENU, ventana(), (p.y << 16) | p.x)
+    time.sleep(0.6)
+    for t in teclas:
+        if t == "foto":
+            foto("33-submenu", sin_tocar=True)
+            continue
+        u.PostMessageW(ventana(), WM_KEYDOWN, t, 1)
+        time.sleep(0.15)
+    u.PostMessageW(ventana(), WM_KEYDOWN, RETORNO, 1)
+
+
+def en_menu():
+    """Las opciones del clic derecho que cambian la cuenta, y lo que sigue después de una canción sola."""
+    ajustes = CAPTURAS.parent / "datos" / "ajustes.json"
+    # Como quien entró antes de que Sonus pidiera permiso para cambiar playlists.
+    ajustes.write_text(json.dumps(json.loads(ajustes.read_text(encoding="utf-8")) | {"cambia_listas": False}), encoding="utf-8")
+    control("permisos?son=user-library-modify")
+    abrir()
+    esperar(lambda: control("motor")["conectado"], 30, "el motor")
+    tamano(980, 700)
+    clic(*LISTAS)
+    clic(*fila(2), 1.2)
+    control("olvidar-pedidos")
+    canciones = control("listas")[1]["canciones"]
+    nueva = lambda: control("listas")[0]
+    # Abajo cinco veces es «Agregar a una playlist». A la derecha queda en «Nueva playlist».
+    a_playlist = [BAJAR] * 5 + [DERECHA]
+    elegir(cancion(1), *a_playlist, "foto")
+    esperar(lambda: nueva()["canciones"] == [canciones[1]], 10, "la playlist nueva")
+    comprobar(nueva()["nombre"] == canciones[1]["name"], f"crea una playlist con la canción ({nueva()['nombre']})")
+    permisos = [p for p in control("pedidos") if "/authorize" in p]
+    comprobar(len(permisos) == 1, f"pide una vez el permiso que faltaba ({len(permisos)})")
+    time.sleep(0.8)
+    foto("34-playlist-nueva")
+    elegir(cancion(2), *a_playlist, BAJAR)
+    esperar(lambda: nueva()["canciones"] == canciones[1:3], 5, "que se agregue")
+    comprobar(True, "agrega otra a la playlist elegida")
+    clic(*fila(1), 1.2)
+    elegir(cancion(0), *[BAJAR] * 6)
+    esperar(lambda: nueva()["canciones"] == [canciones[2]], 5, "que se quite")
+    comprobar(True, "quita una de la playlist abierta")
+    time.sleep(1)
+    foto("36-sin-la-quitada")
+    antes = canciones[2]["uri"] in control("gustan")
+    elegir(cancion(0), *[BAJAR] * 4)
+    esperar(lambda: (canciones[2]["uri"] in control("gustan")) != antes, 5, "que se guarde")
+    comprobar(True, f"la opción de guardar sabía si ya estaba guardada (antes: {antes})")
+
+    # Una canción del buscador, y lo que Spotify pone después.
+    clic(*BUSCADOR, 0.4)
+    escribir("viento", intro=False)
+    time.sleep(1.8)
+    doble(*cancion(0))
+    sola = control("motor")
+    comprobar(sola["estado"] == "playing" and not sola["contexto"], f"la canción buscada suena sola ({sola['pista']})")
+    clic(*SIGUIENTE, 0.3)
+    esperar(lambda: control("motor")["uri"] != sola["uri"], 6, "una parecida")
+    esperar(lambda: control("motor")["estado"] == "playing", 3, "que suene")
+    m = control("motor")
+    comprobar(m["posicion"] < 3000, f"después sigue una parecida ({m['pista']})")
+    clic(*LISTAS)
+    clic(*fila(3), 1.2)
+    canciones = control("listas")[2]["canciones"]
+    elegir(cancion(1), *[BAJAR] * 2)
+    esperar(lambda: control("motor")["uri"] == canciones[1]["uri"], 5, "que suene la elegida")
+    comprobar(not control("motor")["contexto"], "Descubrir parecidas la saca de su playlist")
+    cerrar()
+
+
 def con_lastre():
     """El motor pide 150 MB y Windows no le deja pasar del límite."""
     abrir(SONUS_LASTRE_MB="150")
@@ -756,6 +829,7 @@ PASOS = {
     "inicio": con_windows,
     "celular": con_celular,
     "cortes": con_cortes,
+    "menu": en_menu,
     "lastre": con_lastre,
     "mudanza": mudanza,
     "instalacion": instalacion,
@@ -775,7 +849,7 @@ def main():
     p.add_argument("--tls", nargs=2, default=[])
     p.add_argument("--pausa", action="store_true")
     p.add_argument("--rapido", action="store_true")
-    p.add_argument("--pasos", default="recorrido,inicio,celular,cortes,lastre,mudanza,instalacion,borrar")
+    p.add_argument("--pasos", default="recorrido,inicio,celular,cortes,menu,lastre,mudanza,instalacion,borrar")
     A = p.parse_args()
     import ssl
 

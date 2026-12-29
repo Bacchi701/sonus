@@ -68,14 +68,15 @@ impl Estante {
             .fichas
             .iter()
             .map(|f| {
-                Escritor::nuevo()
+                let e = Escritor::nuevo()
                     .texto("u", &f.uri.to_string())
                     .texto("n", &f.nombre)
                     .texto("d", &f.detalle)
                     .texto("f", &f.imagenes.fila)
                     .texto("g", &f.imagenes.grande)
-                    .numero("t", f.total as i64)
-                    .fin()
+                    .numero("t", f.total as i64);
+                // Solo las playlists tienen dueño.
+                if f.dueno.is_empty() { e } else { e.texto("o", &f.dueno).logico("c", f.compartida) }.fin()
             })
             .collect();
         format!("[{}]", fichas.join(","))
@@ -93,6 +94,8 @@ impl Estante {
             let mut detalle = Box::default();
             let mut imagenes = Imagenes::default();
             let mut total = 0;
+            let mut dueno = Box::default();
+            let mut compartida = false;
             l.objeto(|l, clave| {
                 match clave {
                     "u" => uri = Uri::leer(&l.texto()?),
@@ -101,12 +104,14 @@ impl Estante {
                     "f" => imagenes.fila = l.texto()?.into(),
                     "g" => imagenes.grande = l.texto()?.into(),
                     "t" => total = l.natural()?,
+                    "o" => dueno = l.texto()?.into(),
+                    "c" => compartida = l.logico()?,
                     _ => l.saltar()?,
                 }
                 Ok(())
             })?;
             if let Some(uri) = uri {
-                fichas.push(Ficha { uri, nombre, detalle, imagenes, total });
+                fichas.push(Ficha { uri, nombre, detalle, imagenes, total, dueno, compartida });
             }
             Ok(())
         })?;
@@ -281,6 +286,8 @@ mod pruebas {
                 grande: "https://i.scdn.co/image/g".into(),
             },
             total: 12,
+            dueno: "violeta".into(),
+            compartida: n % 2 == 1,
         }
     }
 

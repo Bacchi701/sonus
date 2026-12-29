@@ -7,6 +7,7 @@ use super::uri::{Clase, Id, Uri};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Metodo {
     Get,
+    Post,
     Put,
     Delete,
 }
@@ -15,6 +16,7 @@ impl Metodo {
     pub fn como_texto(self) -> &'static str {
         match self {
             Self::Get => "GET",
+            Self::Post => "POST",
             Self::Put => "PUT",
             Self::Delete => "DELETE",
         }
@@ -112,8 +114,46 @@ pub fn dispositivos() -> Peticion {
     get("/v1/me/player/devices".into())
 }
 
-pub fn esta_guardada(uri: &Uri) -> Peticion {
-    get(format!("/v1/me/library/contains?uris={}", porcentaje(&uri.to_string())))
+/// Quién es la persona. Sirve para saber cuáles playlists son suyas.
+pub fn usuario() -> Peticion {
+    get("/v1/me".into())
+}
+
+/// Lo que se puede preguntar de una vez en `estan_guardadas`.
+pub const POR_CONSULTA_GUARDADAS: usize = 40;
+
+pub fn estan_guardadas(uris: &[Uri]) -> Peticion {
+    let uris: Vec<String> = uris.iter().map(Uri::to_string).collect();
+    get(format!("/v1/me/library/contains?uris={}", porcentaje(&uris.join(","))))
+}
+
+/// La crea privada, como cualquier cosa que se arma para uno.
+pub fn crear_lista(nombre: &str) -> Peticion {
+    // Spotify no acepta nombres más largos.
+    let nombre: String = nombre.chars().take(100).collect();
+    Peticion {
+        metodo: Metodo::Post,
+        ruta: "/v1/me/playlists".into(),
+        cuerpo: Some(Escritor::nuevo().texto("name", &nombre).logico("public", false).fin()),
+    }
+}
+
+pub fn agregar_a_lista(lista: &Uri, pista: &Uri) -> Peticion {
+    Peticion {
+        metodo: Metodo::Post,
+        ruta: format!("/v1/playlists/{}/items", lista.id.como_texto()),
+        cuerpo: Some(Escritor::nuevo().textos("uris", [pista.to_string().as_str()]).fin()),
+    }
+}
+
+/// Si la canción está repetida, salen todas las copias.
+pub fn quitar_de_lista(lista: &Uri, pista: &Uri) -> Peticion {
+    let una = Escritor::nuevo().texto("uri", &pista.to_string()).fin();
+    Peticion {
+        metodo: Metodo::Delete,
+        ruta: format!("/v1/playlists/{}/items", lista.id.como_texto()),
+        cuerpo: Some(Escritor::nuevo().crudo("items", &format!("[{una}]")).fin()),
+    }
 }
 
 pub fn guardar(uri: &Uri, guardar: bool) -> Peticion {
@@ -170,6 +210,8 @@ pub fn reproducir(dispositivo: &str, que: &Que, posicion_ms: u32) -> Peticion {
 pub const PERMISOS: &[&str] = &[
     "playlist-read-private",       // ver las playlists privadas
     "playlist-read-collaborative", // ver las compartidas con otras personas
+    "playlist-modify-private",     // crear playlists, y agregar o quitar canciones de las suyas
+    "playlist-modify-public",      // lo mismo en las que son públicas
     "user-library-read",           // canciones y álbumes guardados
     "user-library-modify",         // botón de guardar
     "user-follow-read",            // artistas que sigue
@@ -231,8 +273,34 @@ mod pruebas {
     }
 
     #[test]
+    fn cambios_en_una_playlist() {
+        let (lista, pista) = (Uri::leer(LISTA).unwrap(), Uri::leer(PISTA).unwrap());
+        let p = agregar_a_lista(&lista, &pista);
+        assert_eq!((p.metodo, p.ruta.as_str()), (Metodo::Post, "/v1/playlists/3cEYpjA9oz9GiPac4AsH4n/items"));
+        assert_eq!(p.cuerpo.unwrap(), format!(r#"{{"uris":["{PISTA}"]}}"#));
+        let q = quitar_de_lista(&lista, &pista);
+        assert_eq!((q.metodo, q.ruta), (Metodo::Delete, p.ruta));
+        assert_eq!(q.cuerpo.unwrap(), format!(r#"{{"items":[{{"uri":"{PISTA}"}}]}}"#));
+        let c = crear_lista(&"ñ\"".repeat(80));
+        assert_eq!((c.metodo, c.ruta.as_str()), (Metodo::Post, "/v1/me/playlists"));
+        let cuerpo = c.cuerpo.unwrap();
+        assert_eq!(cuerpo.matches('ñ').count(), 50, "no más de cien letras");
+        assert!(cuerpo.contains(r#"\""#) && cuerpo.ends_with(r#","public":false}"#));
+    }
+
+    #[test]
+    fn se_pregunta_por_varias_guardadas_a_la_vez() {
+        let pista = Uri::leer(PISTA).unwrap();
+        assert_eq!(
+            estan_guardadas(&[pista, pista]).ruta,
+            "/v1/me/library/contains?uris=spotify%3Atrack%3A2JRo0gjbX4GrCqBYdRohoo%2Cspotify%3Atrack%3A2JRo0gjbX4GrCqBYdRohoo"
+        );
+    }
+
+    #[test]
     fn no_se_piden_permisos_de_mas() {
-        assert_eq!(PERMISOS.len(), 7);
-        assert!(!PERMISOS.iter().any(|p| p.contains("email") || p.contains("playlist-modify")));
+        assert_eq!(PERMISOS.len(), 9);
+        let de_mas = ["email", "user-read-private", "follow-modify", "streaming", "ugc"];
+        assert!(!PERMISOS.iter().any(|p| de_mas.iter().any(|d| p.contains(d))));
     }
 }

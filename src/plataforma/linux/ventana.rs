@@ -95,6 +95,20 @@ pub struct Ventana {
     cursor: Cursor,
 }
 
+fn renglon(o: &Opcion) -> Renglon<Eleccion> {
+    match o {
+        Opcion::Comando { comando, texto, activa, .. } => {
+            Renglon::Opcion { valor: Eleccion::App(*comando), texto: texto.clone(), activa: *activa }
+        }
+        Opcion::Submenu { texto, opciones, activa } => Renglon::Submenu {
+            texto: texto.clone(),
+            renglones: opciones.iter().map(renglon).collect(),
+            activa: *activa,
+        },
+        Opcion::Separador => Renglon::Separador,
+    }
+}
+
 impl Ventana {
     /// `None` si en el equipo no hay ninguna letra que sirva.
     pub fn nueva(mut superficie: Box<dyn Superficie>, tema: Tema) -> Option<Self> {
@@ -351,15 +365,7 @@ impl Ventana {
     pub fn efecto(&mut self, app: &mut App, efecto: &Efecto, reloj: Reloj) -> bool {
         match efecto {
             Efecto::Menu(opciones) => {
-                let renglones = opciones.iter().map(|o| match o {
-                    Opcion::Comando { comando, texto, activa, .. } => Renglon::Opcion {
-                        valor: Eleccion::App(*comando),
-                        texto: texto.clone(),
-                        activa: *activa,
-                    },
-                    Opcion::Separador => Renglon::Separador,
-                });
-                self.abrir_menu(renglones.collect());
+                self.abrir_menu(opciones.iter().map(renglon).collect());
             }
             Efecto::EnfocarCampo => {
                 // La escena nueva puede traer el campo que la anterior no tenía.
@@ -388,13 +394,13 @@ impl Ventana {
         let menu = Menu::abrir(renglones, self.punto_menu, limite, m, &self.taller);
         let menu = if std::mem::take(&mut self.menu_con_teclado) { menu.con_teclado() } else { menu };
         self.cerrar_menu();
-        self.ensuciar_parte(menu.caja);
+        self.ensuciar_parte(menu.zona());
         self.menu = Some(menu);
     }
 
     fn cerrar_menu(&mut self) {
         if let Some(menu) = self.menu.take() {
-            self.ensuciar_parte(menu.caja);
+            self.ensuciar_parte(menu.zona());
         }
         if self.agarre == Some(Agarre::Menu) {
             self.agarre = None;
@@ -413,13 +419,23 @@ impl Ventana {
         ]);
     }
 
-    fn responder(&mut self, app: &mut App, respuesta: Respuesta<Eleccion>, reloj: Reloj) {
+    /// Le cuenta algo al menú abierto y hace lo que contesta.
+    fn con_menu(
+        &mut self,
+        app: &mut App,
+        reloj: Reloj,
+        que: impl FnOnce(&mut Menu<Eleccion>) -> Respuesta<Eleccion>,
+    ) {
+        let Some(menu) = &mut self.menu else { return };
+        let antes = menu.zona();
+        let respuesta = que(menu);
+        let ahora = menu.zona();
         match respuesta {
             Respuesta::Nada => {}
             Respuesta::Cambio => {
-                if let Some(caja) = self.menu.as_ref().map(|m| m.caja) {
-                    self.ensuciar_parte(caja);
-                }
+                // Un submenú que se cerró deja ver lo que tapaba.
+                self.ensuciar_parte(antes);
+                self.ensuciar_parte(ahora);
             }
             Respuesta::Cierra => self.cerrar_menu(),
             Respuesta::Elige(eleccion) => {
@@ -575,8 +591,7 @@ impl Ventana {
                 self.poner_encima(sigue.then_some(b));
             }
             _ if self.menu.is_some() => {
-                let respuesta = self.menu.as_mut().map_or(Respuesta::Nada, |m| m.mover(x, y));
-                self.responder(app, respuesta, reloj);
+                self.con_menu(app, reloj, |m| m.mover(x, y));
             }
             _ => {
                 let parte = self.parte();
@@ -625,8 +640,8 @@ impl Ventana {
     fn apretar(&mut self, app: &mut App, boton: Boton, cuando: u32, reloj: Reloj) {
         let (x, y) = self.puntero;
         let doble = self.es_doble(boton, cuando);
-        if let Some(menu) = &self.menu {
-            if menu.caja.contiene(x, y) {
+        if let Some(menu) = &mut self.menu {
+            if menu.contiene(x, y) {
                 self.agarre = (boton == Boton::Izquierdo).then_some(Agarre::Menu);
             } else {
                 // Un clic afuera solo lo cierra.
@@ -678,8 +693,7 @@ impl Ventana {
             Some(Agarre::Escena) => app.soltar(reloj),
             Some(Agarre::Menu) => {
                 let (x, y) = self.puntero;
-                let respuesta = self.menu.as_ref().map_or(Respuesta::Nada, |m| m.soltar(x, y));
-                self.responder(app, respuesta, reloj);
+                self.con_menu(app, reloj, |m| m.soltar(x, y));
             }
             Some(Agarre::Marco(b)) if self.parte() == Parte::Boton(b) => match b {
                 BotonDelMarco::Minimizar => self.superficie.minimizar(),
@@ -693,7 +707,7 @@ impl Ventana {
 
     fn rueda(&mut self, app: &mut App, pasos: f32, modos: Modos, reloj: Reloj) {
         if self.menu.is_some() {
-            return;
+            return self.con_menu(app, reloj, |m| m.rueda(pasos));
         }
         let (x, y) = self.puntero;
         // Con Ctrl, la rueda siempre es el volumen.
@@ -714,9 +728,8 @@ impl Ventana {
     // ---- Teclado -----------------------------------------------------------------------------
 
     fn tecla(&mut self, app: &mut App, p: &Pulsacion, reloj: Reloj) {
-        if let Some(menu) = &mut self.menu {
-            let respuesta = menu.tecla(p.simbolo);
-            return self.responder(app, respuesta, reloj);
+        if self.menu.is_some() {
+            return self.con_menu(app, reloj, |m| m.tecla(p.simbolo));
         }
         let comando = match p.simbolo {
             Simbolo::Alternar => Some(Comando::Alternar),
@@ -1426,7 +1439,7 @@ pub mod pruebas {
         p.boton(Boton::Derecho, true, 700, 300);
         assert!(p.v.efecto(&mut p.app, &opciones(), p.reloj));
         p.seguir();
-        let caja = p.v.menu.as_ref().unwrap().caja;
+        let caja = p.v.menu.as_ref().unwrap().zona();
         assert_eq!((caja.x, caja.y), (700, 300));
         // Con el menú abierto la escena no se entera del puntero ni de las teclas.
         let ajustes = p.centro(Accion::Ajustes);
@@ -1530,6 +1543,6 @@ pub mod pruebas {
         // El menú de la escena se dibuja en su lugar, debajo de la barra.
         p.boton(Boton::Derecho, true, 700, 336);
         p.v.efecto(&mut p.app, &opciones(), p.reloj);
-        assert_eq!((p.v.menu.as_ref().unwrap().caja.x, p.v.menu.as_ref().unwrap().caja.y), (700, 300));
+        assert_eq!((p.v.menu.as_ref().unwrap().zona().x, p.v.menu.as_ref().unwrap().zona().y), (700, 300));
     }
 }
