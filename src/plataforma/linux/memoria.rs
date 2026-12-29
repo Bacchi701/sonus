@@ -245,14 +245,19 @@ fn usadas_del_disco(lineas: impl Iterator<Item = String>) -> u64 {
     suma
 }
 
-/// Cuánto se puede recuperar según `memory.stat`: lo leído del disco, menos todo lo que se está usando.
+/// Cuánto pedirle al núcleo según `memory.stat`: lo leído del disco, menos todo lo que se está usando.
 fn sobrante(estado: &str, usado: u64) -> Option<u64> {
     let valor = |clave: &str| {
         estado.lines().find_map(|l| l.strip_prefix(clave)?.strip_prefix(' ')?.trim().parse::<u64>().ok())
     };
     // Las imágenes que se comparten con el escritorio cuentan como archivos, pero no están en el disco.
-    let del_disco = valor("file")?.saturating_sub(valor("shmem")?);
-    Some(del_disco.saturating_sub(usado)).filter(|n| *n >= SOBRANTE_MINIMO)
+    let imagenes = valor("shmem")?;
+    let sin_usar = |clave| Some(valor(clave)?.saturating_sub(imagenes).saturating_sub(usado));
+    // Lo que ningún programa tiene abierto no se le cuenta a ninguno, así que por eso solo no vale la pena.
+    if sin_usar("file_mapped")? < SOBRANTE_MINIMO {
+        return None;
+    }
+    sin_usar("file")
 }
 
 /// Trae a la RAM el programa del motor, para que no parta leyéndolo a saltos. Si el sistema ya guardaba una copia la suelta
@@ -340,11 +345,20 @@ mod pruebas {
     #[test]
     fn solo_sobra_lo_que_esta_tambien_en_el_disco_y_nadie_toca() {
         let mb = 1024 * 1024;
-        let estado = format!("anon {}\nfile {}\nshmem {}\nfile_mapped 5\n", 9 * mb, 24 * mb, 3 * mb);
-        assert_eq!(sobrante(&estado, 2 * mb), Some(19 * mb));
-        assert_eq!(sobrante(&estado, 21 * mb - 1), None, "por tan poco no vale la pena");
-        assert_eq!(sobrante(&estado, 30 * mb), None);
+        // Además de sus datos, el grupo tiene 3 MB en imágenes que comparte con el escritorio.
+        let sobra = |leido: u64, abierto: u64, usado: u64| {
+            let (leido, abierto) = ((leido + 3) * mb, (abierto + 3) * mb);
+            let estado = format!("anon {}\nfile {leido}\nshmem {}\nfile_mapped {abierto}\n", 9 * mb, 3 * mb);
+            sobrante(&estado, usado)
+        };
+        assert_eq!(sobra(21, 21, 2 * mb), Some(19 * mb));
+        assert_eq!(sobra(21, 21, 20 * mb + 1), None, "por tan poco no vale la pena");
+        assert_eq!(sobra(21, 21, 30 * mb), None);
         assert_eq!(sobrante("", 0), None);
+        // Las copias que quedaron a mano no se le cuentan a ningún programa: por ellas no se vuelve a empezar. Pero si hay
+        // algo más que soltar se piden también, porque el núcleo parte por lo que nadie tiene abierto.
+        assert_eq!(sobra(40, 2, 2 * mb), None);
+        assert_eq!(sobra(40, 24, 2 * mb), Some(38 * mb));
     }
 
     #[test]
@@ -449,7 +463,8 @@ Anonymous:             0 kB
         fs::create_dir_all(&carpeta).unwrap();
         let lista: String = procesos.iter().map(|id| format!("{id}\n")).collect();
         fs::write(carpeta.join("cgroup.procs"), lista).unwrap();
-        fs::write(carpeta.join("memory.stat"), format!("file {LEIDO}\nshmem 0\n")).unwrap();
+        let estado = format!("file {LEIDO}\nshmem 0\nfile_mapped {LEIDO}\n");
+        fs::write(carpeta.join("memory.stat"), estado).unwrap();
         fs::write(carpeta.join("memory.reclaim"), "").unwrap();
         carpeta
     }
