@@ -1,0 +1,34 @@
+# De paso: qué suelta el núcleo según cómo se le pida, con el motor de verdad y sin cuenta.
+name: Mirar
+on:
+  push:
+    paths:
+      - .github/workflows/mirar.yml
+      - herramientas/mirar.py
+permissions:
+  contents: read
+jobs:
+  mirar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Mirar
+        shell: bash
+        run: |
+          set +e
+          d=$(mktemp -d "$RUNNER_TEMP/m.XXXX"); mkdir "$d/app" "$d/datos" "$d/cache"
+          curl -fsS --proto '=https' -o "$d/s.tgz" https://soloist-builds.spotifycdn.com/soloist_release_x86_64.tar.gz
+          tar -xzf "$d/s.tgz" -C "$d/app" --no-same-owner
+          sudo apt-get -qq update >/dev/null 2>&1; sudo apt-get -qq install -y libatomic1 >/dev/null 2>&1
+          sudo swapoff -a; sudo modprobe zram
+          echo zstd | sudo tee /sys/block/zram0/comp_algorithm; echo 4G | sudo tee /sys/block/zram0/disksize
+          sudo mkswap --quiet /dev/zram0; sudo swapon -p 100 /dev/zram0; cat /proc/swaps
+          sudo loginctl enable-linger "$(id -un)"; sesion=/run/user/$(id -u)
+          for _ in $(seq 50); do [ -S "$sesion/bus" ] && break; sleep 0.2; done
+          export XDG_RUNTIME_DIR=$sesion DBUS_SESSION_BUS_ADDRESS=unix:path=$sesion/bus
+          echo clave-falsa-solo-para-medir | "$d/app/soloist" setup-api-key -D "$d/datos"
+          python3 herramientas/mirar.py "$d/app/soloist" "$d/datos" "$d/cache"
+          rm -rf "$d"
