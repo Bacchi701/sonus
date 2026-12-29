@@ -4,7 +4,7 @@
 //! PSS: lo que ocupa el proceso, con cada página compartida repartida entre los programas que la usan.
 
 use std::fs::{self, File};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{self, BufRead, BufReader, Write};
 use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -12,18 +12,13 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 /// Cuánto se mira qué usan los programas antes de decidir qué les sobra.
-const VISTAZO: Duration = Duration::from_secs(5);
+const VISTAZO: Duration = Duration::from_secs(2);
 /// Por menos que esto no vale la pena molestar.
 const SOBRANTE_MINIMO: u64 = 1024 * 1024;
 /// Cuánto tiene que crecer el motor para volver a recuperar lo que no usa.
 const CRECIDA: u64 = 8 * 1024 * 1024;
 /// Lo menos que pasa entre una vez y la siguiente.
 const ENTRE_RECUPERACIONES: Duration = Duration::from_secs(120);
-
-/// Con qué se le dice al núcleo que recupere solo copias de lo que está en el disco.
-const SOLO_COPIAS: u8 = 0;
-/// O solo datos. Van a dar al intercambio.
-const SOLO_DATOS: u8 = 200;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Medida {
@@ -199,18 +194,28 @@ fn recuperar_en(grupo: &Path, procesos: &[u32], vistazo: Duration, cabe: u64) {
     if copias.is_none() && datos.is_none() {
         return;
     }
-    let Ok(mut pedido) = File::options().write(true).open(grupo.join("memory.reclaim")) else { return };
-    // Las copias van primero: mientras las haya, algunos núcleos no miran los datos. Los anteriores al 6.9 no entienden el
-    // pedido, y ahí todo queda como estaba.
-    for (cuanto, de_que) in [(copias, SOLO_COPIAS), (datos, SOLO_DATOS)] {
-        if let Some(cuanto) = cuanto {
-            let _ = pedido.write_all(format!("{cuanto} swappiness={de_que}\n").as_bytes());
-        }
+    let Ok(pedido) = File::options().write(true).open(grupo.join("memory.reclaim")) else { return };
+    // Los núcleos anteriores al 6.9 no entienden el pedido, y ahí todo queda como estaba.
+    let pedir =
+        |cuanto: u64, de_que: &str| (&pedido).write_all(format!("{cuanto} swappiness={de_que}\n").as_bytes());
+    if let Some(copias) = copias {
+        let _ = pedir(copias, "0");
+    }
+    if let Some(datos) = datos {
+        pedir_datos(datos, pedir);
     }
     // Windows deja a mano lo que le quita a un programa. Linux bota las copias, y lo primero que hiciera el motor después
     // tendría que esperar al disco: la próxima canción, por ejemplo. La que se trae no se le cuenta a nadie, y el sistema la
     // suelta si le falta RAM.
     procesos.iter().for_each(|id| traer_copia(Path::new(&format!("/proc/{id}/exe"))));
+}
+
+/// Los núcleos que no entienden «max» contestan que el pedido está mal. Con 200, lo más que aceptan, parten por los datos solo si
+/// no quedan copias del disco que soltar.
+fn pedir_datos(cuanto: u64, pedir: impl Fn(u64, &str) -> io::Result<()>) {
+    if pedir(cuanto, "max").is_err_and(|e| e.raw_os_error() == Some(libc::EINVAL)) {
+        let _ = pedir(cuanto, "200");
+    }
 }
 
 /// Cuántos datos puede guardar el sistema comprimidos en la RAM, según `/proc/swaps`. Ninguno si los manda a un disco: lo que
@@ -558,7 +563,9 @@ Anonymous:             0 kB
         assert_eq!(pedidos(&carpeta, &otro, 0).len(), 1, "aquí los datos irían a dar al disco");
         assert!(antes > 4 << 20 && tocado() < antes / 2, "se empezó a mirar de nuevo: {antes}");
         let pedidos = pedidos(&carpeta, &otro, u64::MAX);
-        let [(copias, 0), (datos, 200)] = pedidos[..] else { panic!("{pedidos:?}") };
+        let como: Vec<_> = pedidos.iter().map(|(_, de_que)| de_que.as_str()).collect();
+        assert_eq!(como, ["0", "max"]);
+        let (copias, datos) = (pedidos[0].0, pedidos[1].0);
         // Las copias de `sh` las pueden estar usando también las demás pruebas.
         assert!(LEIDO - copias < 4 << 20, "{copias}");
         assert!((4 << 20..6 << 20).contains(&datos), "{datos}");
@@ -569,24 +576,41 @@ Anonymous:             0 kB
     fn no_aparta_mas_datos_de_los_que_caben() {
         let otro = Dormido::nuevo(Path::new("sh"));
         let carpeta = grupo_de_mentira("estrecho", &[otro.id()]);
-        assert_eq!(pedidos(&carpeta, &otro, 3 << 20)[1..], [(3 << 20, 200)]);
+        let tres = (3 << 20, "max".to_string());
+        assert_eq!(pedidos(&carpeta, &otro, 3 << 20).last(), Some(&tres));
         assert_eq!(pedidos(&carpeta, &otro, 1 << 10).len(), 1, "por tan poco no vale la pena");
         // Aunque no sobren copias del disco.
         fs::write(carpeta.join("memory.stat"), "file 0\nshmem 0\nfile_mapped 0\n").unwrap();
-        assert_eq!(pedidos(&carpeta, &otro, 3 << 20), [(3 << 20, 200)]);
+        assert_eq!(pedidos(&carpeta, &otro, 3 << 20), [tres]);
         fs::remove_dir_all(carpeta).unwrap();
     }
 
-    /// Lo que se le pide al núcleo: cuánto, y si son copias del disco (0) o datos (200).
-    fn pedidos(carpeta: &Path, otro: &Dormido, cabe: u64) -> Vec<(u64, u8)> {
+    /// Lo que se le pide al núcleo: cuánto, y si son copias del disco (0) o datos (max).
+    fn pedidos(carpeta: &Path, otro: &Dormido, cabe: u64) -> Vec<(u64, String)> {
         fs::write(carpeta.join("memory.reclaim"), "").unwrap();
         recuperar_en(carpeta, &[otro.id()], Duration::from_millis(20), cabe);
         let pedido = fs::read_to_string(carpeta.join("memory.reclaim")).unwrap();
         let entender = |l: &str| {
             let (cuanto, de_que) = l.split_once(" swappiness=")?;
-            Some((cuanto.parse().ok()?, de_que.parse().ok()?))
+            Some((cuanto.parse().ok()?, de_que.to_string()))
         };
         pedido.lines().map(|l| entender(l).unwrap_or_else(|| panic!("{pedido:?}"))).collect()
+    }
+
+    #[test]
+    fn a_los_nucleos_que_no_entienden_solo_datos_se_les_pide_como_antes() {
+        let pedidos = |contesta: i32| {
+            let hechos = std::cell::RefCell::new(vec![]);
+            pedir_datos(4096, |cuanto, de_que| {
+                hechos.borrow_mut().push((cuanto, de_que.to_string()));
+                if de_que == "max" { Err(io::Error::from_raw_os_error(contesta)) } else { Ok(()) }
+            });
+            hechos.into_inner()
+        };
+        let (max, de_antes) = ((4096, "max".to_string()), (4096, "200".to_string()));
+        assert_eq!(pedidos(libc::EINVAL), [max.clone(), de_antes]);
+        // Así contesta cuando encontró menos de lo que se le pidió. Eso ya está hecho.
+        assert_eq!(pedidos(libc::EAGAIN), [max]);
     }
 
     #[test]

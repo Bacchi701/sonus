@@ -45,6 +45,10 @@ fn main() {
             }
         });
     }
+    #[cfg(target_os = "linux")]
+    if env::var_os("SONUS_RAM_CON_MUSICA").is_some() {
+        thread::spawn(ram::como_con_musica);
+    }
     // Por aquí recibe el de verdad al celular que lo va a emparejar. En Windows, abrirlo haría aparecer el aviso del
     // firewall en cada prueba.
     let _para_el_celular = cfg!(unix).then(|| TcpListener::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap());
@@ -110,6 +114,10 @@ fn atender(mut app: TcpStream, puente: u16, presentacion: &str) -> io::Result<()
                 println!("{}", texto.trim_end_matches("\"}"));
                 continue;
             }
+            #[cfg(target_os = "linux")]
+            if linea.starts_with(r#"{"type": "track_changed""#) {
+                ram::CANCIONES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
             if hacia_la_app.lock().unwrap().write_all(&trama(1, linea.as_bytes())).is_err() {
                 break;
             }
@@ -166,4 +174,89 @@ fn leer_trama(lector: &mut impl Read) -> io::Result<(u8, Vec<u8>)> {
     lector.read_exact(&mut datos)?;
     datos.iter_mut().zip(mascara.iter().cycle()).for_each(|(d, m)| *d ^= m);
     Ok((cabeza[0] & 0x0F, datos))
+}
+
+/// Usa la RAM como el motor de verdad con música, según se midió en un equipo con CachyOS: guarda 24 MB de datos y toca una
+/// pequeña parte, y con cada canción pasa por casi todo su programa, que mide 35, aunque para sonar le baste un pedazo.
+#[cfg(target_os = "linux")]
+mod ram {
+    use std::hint::black_box;
+    use std::os::fd::AsRawFd;
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::time::{Duration, Instant};
+    use std::{fs, ptr, slice, thread};
+
+    /// Cuántas van.
+    pub static CANCIONES: AtomicU32 = AtomicU32::new(0);
+
+    const PAGINA: usize = 4096;
+    /// De a tanto le trae el núcleo a un programa las páginas de un archivo que ya están en la RAM.
+    const PEDAZO: usize = 16 * PAGINA;
+    /// Los pedazos de su programa que toca para sonar y para cambiar de canción.
+    const PARA_SONAR: usize = 90;
+    const PARA_CAMBIAR: usize = 350;
+
+    const DATOS: usize = 24 << 20;
+    /// Lo que ocupa una canción, lo que toca todo el tiempo mientras suena y lo que avanza por segundo.
+    const CANCION: usize = 8 << 20;
+    const FIJOS: usize = 2 << 20;
+    const AVANCE: usize = 256 << 10;
+
+    pub fn como_con_musica() {
+        // Quien prueba le agregó al archivo lo que le falta para medir como el de verdad.
+        let archivo = fs::File::open("/proc/self/exe").unwrap();
+        let largo = archivo.metadata().unwrap().len() as usize;
+        assert!(largo >= PARA_CAMBIAR * PEDAZO, "el programa es muy chico: {largo}");
+        let programa: &[u8] = unsafe {
+            let donde = libc::mmap(
+                ptr::null_mut(),
+                largo,
+                libc::PROT_READ,
+                libc::MAP_PRIVATE,
+                archivo.as_raw_fd(),
+                0,
+            );
+            assert_ne!(donde, libc::MAP_FAILED);
+            slice::from_raw_parts(donde.cast(), largo)
+        };
+        let salto = largo / PEDAZO / PARA_CAMBIAR * PEDAZO;
+        let pasar_por = |pedazos: usize| {
+            for i in 0..pedazos {
+                black_box(unsafe { ptr::read_volatile(&programa[i * salto + i % 16 * PAGINA]) });
+            }
+        };
+        // La música viene comprimida: no se puede comprimir más.
+        let mut semilla = 1_u64;
+        let mut llenar = |trozo: &mut [u8]| {
+            for ocho in trozo.as_chunks_mut::<8>().0 {
+                semilla ^= semilla << 13;
+                semilla ^= semilla >> 7;
+                semilla ^= semilla << 17;
+                *ocho = semilla.to_ne_bytes();
+            }
+        };
+        let mut datos = vec![0_u8; DATOS];
+        llenar(&mut datos);
+        let (mut van, mut suena, mut donde) = (0, 0, 0);
+        loop {
+            let ahora = CANCIONES.load(Ordering::Relaxed);
+            if ahora != van {
+                let inicio = Instant::now();
+                pasar_por(PARA_CAMBIAR);
+                println!("canción {ahora}: pasó por su programa en {} µs", inicio.elapsed().as_micros());
+                suena = FIJOS + (ahora as usize * CANCION) % (DATOS - CANCION - FIJOS + 1);
+                llenar(&mut datos[suena..suena + CANCION]);
+                (van, donde) = (ahora, 0);
+            }
+            if van > 0 {
+                pasar_por(PARA_SONAR);
+                let avanza = suena + donde..suena + donde + AVANCE;
+                for zona in [0..FIJOS, avanza] {
+                    datos[zona].iter_mut().step_by(PAGINA).for_each(|b| *b = b.wrapping_add(1));
+                }
+                donde = (donde + AVANCE) % CANCION;
+            }
+            thread::sleep(Duration::from_secs(1));
+        }
+    }
 }

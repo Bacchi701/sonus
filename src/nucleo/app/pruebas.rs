@@ -696,6 +696,40 @@ fn navegar_no_molesta_al_motor() {
 }
 
 #[test]
+fn lo_que_uso_para_empezar_una_cancion_se_devuelve_pronto() {
+    let mut b = Banco::listo();
+    b.avanzar(30_000);
+    b.otros.clear();
+    // A cuántos milisegundos se le pide al motor, mirando por un minuto.
+    let cuando = |b: &mut Banco| {
+        let mut veces = vec![];
+        for ms in (100..=60_000).step_by(100) {
+            b.avanzar(100);
+            if b.otros.contains(&Efecto::Adelgazar { motor: true }) {
+                veces.push(ms);
+            }
+            b.otros.clear();
+        }
+        veces
+    };
+    // En Linux también cuenta su programa, que recorre casi entero en cada canción.
+    let previsto: &[u64] = if cfg!(windows) { &[20_000] } else { &[3_000, 20_000] };
+    assert!(!b.app.va_a_recuperar());
+    b.suena(&uri(7), LISTA, 0);
+    assert!(b.app.va_a_recuperar());
+    assert_eq!(cuando(&mut b), previsto);
+    assert!(!b.app.va_a_recuperar());
+    // La siguiente puede partir sin que la música se detenga.
+    b.suena(&uri(8), LISTA, 0);
+    assert_eq!(cuando(&mut b), previsto);
+    // Si se pasan varias seguidas, se cuenta desde la última.
+    b.suena(&uri(9), LISTA, 0);
+    b.avanzar(2_000);
+    b.suena(&uri(10), LISTA, 0);
+    assert_eq!(cuando(&mut b), previsto);
+}
+
+#[test]
 fn desconectar_borra_todo() {
     let mut b = Banco::listo();
     b.suena(&uri(7), LISTA, 0);

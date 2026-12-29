@@ -164,6 +164,10 @@ jobs:
     needs: compilar
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        pasos: [real, musica]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -183,19 +187,21 @@ jobs:
           echo always | sudo tee /sys/kernel/mm/transparent_hugepage/enabled
           sudo swapoff --all
           sudo modprobe zram
+          # Algunas de estas máquinas ya lo traen andando, y así no se puede cambiar.
+          echo 1 | sudo tee /sys/block/zram0/reset
           echo zstd | sudo tee /sys/block/zram0/comp_algorithm
           echo 4G | sudo tee /sys/block/zram0/disksize
           sudo mkswap --quiet /dev/zram0
           sudo swapon --priority 100 /dev/zram0
-      - name: Usarla con el motor de Spotify y con cortafuegos
+      - name: ${{ matrix.pasos == 'real' && 'Usarla con el motor de Spotify y con cortafuegos' || 'Medir lo que ocupa mientras suena' }}
         run: |
           chmod +x sonus/Sonus sonus/simulacion/*
           /usr/bin/python3 herramientas/medir_linux.py --app sonus/simulacion/Sonus \
-            --motor sonus/simulacion/soloist_simulado --publicada sonus/Sonus --pasos real --x11
+            --motor sonus/simulacion/soloist_simulado --publicada sonus/Sonus --pasos ${{ matrix.pasos }} --x11
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: real
+          name: ${{ matrix.pasos }}
           retention-days: 7
           path: |
             medicion-linux/capturas

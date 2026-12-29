@@ -7,7 +7,8 @@ verdad: Sway para la ventana de Wayland, u Openbox para la de X11 con `--x11`. E
 
 Los paquetes que necesita están en `.github/workflows/probar-linux.yml`. Con `--pausa` espera los 10 minutos de verdad
 para medir el tercer caso. El paso `real` usa la app que se publica con el motor de Spotify y prueba los cortafuegos, y el
-paso `chip` se pone en el lugar de un servicio del sistema: solo sirven en una máquina que se vaya a botar.
+paso `chip` se pone en el lugar de un servicio del sistema: solo sirven en una máquina que se vaya a botar. El paso `musica`
+necesita systemd y que el intercambio quede comprimido en la RAM.
 """
 
 import argparse
@@ -1041,6 +1042,44 @@ def volver_a_usar(grupo):
     )
 
 
+def con_musica():
+    """Cuánto ocupa el motor mientras suena y al cambiar de canción.
+
+    El de Spotify no suena sin una cuenta. Uno de mentira usa la RAM como se vio que la usa él en un equipo con CachyOS.
+    """
+    global ENTORNO
+    antes = ENTORNO
+    motor, propio = CORRIDA / "con-musica" / A.motor.name, A.motor.read_bytes()
+    motor.parent.mkdir()
+    motor.write_bytes(propio + os.urandom((35 << 20) - len(propio)))
+    motor.chmod(0o755)
+    ENTORNO = antes | {"SONUS_MOTOR": str(motor), "SONUS_RAM_CON_MUSICA": "1"}
+    abrir_en_su_grupo(A.app)
+    esperar(lambda: control("motor")["conectado"], 30, "el motor")
+
+    def seguir(segundos):
+        """Lo que ocupa en cada segundo."""
+        inicio, cifras = time.time(), []
+        for s in range(segundos):
+            cifras.append(round(sum(memoria(p)["pss"] for p in motores())))
+            time.sleep(max(0, inicio + s + 1 - time.time()))
+        print("MB por segundo:", *cifras, flush=True)
+        return cifras
+
+    doble(*cancion(3))
+    seguir(35)
+    clic(*SIGUIENTE, pausa=0)
+    cambio = seguir(35)
+    RESULTADOS["motor con música, al cambiar de canción"] = cambio
+    comprobar(max(cambio[:4]) > 30, f"con cada canción el motor pasa por casi todo su programa ({max(cambio[:4])} MB)")
+    comprobar(max(cambio[8:15]) <= 15, f"a los 8 segundos ya lo devolvió ({max(cambio[8:15])} MB)")
+    comprobar(max(cambio[8:]) <= 20, f"y no vuelve a crecer ({max(cambio[8:])} MB)")
+    demoras = re.findall(r"en (\d+) µs", next(Path(ENTORNO["SONUS_DATOS"]).rglob("motor.log")).read_text())
+    comprobar(int(demoras[-1]) < 20_000, f"sin que la canción espere al disco ({', '.join(demoras)} µs)")
+    cerrar(A.app)
+    ENTORNO = antes
+
+
 def de_verdad():
     """Sin nada de mentira: se instala, descarga el motor de Spotify, lo enciende y le abre paso al celular.
 
@@ -1077,7 +1116,7 @@ def de_verdad():
     print(Path(f"/proc/{APP.pid}/cgroup").read_text().strip(), flush=True)
     esperar(lambda: len(motores()) >= 2, 30, "el motor otra vez")
     medir("motor real, recién encendido")
-    # A los 8 segundos de abrir la ventana se mira por otros 5 qué está usando, y se devuelve lo demás.
+    # A los 8 segundos de abrir la ventana se mira por otros 2 qué está usando, y se devuelve lo demás.
     time.sleep(10)
     queda = medir("motor real, después de devolver lo que no usa")["motor"]
     comprobar(queda < 4 and saluda() == "Sonus", f"el motor devuelve la memoria que no usa ({queda} MB) y sigue atendiendo")
@@ -1104,6 +1143,7 @@ PASOS = {
     "instalacion": instalacion,
     "borrar": borrar,
     "motor": con_motor,
+    "musica": con_musica,
     "real": de_verdad,
 }
 

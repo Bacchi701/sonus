@@ -16,6 +16,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const MARCA: &str = "SONUS_TRABAJO";
+/// Lo que un programa suelta, su biblioteca de C se lo guarda por si lo vuelve a pedir. Parte con estos límites, pero los sube
+/// cada vez que ve pasar un bloque más grande: después de una canción de 8 MB se guarda hasta 16. Fijos, no los sube.
+const MONTON: [(&str, &str); 2] =
+    [("MALLOC_TRIM_THRESHOLD_", "131072"), ("MALLOC_MMAP_THRESHOLD_", "131072")];
 /// Cuánto se espera a que un programa termine por las buenas.
 const POR_LAS_BUENAS: Duration = Duration::from_millis(1000);
 
@@ -231,7 +235,7 @@ impl Proceso {
 pub fn lanzar(orden: Orden) -> io::Result<Proceso> {
     let _ = orden.banderas;
     let mut c = Command::new(orden.exe);
-    c.args(orden.argumentos).current_dir(orden.carpeta).env(MARCA, &orden.trabajo.marca);
+    c.args(orden.argumentos).current_dir(orden.carpeta).envs(MONTON).env(MARCA, &orden.trabajo.marca);
     c.stdin(if orden.con_entrada { Stdio::piped() } else { Stdio::null() });
     let mut salida = None;
     if orden.con_salida {
@@ -316,6 +320,17 @@ mod pruebas {
         let mut texto = String::new();
         p.salida.take().unwrap().read_to_string(&mut texto).unwrap();
         assert_eq!(texto.split_ascii_whitespace().last(), Some("0"), "{texto}");
+    }
+
+    #[test]
+    fn su_biblioteca_de_c_no_se_guarda_cada_vez_mas() {
+        let trabajo = Trabajo::nuevo().unwrap();
+        let mut p = lanzar(Orden { con_salida: true, ..orden(&trabajo, "env", &[]) }).unwrap();
+        let mut entorno = String::new();
+        p.salida.take().unwrap().read_to_string(&mut entorno).unwrap();
+        for fijo in ["MALLOC_TRIM_THRESHOLD_=131072", "MALLOC_MMAP_THRESHOLD_=131072"] {
+            assert!(entorno.lines().any(|l| l == fijo), "{fijo}");
+        }
     }
 
     #[test]

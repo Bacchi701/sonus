@@ -1,37 +1,44 @@
-# De paso: qué suelta el núcleo según cómo se le pida, con el motor de verdad y sin cuenta.
+# De paso: cuánto ocupa el motor con música, con esta versión de Sonus y con las dos anteriores.
 name: Mirar
 on:
   push:
     paths:
       - .github/workflows/mirar.yml
-      - herramientas/mirar.py
 permissions:
   contents: read
+env:
+  OBJETIVO: x86_64-unknown-linux-musl
+  ESCRITORIO: >-
+    xvfb x11-utils x11-xkb-utils xdotool xclip wl-clipboard sway openbox dbus libglib2.0-bin python3-dbus python3-gi
+    python3-pil desktop-file-utils fontconfig fonts-noto-core
 jobs:
   mirar:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        version: [0101fcf, 54bcbdc, nueva]
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Mirar
-        shell: bash
+          fetch-depth: 0
+      - name: Compilar
         run: |
-          set +e
-          d=$(mktemp -d "$RUNNER_TEMP/m.XXXX"); mkdir "$d/app" "$d/datos" "$d/cache"
-          curl -fsS --proto '=https' -o "$d/s.tgz" https://soloist-builds.spotifycdn.com/soloist_release_x86_64.tar.gz
-          tar -xzf "$d/s.tgz" -C "$d/app" --no-same-owner
-          sudo apt-get -qq update >/dev/null 2>&1; sudo apt-get -qq install -y libatomic1 >/dev/null 2>&1
-          cat /proc/swaps; ls /sys/block; findmnt -no FSTYPE,OPTIONS -T "$d"; which mkfs.btrfs mkfs.xfs
-          sudo loginctl enable-linger "$(id -un)"; sesion=/run/user/$(id -u)
-          for _ in $(seq 50); do [ -S "$sesion/bus" ] && break; sleep 0.2; done
-          export XDG_RUNTIME_DIR=$sesion DBUS_SESSION_BUS_ADDRESS=unix:path=$sesion/bus
-          echo clave-falsa-solo-para-medir | "$d/app/soloist" setup-api-key -D "$d/datos"
-          python3 herramientas/mirar.py "$d/app/soloist" "$d/datos" "$d/cache"
-          # CachyOS se instala por omisión sobre btrfs.
-          truncate -s 600M "$d/btrfs.img"; mkfs.btrfs --quiet "$d/btrfs.img"; mkdir "$d/b"
-          sudo mount -o loop,compress=zstd:1 "$d/btrfs.img" "$d/b" && sudo chown "$(id -u)" "$d/b" && cp "$d/app/soloist" "$d/b/" && sync
-          python3 herramientas/mirar.py "$d/b/soloist" "$d/datos" "$d/cache"
-          sudo umount "$d/b"
-          rm -rf "$d"
+          sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends musl-tools $ESCRITORIO > /dev/null
+          rustup target add "$OBJETIVO"
+          compilar() { cargo build --release --locked --target "$OBJETIVO" --target-dir "$RUNNER_TEMP/t" --features simulacion "$@" 2>&1 | tail -1; }
+          mkdir "$RUNNER_TEMP/s"
+          compilar --example soloist_simulado && cp "$RUNNER_TEMP/t/$OBJETIVO/release/examples/soloist_simulado" "$RUNNER_TEMP/s/"
+          if [ ${{ matrix.version }} != nueva ]; then git worktree add --quiet "$RUNNER_TEMP/v" ${{ matrix.version }} && cd "$RUNNER_TEMP/v"; fi
+          compilar --bin Sonus && cp "$RUNNER_TEMP/t/$OBJETIVO/release/Sonus" "$RUNNER_TEMP/s/"
+      - name: Medir
+        run: |
+          uname -r; cat /sys/kernel/mm/lru_gen/enabled
+          echo always | sudo tee /sys/kernel/mm/transparent_hugepage/enabled
+          sudo swapoff --all; sudo modprobe zram; echo 1 | sudo tee /sys/block/zram0/reset
+          echo zstd | sudo tee /sys/block/zram0/comp_algorithm; echo 4G | sudo tee /sys/block/zram0/disksize
+          sudo mkswap --quiet /dev/zram0; sudo swapon --priority 100 /dev/zram0
+          /usr/bin/python3 herramientas/medir_linux.py --app "$RUNNER_TEMP/s/Sonus" --motor "$RUNNER_TEMP/s/soloist_simulado" --pasos musica --x11
+          cat /sys/block/zram0/mm_stat
