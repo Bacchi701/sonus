@@ -365,6 +365,8 @@ pub struct App {
     volumen_pendiente: Option<u8>,
     /// Canción que se puso sola, sin lista detrás.
     suelta: Option<String>,
+    /// La canción sola ya terminó. Si a esta hora no ha seguido otra, se dice por qué.
+    sin_parecida_en: Option<u64>,
     /// Última canción por la que hubo que reiniciar el motor.
     pegada: String,
     registro_en: Option<u64>,
@@ -446,6 +448,7 @@ impl App {
             despachar_en: None,
             volumen_pendiente: None,
             suelta: None,
+            sin_parecida_en: None,
             pegada: String::new(),
             registro_en: None,
             sin_entrar: None,
@@ -663,6 +666,7 @@ impl App {
             self.adelgazar_en,
             self.despachar_en,
             self.registro_en,
+            self.sin_parecida_en,
             self.reintentar_en,
             self.rotulo_en,
             self.borrar_hasta,
@@ -714,6 +718,9 @@ impl App {
         }
         if vencio(&mut self.reintentar_en) {
             self.encender(reloj);
+        }
+        if vencio(&mut self.sin_parecida_en) {
+            self.avisar_sin_parecida(reloj);
         }
         self.revisar_pedido(reloj);
         self.vigilar_motor(reloj);

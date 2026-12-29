@@ -30,6 +30,8 @@ const SOSPECHA_MS: u64 = 13_000;
 const ENCOLAR_MAXIMO: usize = 20;
 /// Lo que se deja sonar para pasar a la siguiente cuando el motor todavía no sabe cuál es.
 const FINAL_MS: u32 = 1_000;
+/// Cuánto se espera a que Spotify siga con otra canción antes de pensar que no lo va a hacer.
+const PARECIDA_MS: u64 = 8_000;
 /// Pasos de volumen que distingue Soloist.
 pub const PASOS_VOLUMEN: i32 = 16;
 
@@ -700,7 +702,11 @@ impl App {
         let es_sesion = matches!(suceso, Suceso::Sesion { .. });
         let es_foto = matches!(suceso, Suceso::Foto(_));
         let (sonaba, era_activo) = (self.rep.en_marcha(), self.rep.activo);
+        let terminaba = sonaba && self.termina_sola(reloj);
         let cambios = self.rep.aplicar(suceso, reloj);
+        if terminaba && !self.rep.en_marcha() {
+            self.sin_parecida_en = Some(reloj.mono + PARECIDA_MS);
+        }
         if es_sesion && !self.rep.conectado {
             self.fuera_de_la_cuenta(sonaba, reloj);
         } else if self.rep.conectado && self.motor != EstadoMotor::Listo {
@@ -734,6 +740,25 @@ impl App {
             self.ensuciar(Sucio::BANDA);
         }
         self.revisar_pedido(reloj);
+    }
+
+    /// A la canción que se puso sola le quedan segundos.
+    fn termina_sola(&self, reloj: Reloj) -> bool {
+        let pista = &self.rep.pista;
+        self.suelta.as_ref() == Some(&pista.uri)
+            && self.rep.posicion(reloj.mono).saturating_add(3 * FINAL_MS) >= pista.duracion_ms
+    }
+
+    /// Al terminar sin que siga otra, el motor queda en pausa en el comienzo de la misma.
+    pub(super) fn avisar_sin_parecida(&mut self, reloj: Reloj) {
+        let detenida = self.rep.marcha() == Marcha::Detenida || self.rep.posicion(reloj.mono) < FINAL_MS;
+        let misma = self.suelta.as_ref() == Some(&self.rep.pista.uri) && self.pedido.is_none();
+        if misma && detenida && !self.rep.en_marcha() && !self.rep.en_otra_parte() && self.medidas.is_some() {
+            self.anunciar(
+                "Spotify no siguió con otra canción. Revisa que Autoplay esté encendido en la configuración de su app.",
+                reloj,
+            );
+        }
     }
 
     /// La cuenta acaba de pasar a este equipo.

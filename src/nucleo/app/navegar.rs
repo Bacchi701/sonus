@@ -305,6 +305,8 @@ impl App {
                         self.panel.encabezado = encabezado_de(&f);
                         self.ensuciar(Sucio::PANEL);
                     }
+                    // Si mientras llegaba se cambió otra playlist, esto ya quedó viejo.
+                    self.poner_al_dia(seccion, false, reloj);
                 }
                 Paso::Nada => {}
             },

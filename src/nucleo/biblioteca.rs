@@ -47,6 +47,10 @@ pub struct Estante {
     total: Option<u32>,
     revisado: Option<u64>,
     en_camino: bool,
+    /// Se cambió algo desde aquí, y puede estar más allá de la primera página.
+    vencido: bool,
+    /// Lo que viene en camino se lee hasta el final aunque el comienzo sea el mismo.
+    entero: bool,
     pub fallo: bool,
 }
 
@@ -177,21 +181,27 @@ impl Biblioteca {
     /// Primera petición para poner al día una sección, si hace falta.
     pub fn actualizar(&mut self, s: Seccion, ahora: u64, forzar: bool) -> Option<Peticion> {
         let e = &mut self.estantes[s as usize];
-        let vigente = e.revisado.is_some_and(|r| ahora.saturating_sub(r) < VIGENCIA_MS);
+        let vigente = !e.vencido && e.revisado.is_some_and(|r| ahora.saturating_sub(r) < VIGENCIA_MS);
         if e.en_camino || vigente && !forzar {
             return None;
         }
         e.en_camino = true;
+        e.entero = std::mem::take(&mut e.vencido);
         e.fallo = false;
         e.nuevas.clear();
         Some(peticion(s, 0, None))
+    }
+
+    /// Algo de esta sección cambió en Spotify: hay que volver a leerla entera.
+    pub fn vencer(&mut self, s: Seccion) {
+        self.estantes[s as usize].vencido = true;
     }
 
     pub fn recibir(&mut self, s: Seccion, desde: u32, pagina: Pagina<Ficha>, ahora: u64) -> Paso {
         let e = &mut self.estantes[s as usize];
         let primera = desde == 0;
         let conocido = e.total.unwrap_or(e.fichas.len() as u32);
-        if primera && pagina.total == conocido && e.fichas.starts_with(&pagina.elementos) {
+        if primera && !e.entero && pagina.total == conocido && e.fichas.starts_with(&pagina.elementos) {
             e.en_camino = false;
             e.revisado = Some(ahora);
             return Paso::Nada;
@@ -226,6 +236,7 @@ impl Biblioteca {
     pub fn fallo(&mut self, s: Seccion) {
         let e = &mut self.estantes[s as usize];
         e.en_camino = false;
+        e.vencido |= e.entero;
         e.fallo = true;
         e.nuevas = Vec::new();
     }
@@ -313,6 +324,30 @@ mod pruebas {
         assert_eq!(b.recibir(Seccion::Listas, 0, pagina(0, 50, 70), 40), Paso::Nada);
         assert_eq!(b.actual().fichas.len(), 70);
         assert!(!b.actual().cargando());
+    }
+
+    #[test]
+    fn un_cambio_hecho_aqui_se_busca_en_todas_las_paginas() {
+        let mut b = Biblioteca::default();
+        let leer = |b: &mut Biblioteca, segunda| {
+            b.recibir(Seccion::Listas, 0, pagina(0, 50, 70), 0);
+            b.recibir(Seccion::Listas, 50, segunda, 0)
+        };
+        b.actualizar(Seccion::Listas, 0, false);
+        leer(&mut b, pagina(50, 70, 70));
+        let mut otra = pagina(50, 70, 70);
+        otra.elementos[3].total += 1;
+        b.vencer(Seccion::Listas);
+        assert!(b.actualizar(Seccion::Listas, 1, false).is_some(), "aunque esté recién revisada");
+        // Mientras llega se hace otro cambio: esta lectura puede ser de antes.
+        b.vencer(Seccion::Listas);
+        assert_eq!(leer(&mut b, otra), Paso::Guardar);
+        assert_eq!(b.estante(Seccion::Listas).fichas[53].total, 13);
+        assert!(b.actualizar(Seccion::Listas, 2, false).is_some());
+        b.fallo(Seccion::Listas);
+        assert!(b.actualizar(Seccion::Listas, 3, false).is_some(), "todavía falta leerla");
+        leer(&mut b, pagina(50, 70, 70));
+        assert!(b.actualizar(Seccion::Listas, 4, false).is_none());
     }
 
     #[test]

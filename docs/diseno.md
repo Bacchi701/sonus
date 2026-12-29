@@ -90,17 +90,17 @@ en una canción concreta.
 
 ## Canciones parecidas y playlists
 
-Las recomendaciones de la Web API están cerradas para apps nuevas, así que las parecidas las elige Spotify con su
-Reproducción automática. Eso solo ocurre si el motor abre la canción por sí sola: una lista de canciones sueltas mandada
+Las recomendaciones de la Web API están cerradas para apps nuevas, así que las parecidas las elige Spotify con Autoplay, su
+reproducción automática. Eso solo ocurre si el motor abre la canción por sí sola: una lista de canciones sueltas mandada
 por la Web API se detiene al terminar. Por eso una canción del buscador y «Descubrir parecidas» van directo a Soloist.
 
 Spotify elige lo que sigue recién cuando la canción termina. Hasta entonces la cola sale vacía y «Siguiente» no tendría a
 dónde ir: en ese caso Sonus salta al último segundo. Tampoco puede quedar puesto «Repetir», porque la canción no
-terminaría nunca.
+terminaría nunca. Si a los 8 segundos de terminar no ha seguido ninguna, la app dice que hay que revisar Autoplay.
 
 Para que el menú diga «Guardar» o «Quitar» sin demora, la app pregunta de una vez por las canciones que están a la vista,
 hasta 40 por consulta. Las playlists que se ofrecen son las propias y las colaborativas. Después de un cambio, la que está
-abierta se vuelve a leer sin perder el lugar.
+abierta se vuelve a leer sin perder el lugar, y la biblioteca lee todas las playlists para tener bien las cantidades.
 
 Las parecidas se probaron con el Spotify de mentira. Con el motor real se sabe por lo que cuentan otros proyectos, no
 porque se haya medido aquí.

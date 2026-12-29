@@ -91,8 +91,9 @@ impl App {
     /// Vuelve a leer una playlist que cambió, sin mover lo que se está mirando.
     fn lista_cambio(&mut self, lista: Uri, reloj: Reloj) {
         self.vencer_pistas(Destino::Ficha(lista));
+        self.biblioteca.vencer(Seccion::Listas);
         if self.medidas.is_some() {
-            self.poner_al_dia(Seccion::Listas, true, reloj);
+            self.poner_al_dia(Seccion::Listas, false, reloj);
         }
     }
 

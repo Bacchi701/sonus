@@ -772,6 +772,46 @@ fn siguiente_en_una_cancion_sola_va_al_final() {
 }
 
 #[test]
+fn si_no_sigue_ninguna_parecida_se_dice_que_revisar() {
+    let sola = |desde: u32| {
+        let mut b = buscando();
+        b.app.rep.activo = true;
+        b.hacer(|a, r| a.accionar(Accion::ReproducirFila(2), r));
+        b.suena(&uri(1), "", desde);
+        b.app.anuncio = None;
+        b
+    };
+    let avisa = |b: &Banco| b.app.anuncio.as_ref().is_some_and(|a| a.texto.contains("Autoplay"));
+    let al_comienzo =
+        |b: &Banco| Suceso::Posicion(Ancla { posicion_ms: 0, momento_ms: b.reloj().epoca, velocidad: 0.0 });
+
+    // Con Autoplay apagado, el motor vuelve al comienzo y se queda en pausa.
+    let mut b = sola(199_000);
+    b.marcha(Marcha::Pausada);
+    let comienzo = al_comienzo(&b);
+    b.suceso(comienzo);
+    b.avanzar(4_000);
+    assert!(!avisa(&b), "Spotify puede estar buscándola");
+    b.avanzar(4_000);
+    assert!(avisa(&b));
+
+    // Si sigue otra, no hay nada que decir.
+    let mut b = sola(199_000);
+    b.marcha(Marcha::Pausada);
+    b.suena(&uri(77), "", 0);
+    b.avanzar(9_000);
+    assert!(!avisa(&b));
+
+    // Tampoco si la pausó la persona, en el medio o casi al final.
+    for desde in [100_000, 198_000] {
+        let mut b = sola(desde);
+        b.marcha(Marcha::Pausada);
+        b.avanzar(9_000);
+        assert!(!avisa(&b), "{desde}");
+    }
+}
+
+#[test]
 fn descubrir_parecidas_deja_la_cancion_sola() {
     let mut b = Banco::listo();
     b.llenar();
@@ -986,6 +1026,23 @@ fn agregar_a_una_playlist_y_quitar_de_ella() {
     b.hacer(|a, r| a.comando(Comando::QuitarDeLista, r));
     b.responder(es_cambio, Err(FallaApi::SinInternet));
     assert_eq!(anuncio(&b), FallaApi::SinInternet.mensaje());
+}
+
+#[test]
+fn dos_cambios_seguidos_dejan_las_cantidades_al_dia() {
+    let mut b = en_una_propia();
+    for n in [1, 2] {
+        en_menu(&mut b, Accion::Fila(3));
+        b.hacer(|a, r| a.comando(Comando::AgregarALista(ficha(n, "").uri), r));
+        b.responder(es_cambio, Ok(Datos::Hecho));
+    }
+    let es_estante = |a: &Asunto| matches!(a, Asunto::Estante { .. });
+    let fichas = || Ok(Datos::Fichas(Pagina::de(vec![ficha(1, "Antología"), ficha(2, "Asado & más")], 2)));
+    for quedan in [1, 0] {
+        b.responder(es_estante, fichas());
+        // La primera lectura pudo salir antes del segundo cambio.
+        assert_eq!(b.api.iter().filter(|(a, _)| es_estante(a)).count(), quedan);
+    }
 }
 
 #[test]

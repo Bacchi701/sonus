@@ -112,8 +112,8 @@ quitarla de la que estás mirando, ir a su álbum o a cualquiera de sus artistas
 cambies una playlist, el navegador te pedirá aceptar ese permiso.
 
 Una canción elegida en el buscador suena sola y después Spotify sigue con otras parecidas. **Descubrir parecidas**, en el
-menú, hace lo mismo desde cualquier parte. Para eso la **Reproducción automática** tiene que estar encendida en los
-ajustes de Spotify.
+menú, hace lo mismo desde cualquier parte. Para eso, **Autoplay** tiene que estar encendido en la configuración de la app
+de Spotify. Si al terminar no sigue ninguna, Sonus te lo recuerda.
 
 En los ajustes puedes hacer que parta con el equipo, igualar el volumen entre canciones y elegir colores claros u
 oscuros. Si no eliges, siguen a los del sistema.
