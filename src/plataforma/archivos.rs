@@ -178,6 +178,7 @@ fn borrar_con_cache(rutas: &[PathBuf], plazo: Duration) -> Vec<PathBuf> {
     let quedan = vaciar(base(), rutas, la_otra().as_deref(), plazo);
     #[cfg(target_os = "linux")]
     let quedan = {
+        super::cripto::olvidar();
         let cache = ruta(CACHE);
         [quedan, vaciar(&cache, std::slice::from_ref(&cache), None, plazo)].concat()
     };

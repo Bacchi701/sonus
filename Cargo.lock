@@ -609,6 +609,7 @@ dependencies = [
  "harfrust",
  "kbvm",
  "libc",
+ "openssl-probe",
  "ring",
  "rustls",
  "rustls-native-certs",

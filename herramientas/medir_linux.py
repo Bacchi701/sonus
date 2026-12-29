@@ -11,6 +11,7 @@ paso `chip` se pone en el lugar de un servicio del sistema: solo sirven en una m
 """
 
 import argparse
+import ctypes
 import json
 import os
 import pty
@@ -618,7 +619,8 @@ def sin_bandeja():
 
 
 def con_chip():
-    """Si el equipo cifra con un chip lento, la ventana se abre igual de rápido. Solo las canciones llegan después."""
+    """Si el equipo cifra con un chip lento, la ventana se abre igual de rápido y las canciones llegan después. Eso pasa una
+    sola vez: hasta que se cierre la sesión, la llave la recuerda el sistema."""
     global ENTORNO
     antes, aparte = ENTORNO, CREDENCIALES.with_suffix(".aparte")
     datos = CORRIDA / "chip"
@@ -627,19 +629,27 @@ def con_chip():
         sudo("mv", CREDENCIALES, aparte)
     lanzar("sudo", sys.executable, "-B", __file__, "--chip-de-mentira")
     esperar(CREDENCIALES.exists, motivo="el chip de mentira")
+
+    def abrir_y_esperar(toma):
+        control("olvidar-pedidos")
+        inicio = time.time()
+        abrir()
+        se_ve = time.time() - inicio
+        foto(toma)
+        esperar(lambda: any("/me/tracks" in p for p in control("pedidos")), motivo="las canciones")
+        return se_ve, time.time() - inicio
+
     try:
         abrir()
         preparar()
         cerrar()
         guardado = (datos / "sesion.bin").read_bytes()
         comprobar(guardado.startswith(b"sonus-systemd-1\n"), "el permiso queda cifrado con el chip")
-        control("olvidar-pedidos")
-        inicio = time.time()
-        abrir()
-        se_ve = time.time() - inicio
-        foto("32-chip-lento")
-        esperar(lambda: any("/me/tracks" in p for p in control("pedidos")), motivo="las canciones")
-        cargan = time.time() - inicio
+        _, cargan = abrir_y_esperar("31-misma-sesion")
+        comprobar(cargan < DEMORA_DEL_CHIP - 1, f"mientras dura la sesión no se espera al chip: las canciones cargan en {cargan:.1f} s")
+        cerrar()
+        comprobar(olvidar_la_llave(), "la llave estaba en el llavero de la cuenta")
+        se_ve, cargan = abrir_y_esperar("32-chip-lento")
         bien = se_ve < DEMORA_DEL_CHIP - 1 < cargan < 2 * DEMORA_DEL_CHIP
         comprobar(bien, f"la ventana no espera al chip: se ve en {se_ve:.1f} s, y las canciones cargan en {cargan:.1f} s")
         cerrar()
@@ -651,6 +661,14 @@ def con_chip():
         if aparte.exists():
             sudo("mv", aparte, CREDENCIALES)
         ENTORNO = antes
+
+
+def olvidar_la_llave():
+    """Lo que hace el sistema al cerrar la sesión. Dice si la llave estaba."""
+    keyctl, cuenta, quitar, buscar = 250, -4, 9, 10
+    nucleo = ctypes.CDLL(None).syscall
+    cual = nucleo(keyctl, buscar, cuenta, b"user", b"sonus", 0)
+    return cual > 0 and nucleo(keyctl, quitar, cual, cuenta) == 0
 
 
 def borrar():
@@ -992,15 +1010,16 @@ def crecer_y_volver(reposo):
     inicio = time.time()
     while motor() > reposo + 6 and time.time() - inicio < 150:
         time.sleep(1)
-    # Lo que se use de nuevo hay que leerlo del disco. Aquí se ve cuánto se nota.
-    demoras = [volver_a_usar(grupo), volver_a_usar(grupo)]
-    print("tras recuperar: " + "; la segunda vez, ".join(demoras), flush=True)
     quedo, demora = medir("motor real, tras crecer con la ventana abierta", 2)["motor"], time.time() - inicio
-    comprobar(quedo <= reposo + 6 and saluda() == "Sonus", f"lo recupera sin cerrar la ventana: {quedo} MB a los {demora:.0f} s")
+    comprobar(quedo <= reposo + 6, f"lo recupera sin cerrar la ventana: {quedo} MB a los {demora:.0f} s")
+    # Lo que se le quitó tiene que seguir a mano: si no, lo que se le pida después espera al disco.
+    lecturas, dicho = volver_a_usar(grupo)
+    print(f"tras recuperar, {dicho}; la segunda vez, {volver_a_usar(grupo)[1]}", flush=True)
+    comprobar(lecturas <= 40 and saluda() == "Sonus", f"y lo próximo que hace no espera al disco ({lecturas} lecturas)")
 
 
 def volver_a_usar(grupo):
-    """Le pide algo al motor y a la app, y cuenta qué leyeron del disco y cuánto se detuvieron a esperarlo."""
+    """Le pide algo al motor y a la app, y cuenta cuántas veces leyeron del disco y cuánto se detuvieron a esperarlo."""
 
     def cuenta():
         lecturas = re.search(r"^pgmajfault (\d+)", (grupo / "memory.stat").read_text(), re.M)[1]
@@ -1013,9 +1032,10 @@ def volver_a_usar(grupo):
     clic(244, 592)
     clic(100, 592)
     despues = cuenta()
-    return (
+    lecturas, espera = despues[0] - lecturas, despues[1] - espera
+    return lecturas, (
         f"el motor contesta en {float(respuesta) * 1000:.1f} ms, y entre él y dos clics en la ventana leen del disco "
-        f"{despues[0] - lecturas} veces y lo esperan {despues[1] - espera:.1f} ms"
+        f"{lecturas} veces y lo esperan {espera:.1f} ms"
     )
 
 

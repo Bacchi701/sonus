@@ -60,6 +60,9 @@ mod fuentes;
 #[path = "linux/letras.rs"]
 mod letras;
 #[cfg(target_os = "linux")]
+#[path = "linux/llavero.rs"]
+mod llavero;
+#[cfg(target_os = "linux")]
 #[path = "linux/marco.rs"]
 mod marco;
 #[cfg(target_os = "linux")]

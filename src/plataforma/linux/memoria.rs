@@ -187,6 +187,10 @@ fn recuperar_en(grupo: &Path, procesos: &[u32], vistazo: Duration) {
         // El cero es para que solo suelte copias de lo que está en el disco: nada va a dar al intercambio. Los núcleos
         // anteriores al 6.9 no lo entienden, y ahí todo queda como estaba.
         let _ = fs::write(grupo.join("memory.reclaim"), format!("{cuanto} swappiness=0"));
+        // Windows deja a mano lo que le quita a un programa. Linux lo bota, y lo primero que hiciera el motor después
+        // tendría que esperar al disco: la próxima canción, por ejemplo. La copia que se trae no se le cuenta a nadie, y el
+        // sistema la suelta si le falta RAM.
+        procesos.iter().for_each(|id| traer_copia(Path::new(&format!("/proc/{id}/exe"))));
     }
 }
 
@@ -251,13 +255,14 @@ fn sobrante(estado: &str, usado: u64) -> Option<u64> {
     Some(del_disco.saturating_sub(usado)).filter(|n| *n >= SOBRANTE_MINIMO)
 }
 
-/// Suelta la copia que el sistema guarda en la RAM del programa del motor, si nadie lo está usando. Al leerse de nuevo
-/// se le cuenta a este grupo, que es la única manera de poder recuperarla después: lo que se leyó antes de abrir la app
-/// se le cuenta a otro.
+/// Trae a la RAM el programa del motor, para que no parta leyéndolo a saltos. Si el sistema ya guardaba una copia la suelta
+/// antes: al leerse de nuevo se le cuenta a este grupo, que es la única manera de poder recuperarla después. Lo que se leyó
+/// antes de abrir la app se le cuenta a otro.
 pub fn leer_de_nuevo(programa: &Path) {
     if grupo().is_some_and(|g| esta_solo(&g, &[std::process::id()])) {
         soltar_copia(programa);
     }
+    traer_copia(programa);
 }
 
 fn soltar_copia(ruta: &Path) {
@@ -266,9 +271,20 @@ fn soltar_copia(ruta: &Path) {
     }
 }
 
+/// Le pide al sistema una copia en la RAM de un archivo entero. No espera a que la termine, y lo que ya tenía no lo lee otra
+/// vez.
+fn traer_copia(ruta: &Path) {
+    /// De un pedido más grande el núcleo puede leer solo el comienzo.
+    const TROZO: i64 = 128 * 1024;
+    let Ok(f) = File::open(ruta) else { return };
+    let largo = f.metadata().map_or(0, |m| m.len() as i64);
+    for desde in (0..largo).step_by(TROZO as usize) {
+        unsafe { libc::posix_fadvise(f.as_raw_fd(), desde, TROZO, libc::POSIX_FADV_WILLNEED) };
+    }
+}
+
 #[cfg(test)]
 mod pruebas {
-    use std::io::Write;
     use std::process::{Child, Command, Stdio};
     use std::ptr;
 
@@ -401,11 +417,11 @@ Anonymous:             0 kB
     struct Dormido(Child);
 
     impl Dormido {
-        fn nuevo() -> Self {
+        fn nuevo(consola: &Path) -> Self {
             let guion = "x=$(head -c 4194304 /dev/zero | tr '\\0' x); echo ${#x}; read y";
             let (entrada, salida) = (Stdio::piped(), Stdio::piped());
             let mut otro =
-                Command::new("sh").args(["-c", guion]).stdin(entrada).stdout(salida).spawn().unwrap();
+                Command::new(consola).args(["-c", guion]).stdin(entrada).stdout(salida).spawn().unwrap();
             let mut linea = String::new();
             BufReader::new(otro.stdout.take().unwrap()).read_line(&mut linea).unwrap();
             assert_eq!(linea, "4194304\n");
@@ -440,7 +456,7 @@ Anonymous:             0 kB
 
     #[test]
     fn le_pide_al_nucleo_lo_que_no_se_uso_en_un_rato() {
-        let otro = Dormido::nuevo();
+        let otro = Dormido::nuevo(Path::new("sh"));
         let carpeta = grupo_de_mentira("propio", &[otro.id()]);
         let tocado = || {
             let texto = fs::read_to_string(format!("/proc/{}/smaps_rollup", otro.id())).unwrap();
@@ -469,17 +485,70 @@ Anonymous:             0 kB
         fs::remove_dir_all(carpeta).unwrap();
     }
 
+    /// Una consola del porte del motor, que ningún otro programa está usando.
+    struct Programa(PathBuf);
+
+    impl Programa {
+        fn nuevo(nombre: &str) -> Self {
+            // En la carpeta temporal no sirve: en muchas distribuciones vive en la RAM.
+            let ruta = Path::new("/var/tmp").join(format!("sonus-{nombre}-{}", std::process::id()));
+            // Lo escribe otro proceso, porque el sistema no deja ejecutar un archivo que alguien tiene abierto para escribir.
+            let guion =
+                "{ cat /bin/sh; head -c 8388608 /dev/zero; } >\"$0\" && chmod +x \"$0\" && sync \"$0\"";
+            assert!(Command::new("sh").args(["-c", guion]).arg(&ruta).status().unwrap().success());
+            Self(ruta)
+        }
+
+        fn paginas(&self) -> usize {
+            fs::metadata(&self.0).unwrap().len().div_ceil(4096) as usize
+        }
+
+        /// Si llega entero a la RAM en un rato: el sistema lo lee por su cuenta.
+        fn llega_a_la_ram(&self) -> bool {
+            let limite = Instant::now() + Duration::from_secs(10);
+            while en_la_ram(&self.0) < self.paginas() {
+                if Instant::now() > limite {
+                    return false;
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+            true
+        }
+    }
+
+    impl Drop for Programa {
+        fn drop(&mut self) {
+            let _ = fs::remove_file(&self.0);
+        }
+    }
+
     #[test]
     fn suelta_la_copia_que_el_sistema_guarda_de_un_archivo() {
-        // En la carpeta temporal no sirve: en muchas distribuciones vive en la RAM.
-        let ruta = Path::new("/var/tmp").join(format!("sonus-copia-{}", std::process::id()));
-        let mut f = File::create(&ruta).unwrap();
-        f.write_all(&vec![7; 4 << 20]).unwrap();
-        f.sync_all().unwrap();
-        assert!(en_la_ram(&ruta) > 1000);
-        soltar_copia(&ruta);
-        assert_eq!(en_la_ram(&ruta), 0);
-        fs::remove_file(ruta).unwrap();
+        let programa = Programa::nuevo("copia");
+        assert_eq!(en_la_ram(&programa.0), programa.paginas());
+        soltar_copia(&programa.0);
+        assert_eq!(en_la_ram(&programa.0), 0);
+    }
+
+    #[test]
+    fn el_motor_se_lee_entero_antes_de_partir() {
+        let programa = Programa::nuevo("por-partir");
+        soltar_copia(&programa.0);
+        leer_de_nuevo(&programa.0);
+        assert!(programa.llega_a_la_ram(), "{} de {}", en_la_ram(&programa.0), programa.paginas());
+    }
+
+    #[test]
+    fn lo_que_recupera_queda_a_mano_sin_ir_al_disco() {
+        let programa = Programa::nuevo("recuperado");
+        let otro = Dormido::nuevo(&programa.0);
+        // Es lo que hace el núcleo cuando se le pide la memoria del grupo.
+        soltar_copia(&programa.0);
+        assert!(en_la_ram(&programa.0) < programa.paginas() / 2);
+        let carpeta = grupo_de_mentira("a-mano", &[otro.id()]);
+        recuperar_en(&carpeta, &[otro.id()], Duration::ZERO);
+        assert!(programa.llega_a_la_ram(), "{} de {}", en_la_ram(&programa.0), programa.paginas());
+        fs::remove_dir_all(carpeta).unwrap();
     }
 
     /// Páginas de un archivo que están en la RAM, las use quien las use.

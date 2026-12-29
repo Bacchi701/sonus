@@ -14,6 +14,7 @@ use std::time::Duration;
 
 use ring::aead::{AES_256_GCM, Aad, LessSafeKey, NONCE_LEN, Nonce, UnboundKey};
 
+use super::llavero::Llavero;
 use crate::nucleo::codificar::{base64, de_base64};
 use crate::nucleo::json::{Escritor, Lector};
 
@@ -47,7 +48,7 @@ const NOMBRE: &str = "sonus";
 const CON_SYSTEMD: &[u8] = b"sonus-systemd-1\n";
 const CON_PERMISOS: &[u8] = b"sonus-permisos-1\n";
 
-static COFRE: LazyLock<Cofre> = LazyLock::new(|| Cofre::nuevo(SERVICIO));
+static COFRE: LazyLock<Cofre> = LazyLock::new(|| Cofre::nuevo(SERVICIO, Llavero::DE_LA_CUENTA));
 
 /// Deja lista la llave, que en un equipo con chip TPM puede tardar unos segundos. Después `proteger` es inmediato.
 pub fn preparar() {
@@ -61,6 +62,11 @@ pub fn proteger(datos: &[u8]) -> Option<Vec<u8>> {
 /// Si la llave no se ha leído todavía, puede tardar lo mismo que `preparar`.
 pub fn desproteger(datos: &[u8]) -> Option<Vec<u8>> {
     COFRE.desproteger(datos)
+}
+
+/// Lo que se cifre después lleva otra llave, y de esta no queda nada.
+pub fn olvidar() {
+    COFRE.olvidar();
 }
 
 /// La llave con que se cifra. La inventa la app, y en el disco solo queda como la devolvió systemd.
@@ -84,7 +90,8 @@ impl Llave {
     fn leer(cofre: &Cofre, cifrada: &str) -> Option<Self> {
         let pedido =
             Escritor::nuevo().texto("name", NOMBRE).texto("blob", cifrada).texto("scope", "user").fin();
-        let clara = de_base64(&cofre.pedir("Decrypt", &pedido, "data")?)?.try_into().ok()?;
+        let clara: [u8; 32] = de_base64(&cofre.pedir("Decrypt", &pedido, "data")?)?.try_into().ok()?;
+        cofre.llavero.guardar(NOMBRE, &clara);
         Some(Self { cifrada: cifrada.into(), clara })
     }
 
@@ -109,20 +116,28 @@ impl Llave {
     }
 }
 
-/// Recuerda la llave mientras la app está abierta, para no volver a preguntarle a systemd.
+/// Recuerda la llave para no volver a preguntarle a systemd. Mientras la app está abierta la tiene ella, y después queda en
+/// el llavero de la cuenta hasta que se cierre la sesión. Eso no se la muestra a nadie más: a cualquier programa de la misma
+/// cuenta systemd también se la entregaría.
 struct Cofre {
     servicio: PathBuf,
+    llavero: Llavero,
     /// Vacío si todavía no se busca, y `Some(None)` si no hay cómo tener una.
     llave: Mutex<Option<Option<Llave>>>,
 }
 
 impl Cofre {
-    fn nuevo(servicio: &str) -> Self {
-        Self { servicio: servicio.into(), llave: Mutex::new(None) }
+    fn nuevo(servicio: &str, llavero: Llavero) -> Self {
+        Self { servicio: servicio.into(), llavero, llave: Mutex::new(None) }
     }
 
     fn preparar(&self) {
         self.con_llave(|_| ());
+    }
+
+    fn olvidar(&self) {
+        *self.llave.lock().unwrap() = None;
+        self.llavero.borrar(NOMBRE);
     }
 
     fn con_llave<R>(&self, usar: impl FnOnce(Option<&Llave>) -> R) -> R {
@@ -140,12 +155,15 @@ impl Cofre {
             return datos.strip_prefix(CON_PERMISOS).map(<[u8]>::to_vec);
         };
         let fin = resto.iter().position(|b| *b == b'\n')?;
-        let cifrada = std::str::from_utf8(&resto[..fin]).ok()?;
+        let (cifrada, sobre) = (std::str::from_utf8(&resto[..fin]).ok()?, &resto[fin + 1..]);
         let mut llave = self.llave.lock().unwrap();
         if !llave.iter().flatten().any(|l| l.cifrada == cifrada) {
-            *llave = Some(Some(Llave::leer(self, cifrada)?));
+            // La del llavero puede ser de otro permiso.
+            let recordada = self.llavero.leer(NOMBRE).map(|clara| Llave { cifrada: cifrada.into(), clara });
+            let recordada = recordada.filter(|l| l.abrir(sobre).is_some());
+            *llave = Some(Some(recordada.or_else(|| Llave::leer(self, cifrada))?));
         }
-        llave.as_ref()?.as_ref()?.abrir(&resto[fin + 1..])
+        llave.as_ref()?.as_ref()?.abrir(sobre)
     }
 
     /// Llama a un método del servicio y devuelve uno de los textos de la respuesta. El protocolo es Varlink: un JSON
@@ -221,7 +239,7 @@ mod pruebas {
 
     #[test]
     fn sin_systemd_queda_con_sus_permisos() {
-        let cofre = Cofre::nuevo("/no/existe");
+        let cofre = Cofre::nuevo("/no/existe", Llavero::de_prueba());
         let guardado = cofre.proteger(SECRETO);
         assert!(guardado.starts_with(CON_PERMISOS));
         assert_eq!(cofre.desproteger(&guardado).unwrap(), SECRETO);
@@ -244,6 +262,7 @@ mod pruebas {
     struct Falso {
         ruta: PathBuf,
         pedidos: Arc<Mutex<Vec<String>>>,
+        sesion: Llavero,
     }
 
     impl Falso {
@@ -258,7 +277,7 @@ mod pruebas {
                     anotados.lock().unwrap().push(Self::contestar(conexion.unwrap(), como));
                 }
             });
-            Self { ruta, pedidos }
+            Self { ruta, pedidos, sesion: Llavero::de_prueba() }
         }
 
         fn contestar(mut c: UnixStream, como: Como) -> String {
@@ -299,7 +318,12 @@ mod pruebas {
 
         /// Lo que hace la app al abrirse: no se acuerda de nada.
         fn cofre(&self) -> Cofre {
-            Cofre::nuevo(self.ruta.to_str().unwrap())
+            Cofre::nuevo(self.ruta.to_str().unwrap(), self.sesion)
+        }
+
+        /// La persona cierra su sesión y entra de nuevo.
+        fn otra_sesion(&mut self) {
+            self.sesion = Llavero::de_prueba();
         }
 
         fn pedidos(&self) -> Vec<String> {
@@ -314,7 +338,7 @@ mod pruebas {
         assert!(guardado.starts_with(CON_SYSTEMD));
         assert!(!contiene(&guardado, b"permiso") && !contiene(&guardado, base64(SECRETO).as_bytes()));
         assert_eq!(s.cofre().desproteger(&guardado).unwrap(), SECRETO);
-        assert_eq!(Cofre::nuevo("/no/existe").desproteger(&guardado), None);
+        assert_eq!(Cofre::nuevo("/no/existe", Llavero::de_prueba()).desproteger(&guardado), None);
         let (llave, sobre) = (CON_SYSTEMD.len(), CON_SYSTEMD.len() + base64(&[0; 32]).len());
         assert_ne!(guardado[llave..sobre], s.cofre().proteger(SECRETO)[llave..sobre], "la llave es al azar");
         // Lo que cambió en el disco no pasa por bueno: ni la llave ni nada de lo que va después.
@@ -329,7 +353,7 @@ mod pruebas {
     /// Con un chip TPM cada pedido puede tardar segundos, y el permiso se guarda cada hora.
     #[test]
     fn a_systemd_se_le_pregunta_lo_menos_posible() {
-        let s = Falso::nuevo("contado", Como::Bien);
+        let mut s = Falso::nuevo("contado", Como::Bien);
         let cofre = s.cofre();
         cofre.preparar();
         assert_eq!(
@@ -345,14 +369,39 @@ mod pruebas {
         let despues = s.cofre();
         assert_eq!(despues.desproteger(&otro).unwrap(), SECRETO);
         let tercero = despues.proteger(b"el de una hora mas tarde");
-        assert_eq!(s.pedidos(), ["Decrypt"], "sigue con la misma llave");
+        assert_eq!(s.pedidos(), [""; 0], "la recuerda el sistema mientras no se cierre la sesión");
+
+        s.otra_sesion();
         let otro_dia = s.cofre();
-        otro_dia.preparar();
-        assert_eq!(
-            otro_dia.desproteger(&tercero).unwrap(),
-            b"el de una hora mas tarde",
-            "vale la del archivo"
-        );
+        assert_eq!(otro_dia.desproteger(&tercero).unwrap(), b"el de una hora mas tarde");
+        let cuarto = otro_dia.proteger(SECRETO);
+        assert_eq!(s.pedidos(), ["Decrypt"], "sigue con la misma llave");
+        let con_otra = s.cofre();
+        con_otra.preparar();
+        assert_eq!(con_otra.desproteger(&cuarto).unwrap(), SECRETO, "vale la del archivo");
+    }
+
+    #[test]
+    fn si_la_recordada_no_abre_el_archivo_se_pregunta_de_nuevo() {
+        let s = Falso::nuevo("ajena", Como::Bien);
+        let guardado = s.cofre().proteger(SECRETO);
+        s.pedidos();
+        s.sesion.guardar(NOMBRE, &[7; 32]);
+        assert_eq!(s.cofre().desproteger(&guardado).unwrap(), SECRETO);
+        assert_eq!(s.pedidos(), ["Decrypt"]);
+    }
+
+    #[test]
+    fn al_borrar_los_datos_tampoco_queda_la_llave() {
+        let s = Falso::nuevo("olvidada", Como::Bien);
+        let cofre = s.cofre();
+        cofre.proteger(SECRETO);
+        assert!(s.sesion.leer::<32>(NOMBRE).is_some());
+        cofre.olvidar();
+        assert_eq!(s.sesion.leer::<32>(NOMBRE), None);
+        s.pedidos();
+        cofre.proteger(SECRETO);
+        assert_eq!(s.pedidos(), ["Encrypt", "Decrypt"], "para la cuenta que entre después hace otra");
     }
 
     /// Con el servicio de verdad, donde lo hay: systemd 256 o más nuevo, y no en un contenedor.
@@ -361,10 +410,10 @@ mod pruebas {
         if !Path::new(SERVICIO).exists() {
             return eprintln!("en este equipo no está {SERVICIO}");
         }
-        let guardado = Cofre::nuevo(SERVICIO).proteger(SECRETO);
+        let guardado = Cofre::nuevo(SERVICIO, Llavero::de_prueba()).proteger(SECRETO);
         assert!(guardado.starts_with(CON_SYSTEMD), "{}", String::from_utf8_lossy(&guardado[..24]));
         assert!(!contiene(&guardado, b"permiso") && !contiene(&guardado, base64(SECRETO).as_bytes()));
-        assert_eq!(Cofre::nuevo(SERVICIO).desproteger(&guardado).unwrap(), SECRETO);
+        assert_eq!(Cofre::nuevo(SERVICIO, Llavero::de_prueba()).desproteger(&guardado).unwrap(), SECRETO);
     }
 
     #[test]

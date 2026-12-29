@@ -185,8 +185,10 @@ buscar equipos en la red, que en Android se llama «Dispositivos cercanos» y en
 en su lista.
 
 **El permiso.** Donde hay un chip TPM, systemd lo usa, y contestar puede tomarle varios segundos. Por eso solo se le pide una
-llave, y una sola vez: con ella la app cifra el permiso cada vez que Spotify lo renueva. Se lee cuando hace falta la primera
-lista, con la ventana ya abierta.
+llave, con la que la app cifra el permiso cada vez que Spotify lo renueva, y solo la primera vez que se abre después de entrar
+al equipo. Entre una apertura y otra queda en el llavero que el núcleo le guarda a cada cuenta, que se borra al cerrar la
+sesión: no se la muestra a nadie nuevo, porque a cualquier programa de la misma cuenta systemd también se la entregaría. Se lee
+cuando hace falta la primera lista, con la ventana ya abierta.
 
 **La memoria** es la columna Memoria del Monitor del sistema de Plasma, que los demás monitores llaman PSS: cada parte que
 se comparte con otros programas se divide entre los que la usan. Medida en Plasma 6.8 con el mismo archivo que se publica y
@@ -214,10 +216,14 @@ la música se cortaría. En vez de eso se recupera lo que no usa. El motor se ca
 parte chica: sin cuenta, 0,4 de 25 MB en cinco segundos. Al abrir y cerrar la ventana, al empezar a sonar y cada vez que
 crece 8 MB, Sonus mira por cinco segundos qué está usando y le pide al núcleo que recupere el resto, a lo más cada dos
 minutos. Si con dos veces seguidas no baja, eso es lo que necesita y no se lo molesta más. Los datos del motor no entran en
-la cuenta de lo que usa, porque no se pueden recuperar así: sumarlos podría hacer creer que no sobra nada. Lo que se recupera
-son copias de lo que ya está en el disco, así que nada va a dar al intercambio y lo que haga falta vuelve solo. En reposo
-queda en 7 MB. Con música no se pudo medir.
-El motor además parte con las páginas grandes apagadas, porque CachyOS reparte la memoria de a 2 MB aunque se use una parte.
+la cuenta de lo que usa, porque no se pueden recuperar así: sumarlos podría hacer creer que no sobra nada. En reposo queda en
+7 MB. Con música no se pudo medir. El motor además parte con las páginas grandes apagadas, porque CachyOS reparte la memoria de
+a 2 MB aunque se use una parte.
+
+Lo que se recupera son copias de lo que ya está en el disco, así que nada va a dar al intercambio y lo que haga falta vuelve
+solo. Pero Windows deja a mano lo que le quita a un programa, y Linux lo bota: lo primero que hicieran después el motor o la
+app, como cambiar de canción, esperaría al disco. Por eso Sonus pide enseguida que esos dos programas se lean de nuevo. Quedan
+en la memoria que el sistema usa para sus copias, que no se le cuenta a ningún programa y que suelta sola si le falta.
 
 Eso solo se puede en un grupo de procesos propio, que es como abren los programas Plasma y GNOME, y con un núcleo 6.9 o más
 nuevo. En Cinnamon, XFCE o MATE todos comparten uno, y la app no toca la memoria de los demás: el motor queda como está.
