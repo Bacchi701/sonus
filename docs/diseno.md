@@ -102,6 +102,15 @@ Para que el menú diga «Guardar» o «Quitar» sin demora, la app pregunta de u
 hasta 40 por consulta. Las playlists que se ofrecen son las propias y las colaborativas. Después de un cambio, la que está
 abierta se vuelve a leer sin perder el lugar, y la biblioteca lee todas las playlists para tener bien las cantidades.
 
+Cómo se llama una playlist nueva, qué nombre ponerle a otra y si de verdad se elimina se pregunta dentro de la misma
+ventana, en un cuadro dibujado encima de lo demás. No hay otra ventana ni otro campo de texto: el del buscador se muda al
+cuadro mientras está abierto. Entre letra y letra solo se dibuja ese campo.
+
+El nombre nuevo, o la falta de la eliminada, se ve antes de que Spotify conteste. Si no acepta el cambio, vuelve a quedar
+como estaba y la app dice por qué. Por un minuto vale más lo que se hizo aquí que lo que se lea, porque esa lectura pudo
+salir antes del cambio. Spotify no tiene cómo borrar una playlist: la da por eliminada cuando quien la creó la saca de su
+biblioteca, y eso es lo que hace Sonus.
+
 Las parecidas se probaron con el Spotify de mentira. Con el motor real se sabe por lo que cuentan otros proyectos, no
 porque se haya medido aquí.
 
@@ -300,4 +309,4 @@ ejecutable.
 
 ## Fuera de alcance
 
-Letras, podcasts como sección propia, cambiar el nombre o el orden de una playlist, ecualizador y reproducción sin conexión.
+Letras, podcasts como sección propia, cambiar el orden de una playlist, ecualizador y reproducción sin conexión.

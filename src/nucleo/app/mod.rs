@@ -4,6 +4,7 @@
 //! plataforma ejecuta después. Así todo el comportamiento se puede probar sin abrir una ventana.
 
 mod cambios;
+pub mod cuadro;
 pub mod entrada;
 pub mod navegar;
 #[cfg(test)]
@@ -26,6 +27,7 @@ use super::rutas::Peticion;
 use super::segun;
 use super::soloist::{Entidad, Marcha, Opciones, Orden, Registro, Repetir, Suceso};
 use super::uri::Uri;
+use cuadro::{BotonCuadro, Cuadro};
 
 /// Dirección a la que vuelve el navegador después de dar permiso. Hay que registrarla tal cual.
 /// Lleva el primer nombre de la app para no obligar a cambiarla en el panel de Spotify.
@@ -75,6 +77,8 @@ pub enum Cual {
     Buscador,
     IdCliente,
     Clave,
+    /// Cómo se va a llamar una playlist.
+    Nombre,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -137,7 +141,7 @@ pub enum Efecto {
     Navegar(String),
     Copiar(String),
     Menu(Vec<Opcion>),
-    /// Deja el foco en el buscador y selecciona su texto.
+    /// Deja el foco en el campo de texto y selecciona lo escrito.
     EnfocarCampo,
     /// Devuelve el foco del teclado a la ventana.
     SoltarCampo,
@@ -180,6 +184,9 @@ pub enum Comando {
     AgregarAListaNueva,
     /// De la playlist que se está mirando.
     QuitarDeLista,
+    Renombrar,
+    /// Si es de otra persona, solo sale de la biblioteca.
+    Eliminar,
     IrAlbum,
     IrArtista(Uri),
     /// La lista de la que viene lo que suena.
@@ -252,7 +259,10 @@ pub enum Accion {
     Atras,
     LimpiarBusqueda,
     Reintentar,
+    /// El nombre y la carátula de lo que está abierto. Solo tiene menú.
+    Cabecera,
     Asistente(BotonAsistente),
+    Cuadro(BotonCuadro),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -382,6 +392,11 @@ pub struct App {
     clave_por_guardar: Option<String>,
     texto_id: String,
     texto_clave: String,
+    /// Lo que se está preguntando encima de todo lo demás.
+    pub cuadro: Option<Cuadro>,
+    texto_nombre: String,
+    /// El último clic cerró un cuadro.
+    recien_cerrado: bool,
     historial: Vec<Panel>,
     objetivo: Option<Objetivo>,
     vuelta: u32,
@@ -461,6 +476,9 @@ impl App {
             clave_por_guardar: None,
             texto_id: String::new(),
             texto_clave: String::new(),
+            cuadro: None,
+            texto_nombre: String::new(),
+            recien_cerrado: false,
             historial: Vec::new(),
             objetivo: None,
             vuelta: 0,
@@ -575,6 +593,7 @@ impl App {
             Cual::IdCliente if self.texto_id.is_empty() => &self.ajustes.id_cliente,
             Cual::IdCliente => &self.texto_id,
             Cual::Clave => &self.texto_clave,
+            Cual::Nombre => &self.texto_nombre,
         }
     }
 
@@ -625,7 +644,7 @@ impl App {
         self.vuelta += 1;
         self.panel = Panel::nuevo(Destino::Consumo, self.vuelta);
         self.historial = Vec::new();
-        self.biblioteca = Biblioteca::en(self.biblioteca.seccion);
+        self.biblioteca.soltar();
         self.caratulas.vaciar();
         self.gustan = HashMap::new();
         self.encima = None;
@@ -639,6 +658,8 @@ impl App {
         self.cargar_en = None;
         self.texto_id = String::new();
         self.texto_clave = String::new();
+        self.cuadro = None;
+        self.texto_nombre = String::new();
         self.dejar_de_insistir();
         self.anotar_retorno(reloj);
         self.efecto(Efecto::GuardarAjustes);

@@ -675,7 +675,9 @@ impl Ventana {
                 }
             }
             (Boton::Izquierdo, Parte::Dentro) => {
-                self.enfocar(app, false, reloj);
+                if app.cuadro.is_none() {
+                    self.enfocar(app, false, reloj);
+                }
                 self.agarre = Some(Agarre::Escena);
                 let que = self.en(self.puntero);
                 if doble { app.doble_clic(que, reloj) } else { app.pulsar(que, x, y, reloj) }
@@ -749,7 +751,7 @@ impl Ventana {
 
     fn tecla_en_ventana(&mut self, app: &mut App, p: &Pulsacion, reloj: Reloj) {
         if p.simbolo == Simbolo::Menu {
-            if let Some(r) = self.lugar_elegido(app) {
+            if let Some(r) = self.lugar_elegido(app).filter(|_| app.cuadro.is_none()) {
                 self.punto_menu = (r.x + r.an.min(r.al * 2), r.y + r.al / 2);
                 self.menu_con_teclado = true;
                 app.tecla(Tecla::Menu, reloj);
@@ -773,6 +775,8 @@ impl Ventana {
 
     fn tecla_en_campo(&mut self, app: &mut App, campo: Campo, p: &Pulsacion, reloj: Reloj) {
         use Simbolo as S;
+        // El campo de un cuadro no se suelta: con él abierto no hay otra cosa donde escribir.
+        let suelto = app.cuadro.is_none();
         let Modos { ctrl, alt, mayus, .. } = p.modos;
         let hacia = match (p.simbolo, ctrl) {
             _ if alt => None,
@@ -813,8 +817,8 @@ impl Ventana {
                 self.menu_con_teclado = true;
                 self.menu_del_campo();
             }
-            (S::Escape, _) if self.edicion.texto().is_empty() => self.enfocar(app, false, reloj),
-            (S::Arriba | S::Abajo | S::PaginaArriba | S::PaginaAbajo | S::Tabulador, _) => {
+            (S::Escape, _) if suelto && self.edicion.texto().is_empty() => self.enfocar(app, false, reloj),
+            (S::Arriba | S::Abajo | S::PaginaArriba | S::PaginaAbajo | S::Tabulador, _) if suelto => {
                 self.enfocar(app, false, reloj);
                 app.foco = Foco::Panel;
                 if p.simbolo != S::Tabulador {
@@ -870,8 +874,11 @@ pub mod pruebas {
 
     use super::*;
     use crate::nucleo::ajustes::Ajustes;
+    use crate::nucleo::api::{Asunto, Datos};
     use crate::nucleo::geometria::Color;
+    use crate::nucleo::modelo::{Ficha, Imagenes, Pagina};
     use crate::nucleo::tema::{CLARO, OSCURO};
+    use crate::nucleo::uri::Uri;
     use crate::plataforma::superficie::{Borde, Pintor};
 
     pub const SIN_PINTAR: Color = 0x00FF00;
@@ -992,7 +999,8 @@ pub mod pruebas {
         fn con(ajustes: Ajustes, m: Medidas, estado: Estado) -> Self {
             let reloj = Reloj { mono: 50_000, epoca: 1_798_300_000_000 };
             let e = Rc::new(RefCell::new(Escritorio { estado, ..Escritorio::default() }));
-            let app = App::nueva(ajustes, true, false, reloj);
+            let con_cuenta = !ajustes.id_cliente.is_empty();
+            let app = App::nueva(ajustes, true, con_cuenta, reloj);
             let v = Ventana::nueva(Box::new(Falsa(e.clone(), m)), CLARO)
                 .expect("hace falta fontconfig y una letra instalada");
             let mut p = Self { app, v, e, reloj, efectos: Vec::new(), cuando: 1000 };
@@ -1004,6 +1012,48 @@ pub mod pruebas {
         /// Con todo preparado y sin cuenta: se ve la biblioteca vacía y el buscador.
         fn nueva() -> Self {
             Self::con(Self::preparada(), M, Self::ACTIVA)
+        }
+
+        /// Con cuenta y una playlist propia en la biblioteca, con su clic derecho abierto y esta opción elegida.
+        fn preguntando(comando: &str) -> Self {
+            let ajustes = Ajustes {
+                con_biblioteca: true,
+                id_cliente: "0123456789abcdef0123456789abcdef".into(),
+                usuario: "violeta".into(),
+                cambia_listas: true,
+                ..Self::preparada()
+            };
+            let mut p = Self::con(ajustes, M, Self::ACTIVA);
+            let ficha = Ficha {
+                uri: Uri::leer("spotify:playlist:3cEYpjA9oz9GiPac4AsH4n").unwrap(),
+                nombre: "Asado".into(),
+                detalle: "De Violeta, 3 canciones".into(),
+                imagenes: Imagenes::default(),
+                total: 3,
+                dueno: "violeta".into(),
+                compartida: false,
+            };
+            let estante = |e| match e {
+                Efecto::Api(a @ Asunto::Estante { seccion: Seccion::Listas, .. }, _) => Some(a),
+                _ => None,
+            };
+            let asunto = std::mem::take(&mut p.efectos).into_iter().find_map(estante).unwrap();
+            p.app.respuesta(asunto, Ok(Datos::Fichas(Pagina::de(vec![ficha], 1))), p.reloj);
+            p.seguir();
+            p.teclear("algo");
+            let (x, y) = p.centro(Accion::FilaBiblioteca(1));
+            p.boton(Boton::Derecho, true, x, y);
+            // Desde el final: copiar el enlace, abrir en Spotify, eliminar y cambiar el nombre.
+            for _ in 0..if comando == "Eliminar" { 3 } else { 4 } {
+                p.tecla(Simbolo::Arriba, NADA);
+            }
+            p.tecla(Simbolo::Intro, NADA);
+            p.efectos.clear();
+            p
+        }
+
+        fn cambios(&self) -> usize {
+            self.efectos.iter().filter(|e| matches!(e, Efecto::Api(Asunto::Cambio(_), _))).count()
         }
 
         const ACTIVA: Estado = Estado { activa: true, maximizada: false, marco_propio: false, oculta: false };
@@ -1281,6 +1331,61 @@ pub mod pruebas {
             Pulsacion { simbolo: Simbolo::Espacio, texto: " ".into(), modos: NADA, repetida: true };
         p.llega([Suceso::Tecla(repetida)]);
         assert_eq!(p.app.foco, columna);
+    }
+
+    // ---- Cuadros -----------------------------------------------------------------------------
+
+    #[test]
+    fn el_nombre_de_una_playlist_se_escribe_en_la_misma_ventana() {
+        let mut p = Prueba::preguntando("Cambiar nombre");
+        assert_eq!(p.v.campo.unwrap().cual, Cual::Nombre);
+        assert_eq!((p.app.campo_enfocado, p.v.edicion.elegido()), (true, Some("Asado")), "se escribe encima");
+        // La tecla con que se eligió la opción puede seguir abajo.
+        let repetida =
+            Pulsacion { simbolo: Simbolo::Intro, texto: String::new(), modos: NADA, repetida: true };
+        p.llega([Suceso::Tecla(repetida)]);
+        // Mientras tanto no hay otra cosa donde escribir.
+        for salir in [Simbolo::Tabulador, Simbolo::Arriba, Simbolo::Abajo, Simbolo::PaginaAbajo] {
+            p.tecla(salir, NADA);
+        }
+        p.clic((5, 5));
+        assert!(p.app.cuadro.is_some() && p.app.campo_enfocado);
+        p.teclear("Domingo");
+        assert_eq!((p.app.texto_de(Cual::Nombre), p.escrito()), ("Domingo", "algo"));
+        p.tecla(Simbolo::Intro, NADA);
+        assert_eq!((p.app.cuadro.is_none(), p.app.campo_enfocado, p.cambios()), (true, false, 1));
+        // El buscador queda como estaba.
+        assert_eq!((p.v.campo.unwrap().cual, p.v.edicion.texto()), (Cual::Buscador, "algo"));
+
+        // Sin nada escrito, Escape también cierra.
+        let mut p = Prueba::preguntando("Cambiar nombre");
+        p.tecla(Simbolo::Retroceso, NADA);
+        assert_eq!(p.v.edicion.texto(), "");
+        p.tecla(Simbolo::Intro, NADA);
+        assert!(p.app.cuadro.is_some(), "no hay playlists sin nombre");
+        p.tecla(Simbolo::Escape, NADA);
+        assert_eq!((p.app.cuadro.is_none(), p.cambios()), (true, 0));
+    }
+
+    #[test]
+    fn eliminar_se_contesta_con_el_teclado_y_sin_campo() {
+        let mut p = Prueba::preguntando("Eliminar");
+        assert!(p.v.campo.is_none() && !p.app.campo_enfocado);
+        p.teclear("hola");
+        p.app.foco = Foco::Biblioteca;
+        p.tecla(Simbolo::Menu, NADA);
+        assert!(p.app.cuadro.is_some() && p.v.menu.is_none());
+        p.tecla(Simbolo::Escape, NADA);
+        assert_eq!((p.app.cuadro.is_none(), p.cambios(), p.escrito()), (true, 0, "algo"));
+        // El menú siguiente se abre con el ratón: no viene con nada elegido.
+        let (x, y) = p.centro(Accion::FilaBiblioteca(1));
+        p.boton(Boton::Derecho, true, x, y);
+        p.tecla(Simbolo::Intro, NADA);
+        assert!(p.v.menu.is_some());
+
+        let mut p = Prueba::preguntando("Eliminar");
+        p.tecla(Simbolo::Intro, NADA);
+        assert_eq!((p.app.cuadro.is_none(), p.cambios()), (true, 1));
     }
 
     // ---- Campos del asistente ----------------------------------------------------------------

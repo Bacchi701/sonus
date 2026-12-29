@@ -552,6 +552,11 @@ def api(metodo, ruta, q, cuerpo):
             return 200, pagina(C.gustan, lambda i: {"added_at": "2026-01-01T00:00:00Z", "track": j_pista(i)}, q, 50)
         case ("GET", "me", "library", "contains"):
             return 200, [u.split(":")[-1] in C.gustan for u in q["uris"].split(",")]
+        case ("DELETE", "me", "library") if ":playlist:" in q["uris"]:
+            if "playlist-modify-public" not in Pruebas.permisos:
+                return 403, {"error": {"status": 403, "message": "Insufficient client scope"}}
+            del C.listas[q["uris"].split(":")[-1]]
+            return 200, None
         case ("PUT" | "DELETE", "me", "library"):
             for u in q["uris"].split(","):
                 id_ = u.split(":")[-1]
@@ -581,7 +586,7 @@ def api(metodo, ruta, q, cuerpo):
                 indice = lista.index(desde["uri"])
             threading.Timer(M.demora, M.abrir, (contexto, lista, indice, pedido.get("position_ms", 0))).start()
             return 204, None
-        case ("POST", "me", "playlists") | ("POST" | "DELETE", "playlists", _, "items") if (
+        case ("POST", "me", "playlists") | ("PUT", "playlists", _) | ("POST" | "DELETE", "playlists", _, "items") if (
             "playlist-modify-private" not in Pruebas.permisos
         ):
             return 403, {"error": {"status": 403, "message": "Insufficient client scope"}}
@@ -591,6 +596,11 @@ def api(metodo, ruta, q, cuerpo):
             nueva = {"id": id_, "name": pedido["name"], "uri": uri("playlist", id_), "pistas": [], "n": 1}
             C.listas = {id_: nueva} | C.listas
             return 201, j_lista(id_) | {"public": pedido.get("public", True)}
+        case ("PUT", "playlists", id_):
+            if j_lista(id_)["owner"]["id"] != "bruno":
+                return 403, {"error": {"status": 403, "message": "You cannot modify a playlist you don't own."}}
+            C.listas[id_]["name"] = json.loads(cuerpo)["name"]
+            return 200, None
         case ("POST" | "DELETE", "playlists", id_, "items") if not puede_cambiar(id_):
             return 403, {"error": {"status": 403, "message": "You cannot modify a playlist you don't own."}}
         case ("POST", "playlists", id_, "items"):

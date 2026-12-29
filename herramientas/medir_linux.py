@@ -571,10 +571,12 @@ def con_cortes():
 
 # Cuánto más abajo del clic queda cada opción del menú de una canción, si se abre hacia abajo.
 DESCUBRIR, GUARDAR, A_PLAYLIST, QUITAR = 53, 126, 158, 190
+# Y las del menú de una playlist.
+NOMBRE, ELIMINAR = 94, 126
 
 
 def elegir(donde, *opcion):
-    """Clic derecho en una canción y después en una opción. Las de un submenú se eligen con el teclado."""
+    """Clic derecho en ese lugar y después en una opción. Las de un submenú se eligen con el teclado."""
     cx, cy = donde
     clic(cx, cy, 0.5, boton=3)
     raton(cx + 60, cy + opcion[0])
@@ -583,6 +585,11 @@ def elegir(donde, *opcion):
         return x("click", 1)
     foto("33-submenu")
     tecla(*["Down"] * opcion[1], "Return")
+
+
+def columna():
+    """Las playlists que muestra Sonus, según la copia que deja en el disco para la próxima vez."""
+    return (Path(ENTORNO["SONUS_DATOS"]) / "cache/listas.json").read_text(encoding="utf-8")
 
 
 def en_menu():
@@ -596,21 +603,24 @@ def en_menu():
     clic(*LISTAS)
     clic(*fila(2), 1.2)
     control("olvidar-pedidos")
-    canciones = control("listas")[1]["canciones"]
-    elegir(cancion(1), A_PLAYLIST, 1)
+    canciones, cuantas = control("listas")[1]["canciones"], len(control("listas"))
     nueva = lambda: control("listas")[0]
+    elegir(cancion(1), A_PLAYLIST, 1)
+    time.sleep(0.5)
+    foto("34-como-se-llama")
+    comprobar(len(control("listas")) == cuantas, "antes de crear una playlist pregunta cómo se llama")
+    escribir("Domingo de asado")
     esperar(lambda: nueva()["canciones"] == [canciones[1]], 10, "la playlist nueva")
-    comprobar(nueva()["nombre"] == canciones[1]["name"], f"crea una playlist con la canción ({nueva()['nombre']})")
+    comprobar(nueva()["nombre"] == "Domingo de asado", f"crea una playlist con la canción ({nueva()['nombre']})")
     permisos = [p for p in control("pedidos") if "/authorize" in p]
     comprobar(len(permisos) == 1, f"pide una vez el permiso que faltaba ({len(permisos)})")
     time.sleep(0.8)
-    foto("34-playlist-nueva")
+    foto("35-playlist-nueva")
 
     elegir(cancion(2), A_PLAYLIST, 2)
     esperar(lambda: nueva()["canciones"] == canciones[1:3], 5, "que se agregue")
     comprobar(True, "agrega otra a la playlist elegida")
     clic(*fila(1), 1.2)
-    foto("35-la-nueva")
     elegir(cancion(0), QUITAR)
     esperar(lambda: nueva()["canciones"] == [canciones[2]], 5, "que se quite")
     time.sleep(1)
@@ -620,6 +630,27 @@ def en_menu():
     elegir(cancion(0), GUARDAR)
     esperar(lambda: (canciones[2]["uri"] in control("gustan")) != antes, 5, "que se guarde")
     comprobar(True, f"la opción de guardar sabía si ya estaba guardada (antes: {antes})")
+
+    # Con Spotify lento se nota si la ventana lo espera.
+    control("demora?s=3")
+    elegir(fila(1), NOMBRE)
+    time.sleep(0.5)
+    foto("37-cambiar-nombre")
+    escribir("Asado del domingo")
+    esperar(lambda: "Asado del domingo" in columna(), 2, "el nombre nuevo")
+    comprobar(nueva()["nombre"] == "Domingo de asado", "el nombre nuevo se ve sin esperar a Spotify")
+    foto("38-nombre-nuevo")
+    esperar(lambda: nueva()["nombre"] == "Asado del domingo", 8, "que Spotify lo cambie")
+    control("demora?s=0.03")
+    elegir(fila(1), ELIMINAR)
+    time.sleep(0.5)
+    foto("39-eliminar")
+    comprobar(len(control("listas")) == cuantas + 1, "antes de eliminar una playlist pregunta")
+    tecla("Return")
+    esperar(lambda: len(control("listas")) == cuantas, 5, "que se elimine")
+    time.sleep(0.8)
+    foto("40-eliminada")
+    comprobar("Asado del domingo" not in columna(), "la playlist eliminada desaparece de la columna")
 
     # Una canción del buscador, y lo que Spotify pone después.
     clic(*BUSCADOR, 0.4)
@@ -634,7 +665,7 @@ def en_menu():
     m = control("motor")
     comprobar(m["posicion"] < 3000, f"después sigue una parecida ({m['pista']})")
     time.sleep(0.8)
-    foto("37-sigue-una-parecida")
+    foto("41-sigue-una-parecida")
     clic(*LISTAS)
     clic(*fila(3), 1.2)
     canciones = control("listas")[2]["canciones"]

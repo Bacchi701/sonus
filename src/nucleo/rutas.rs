@@ -127,14 +127,26 @@ pub fn estan_guardadas(uris: &[Uri]) -> Peticion {
     get(format!("/v1/me/library/contains?uris={}", porcentaje(&uris.join(","))))
 }
 
+/// Como lo va a guardar Spotify, que no acepta nombres más largos.
+pub fn nombre_de_lista(escrito: &str) -> String {
+    let nombre: String = escrito.trim().chars().take(100).collect();
+    nombre.trim_end().into()
+}
+
 /// La crea privada, como cualquier cosa que se arma para uno.
 pub fn crear_lista(nombre: &str) -> Peticion {
-    // Spotify no acepta nombres más largos.
-    let nombre: String = nombre.chars().take(100).collect();
     Peticion {
         metodo: Metodo::Post,
         ruta: "/v1/me/playlists".into(),
-        cuerpo: Some(Escritor::nuevo().texto("name", &nombre).logico("public", false).fin()),
+        cuerpo: Some(Escritor::nuevo().texto("name", nombre).logico("public", false).fin()),
+    }
+}
+
+pub fn renombrar_lista(lista: &Uri, nombre: &str) -> Peticion {
+    Peticion {
+        metodo: Metodo::Put,
+        ruta: format!("/v1/playlists/{}", lista.id.como_texto()),
+        cuerpo: Some(Escritor::nuevo().texto("name", nombre).fin()),
     }
 }
 
@@ -156,6 +168,7 @@ pub fn quitar_de_lista(lista: &Uri, pista: &Uri) -> Peticion {
     }
 }
 
+/// Guarda algo en la biblioteca o lo saca de ella. Spotify borra las playlists propias sacándolas.
 pub fn guardar(uri: &Uri, guardar: bool) -> Peticion {
     Peticion {
         metodo: if guardar { Metodo::Put } else { Metodo::Delete },
@@ -210,7 +223,7 @@ pub fn reproducir(dispositivo: &str, que: &Que, posicion_ms: u32) -> Peticion {
 pub const PERMISOS: &[&str] = &[
     "playlist-read-private",       // ver las playlists privadas
     "playlist-read-collaborative", // ver las compartidas con otras personas
-    "playlist-modify-private",     // crear playlists, y agregar o quitar canciones de las suyas
+    "playlist-modify-private",     // crear, cambiar y borrar sus playlists
     "playlist-modify-public",      // lo mismo en las que son públicas
     "user-library-read",           // canciones y álbumes guardados
     "user-library-modify",         // botón de guardar
@@ -281,11 +294,23 @@ mod pruebas {
         let q = quitar_de_lista(&lista, &pista);
         assert_eq!((q.metodo, q.ruta), (Metodo::Delete, p.ruta));
         assert_eq!(q.cuerpo.unwrap(), format!(r#"{{"items":[{{"uri":"{PISTA}"}}]}}"#));
-        let c = crear_lista(&"ñ\"".repeat(80));
+        let c = crear_lista("Un \"asado\"");
         assert_eq!((c.metodo, c.ruta.as_str()), (Metodo::Post, "/v1/me/playlists"));
-        let cuerpo = c.cuerpo.unwrap();
-        assert_eq!(cuerpo.matches('ñ').count(), 50, "no más de cien letras");
-        assert!(cuerpo.contains(r#"\""#) && cuerpo.ends_with(r#","public":false}"#));
+        assert_eq!(c.cuerpo.unwrap(), r#"{"name":"Un \"asado\"","public":false}"#);
+        // Sin decir si es pública, para que siga como estaba.
+        let r = renombrar_lista(&lista, "Ñandú");
+        assert_eq!((r.metodo, r.ruta.as_str()), (Metodo::Put, "/v1/playlists/3cEYpjA9oz9GiPac4AsH4n"));
+        assert_eq!(r.cuerpo.unwrap(), r#"{"name":"Ñandú"}"#);
+        let e = guardar(&lista, false);
+        assert_eq!(e.ruta, "/v1/me/library?uris=spotify%3Aplaylist%3A3cEYpjA9oz9GiPac4AsH4n");
+    }
+
+    #[test]
+    fn un_nombre_queda_como_lo_guarda_spotify() {
+        assert_eq!(nombre_de_lista("  Para el asado \n"), "Para el asado");
+        assert_eq!(nombre_de_lista(&"ñ".repeat(300)).chars().count(), 100);
+        assert_eq!(nombre_de_lista(&format!("{} b", "a".repeat(99))), "a".repeat(99));
+        assert_eq!(nombre_de_lista(" \t "), "");
     }
 
     #[test]

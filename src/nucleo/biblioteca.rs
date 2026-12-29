@@ -10,6 +10,8 @@ use super::uri::Uri;
 
 /// Cuánto se confía en lo ya revisado antes de volver a preguntar.
 const VIGENCIA_MS: u64 = 15 * 60_000;
+/// Cuánto vale más lo que se cambió aquí que lo que cuente Spotify.
+const RECIENTE_MS: u64 = 60_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Seccion {
@@ -123,9 +125,20 @@ impl Estante {
     }
 }
 
+/// Una playlist que se cambió desde aquí hace poco. Lo que llegue en ese rato pudo salir antes del cambio, y mostrarlo
+/// sería volver atrás.
+#[derive(Debug)]
+struct Reciente {
+    lista: Uri,
+    /// Cómo se llama ahora. `None` si se sacó.
+    nombre: Option<Box<str>>,
+    hasta: u64,
+}
+
 #[derive(Debug)]
 pub struct Biblioteca {
     estantes: [Estante; 3],
+    recientes: Vec<Reciente>,
     pub seccion: Seccion,
     pub desplazamiento: [i32; 3],
     pub elegida: Option<usize>,
@@ -133,7 +146,13 @@ pub struct Biblioteca {
 
 impl Default for Biblioteca {
     fn default() -> Self {
-        Self { estantes: Default::default(), seccion: Seccion::Listas, desplazamiento: [0; 3], elegida: None }
+        Self {
+            estantes: Default::default(),
+            recientes: Vec::new(),
+            seccion: Seccion::Listas,
+            desplazamiento: [0; 3],
+            elegida: None,
+        }
     }
 }
 
@@ -146,8 +165,10 @@ fn peticion(s: Seccion, desde: u32, marcador: Option<&str>) -> Peticion {
 }
 
 impl Biblioteca {
-    pub fn en(seccion: Seccion) -> Self {
-        Self { seccion, ..Self::default() }
+    /// Suelta lo que solo servía para la ventana.
+    pub fn soltar(&mut self) {
+        let recientes = std::mem::take(&mut self.recientes);
+        *self = Self { recientes, seccion: self.seccion, ..Self::default() };
     }
 
     pub fn estante(&self, s: Seccion) -> &Estante {
@@ -197,7 +218,60 @@ impl Biblioteca {
         self.estantes[s as usize].vencido = true;
     }
 
-    pub fn recibir(&mut self, s: Seccion, desde: u32, pagina: Pagina<Ficha>, ahora: u64) -> Paso {
+    /// Dónde está una playlist, contando desde cero.
+    pub fn lista(&self, uri: Uri) -> Option<(usize, &Ficha)> {
+        self.estante(Seccion::Listas).fichas.iter().enumerate().find(|(_, f)| f.uri == uri)
+    }
+
+    /// Le cambia el nombre a una playlist sin esperar a leerlas de nuevo.
+    pub fn renombrar(&mut self, lista: Uri, nombre: &str, ahora: u64) {
+        self.anotar_reciente(lista, Some(nombre.into()), ahora);
+        let e = &mut self.estantes[Seccion::Listas as usize];
+        for f in e.fichas.iter_mut().chain(&mut e.nuevas).filter(|f| f.uri == lista) {
+            f.nombre = nombre.into();
+        }
+    }
+
+    /// Quita una playlist de la columna y dice dónde estaba, por si hay que devolverla.
+    pub fn sacar(&mut self, lista: Uri, ahora: u64) -> Option<(usize, Ficha)> {
+        let lugar = self.lista(lista)?.0;
+        self.anotar_reciente(lista, None, ahora);
+        let e = &mut self.estantes[Seccion::Listas as usize];
+        e.nuevas.retain(|f| f.uri != lista);
+        e.total = e.total.map(|n| n.saturating_sub(1));
+        // A lo que falta leer se le corrió la cuenta: puede saltarse una.
+        e.vencido |= e.en_camino;
+        Some((lugar, e.fichas.remove(lugar)))
+    }
+
+    /// Muestra una playlist recién creada, o la que no se pudo sacar.
+    pub fn poner(&mut self, lugar: usize, ficha: Ficha) {
+        self.recientes.retain(|r| r.lista != ficha.uri);
+        let e = &self.estantes[Seccion::Listas as usize];
+        // Con la ventana cerrada no hay dónde: al abrirla se leen todas.
+        let cargada = e.total.is_some() || !e.fichas.is_empty();
+        if cargada && self.lista(ficha.uri).is_none() {
+            let e = &mut self.estantes[Seccion::Listas as usize];
+            e.total = e.total.map(|n| n + 1);
+            e.fichas.insert(lugar.min(e.fichas.len()), ficha);
+        }
+    }
+
+    fn anotar_reciente(&mut self, lista: Uri, nombre: Option<Box<str>>, ahora: u64) {
+        self.recientes.retain(|r| r.lista != lista && r.hasta > ahora);
+        self.recientes.push(Reciente { lista, nombre, hasta: ahora + RECIENTE_MS });
+    }
+
+    pub fn recibir(&mut self, s: Seccion, desde: u32, mut pagina: Pagina<Ficha>, ahora: u64) -> Paso {
+        for r in self.recientes.iter().filter(|r| r.hasta > ahora) {
+            match &r.nombre {
+                Some(nombre) => {
+                    let suya = pagina.elementos.iter_mut().filter(|f| f.uri == r.lista);
+                    suya.for_each(|f| f.nombre = nombre.clone());
+                }
+                None => pagina.elementos.retain(|f| f.uri != r.lista),
+            }
+        }
         let e = &mut self.estantes[s as usize];
         let primera = desde == 0;
         let conocido = e.total.unwrap_or(e.fichas.len() as u32);
@@ -348,6 +422,57 @@ mod pruebas {
         assert!(b.actualizar(Seccion::Listas, 3, false).is_some(), "todavía falta leerla");
         leer(&mut b, pagina(50, 70, 70));
         assert!(b.actualizar(Seccion::Listas, 4, false).is_none());
+    }
+
+    #[test]
+    fn lo_que_se_cambia_aqui_se_ve_al_tiro_y_no_vuelve_atras() {
+        let uri = |n| ficha(n, "").uri;
+        let nombre = |b: &Biblioteca, n| {
+            b.actual().fichas.iter().find(|f| f.uri == uri(n)).map(|f| f.nombre.to_string())
+        };
+        let mut b = Biblioteca::default();
+        b.actualizar(Seccion::Listas, 0, false);
+        b.recibir(Seccion::Listas, 0, pagina(0, 50, 70), 0);
+        // Con una página ya leída y la otra en camino.
+        b.renombrar(uri(3), "Otra", 0);
+        assert_eq!(b.sacar(uri(4), 0).map(|(lugar, f)| (lugar, f.uri)), Some((4, uri(4))));
+        assert!(b.sacar(uri(4), 0).is_none() && b.sacar(uri(99), 0).is_none());
+        assert_eq!((nombre(&b, 3).as_deref(), b.actual().fichas.len()), (Some("Otra"), 49));
+        b.renombrar(uri(60), "Del final", 0);
+        b.recibir(Seccion::Listas, 50, pagina(50, 70, 70), 10);
+        assert_eq!((nombre(&b, 3).as_deref(), nombre(&b, 4)), (Some("Otra"), None));
+        assert_eq!((nombre(&b, 60).as_deref(), b.actual().fichas.len()), (Some("Del final"), 69));
+
+        // Una lectura que salió antes del cambio, o un Spotify que todavía no se entera.
+        b.actualizar(Seccion::Listas, 20, true);
+        assert!(matches!(b.recibir(Seccion::Listas, 0, pagina(0, 50, 70), 20), Paso::Pedir(50, _)));
+        b.recibir(Seccion::Listas, 50, pagina(50, 70, 70), 20);
+        assert_eq!((nombre(&b, 3).as_deref(), nombre(&b, 4)), (Some("Otra"), None));
+        // Pasado un rato manda Spotify: pudo cambiar desde otro equipo.
+        let tarde = 20 + RECIENTE_MS;
+        b.actualizar(Seccion::Listas, tarde, true);
+        b.recibir(Seccion::Listas, 0, pagina(0, 50, 70), tarde);
+        b.recibir(Seccion::Listas, 50, pagina(50, 70, 70), tarde);
+        assert_eq!((nombre(&b, 3).as_deref(), nombre(&b, 4).as_deref()), (Some("Lista 3"), Some("Lista 4")));
+    }
+
+    #[test]
+    fn la_que_no_se_pudo_borrar_vuelve_a_su_lugar() {
+        let mut b = Biblioteca::default();
+        b.actualizar(Seccion::Listas, 0, false);
+        b.recibir(Seccion::Listas, 0, pagina(0, 5, 5), 0);
+        let antes = b.actual().fichas.clone();
+        let (lugar, sacada) = b.sacar(antes[2].uri, 0).unwrap();
+        // Spotify ya dice que son cuatro: no hay que leerlo todo de nuevo.
+        b.actualizar(Seccion::Listas, 0, true);
+        let mut cuatro = pagina(0, 5, 4);
+        cuatro.elementos.remove(2);
+        assert_eq!(b.recibir(Seccion::Listas, 0, cuatro, 1), Paso::Nada);
+        b.poner(lugar, sacada.clone());
+        b.poner(lugar, sacada);
+        assert_eq!(b.actual().fichas, antes);
+        b.actualizar(Seccion::Listas, 0, true);
+        assert_eq!(b.recibir(Seccion::Listas, 0, pagina(0, 5, 5), 2), Paso::Nada, "nada la esconde");
     }
 
     #[test]

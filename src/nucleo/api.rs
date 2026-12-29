@@ -37,27 +37,46 @@ impl Grupo {
 }
 
 /// Un cambio en una playlist, con lo que hace falta para contarlo y para mandarlo otra vez.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Cambio {
     pub que: EnLista,
-    pub pista: Uri,
-    pub titulo: String,
     /// Ya se le pidió a la persona el permiso que faltaba.
     pub con_permiso: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
+pub struct Cancion {
+    pub uri: Uri,
+    pub titulo: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub enum EnLista {
-    /// Crear una playlist con el nombre de la canción, para ponerla ahí.
-    Crear,
+    /// Crear una playlist para poner ahí esta canción.
+    Crear {
+        nombre: String,
+        cancion: Cancion,
+    },
     Agregar {
         lista: Uri,
         nombre: String,
+        cancion: Cancion,
         recien_creada: bool,
     },
     Quitar {
         lista: Uri,
         nombre: String,
+        cancion: Cancion,
+    },
+    Renombrar {
+        lista: Uri,
+        nombre: String,
+        antes: String,
+    },
+    /// Sacarla de la biblioteca, que es como Spotify borra las propias. Lleva dónde estaba, por si hay que devolverla.
+    Eliminar {
+        ficha: Box<Ficha>,
+        lugar: usize,
     },
 }
 
@@ -189,7 +208,9 @@ fn leer(asunto: &Asunto, cuerpo: &[u8]) -> Resultado<Datos> {
         Asunto::Guardada(_) => Datos::Guardada(modelo::guardadas(cuerpo)?.first() == Some(&true)),
         Asunto::Guardadas(_) => Datos::Guardadas(modelo::guardadas(cuerpo)?),
         Asunto::Usuario { .. } => Datos::Usuario(modelo::usuario(cuerpo)?),
-        Asunto::Cambio(c) if c.que == EnLista::Crear => Datos::Ficha(Box::new(modelo::una_ficha(cuerpo)?)),
+        Asunto::Cambio(c) if matches!(c.que, EnLista::Crear { .. }) => {
+            Datos::Ficha(Box::new(modelo::una_ficha(cuerpo)?))
+        }
         // Estas responden vacío, o con un cuerpo que no importa.
         Asunto::Guardar(..) | Asunto::Cambio(_) | Asunto::Reproducir => Datos::Hecho,
     })

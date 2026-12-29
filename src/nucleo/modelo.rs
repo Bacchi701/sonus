@@ -60,9 +60,14 @@ pub struct Ficha {
 }
 
 impl Ficha {
-    /// Es una playlist y esta persona puede cambiarla.
+    /// Es una playlist que creó esta persona. Solo ella puede cambiarle el nombre.
+    pub fn es_de(&self, usuario: &str) -> bool {
+        self.uri.clase == Clase::Lista && !usuario.is_empty() && *self.dueno == *usuario
+    }
+
+    /// Es una playlist y esta persona puede cambiar sus canciones.
     pub fn se_puede_cambiar(&self, usuario: &str) -> bool {
-        self.uri.clase == Clase::Lista && (self.compartida || !usuario.is_empty() && *self.dueno == *usuario)
+        self.uri.clase == Clase::Lista && self.compartida || self.es_de(usuario)
     }
 }
 
@@ -682,8 +687,10 @@ mod pruebas {
         assert!(de("violeta", false).se_puede_cambiar("violeta"));
         assert!(!de("otra", false).se_puede_cambiar("violeta"));
         assert!(de("otra", true).se_puede_cambiar("violeta"));
+        assert!(de("violeta", false).es_de("violeta") && !de("otra", true).es_de("violeta"));
         // Mientras no se sabe quién es, no se ofrece lo que quizás no puede.
         assert!(!de("violeta", false).se_puede_cambiar("") && !de("", false).se_puede_cambiar(""));
+        assert!(!de("", false).es_de(""));
         let album = r#"{"name":"A","uri":"spotify:album:4aawyAB9vmqN3uQ7FjRGTy"}"#;
         assert!(!una_ficha(album.as_bytes()).unwrap().se_puede_cambiar(""));
         assert_eq!(usuario(br#"{"display_name":"V","id":"violeta","images":[]}"#).unwrap(), "violeta");

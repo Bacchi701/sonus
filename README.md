@@ -111,6 +111,10 @@ Con clic derecho sobre una canción puedes agregarla a la cola, guardarla, poner
 quitarla de la que estás mirando, ir a su álbum o a cualquiera de sus artistas y abrirla en Spotify. La primera vez que
 cambies una playlist, el navegador te pedirá aceptar ese permiso.
 
+Con clic derecho sobre una playlist, o sobre su nombre cuando está abierta, puedes cambiarle el nombre o eliminarla. Si la
+creó otra persona, solo se quita de tu biblioteca. Spotify guarda por 90 días las que eliminas, y puedes recuperarlas en la
+página de tu cuenta.
+
 Una canción elegida en el buscador suena sola y después Spotify sigue con otras parecidas. **Descubrir parecidas**, en el
 menú, hace lo mismo desde cualquier parte. Para eso, **Autoplay** tiene que estar encendido en la configuración de la app
 de Spotify. Si al terminar no sigue ninguna, Sonus te lo recuerda.

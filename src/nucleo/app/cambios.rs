@@ -1,7 +1,10 @@
 //! Lo que se cambia en la cuenta desde el menú de una canción: sus playlists y «Canciones que te gustan».
 
+use super::entrada::corto;
+use super::navegar::PROPIAS_MAXIMO;
 use super::*;
 use crate::nucleo::api::{Cambio, Datos, EnLista, Respuesta};
+use crate::nucleo::modelo::Ficha;
 use crate::nucleo::rutas::{self, POR_CONSULTA_GUARDADAS};
 use crate::nucleo::uri::Clase;
 
@@ -12,7 +15,7 @@ impl App {
     // ---- Playlists --------------------------------------------------------------------------
 
     /// Playlists donde esta persona puede agregar canciones.
-    pub(super) fn listas_propias(&self) -> impl Iterator<Item = &crate::nucleo::modelo::Ficha> {
+    pub(super) fn listas_propias(&self) -> impl Iterator<Item = &Ficha> {
         let listas = &self.biblioteca.estante(Seccion::Listas).fichas;
         listas.iter().filter(|f| f.se_puede_cambiar(&self.ajustes.usuario))
     }
@@ -29,9 +32,18 @@ impl App {
             return;
         }
         let peticion = match &cambio.que {
-            EnLista::Crear => rutas::crear_lista(&cambio.titulo),
-            EnLista::Agregar { lista, .. } => rutas::agregar_a_lista(lista, &cambio.pista),
-            EnLista::Quitar { lista, .. } => rutas::quitar_de_lista(lista, &cambio.pista),
+            EnLista::Crear { nombre, .. } => rutas::crear_lista(nombre),
+            EnLista::Agregar { lista, cancion, .. } => rutas::agregar_a_lista(lista, &cancion.uri),
+            EnLista::Quitar { lista, cancion, .. } => rutas::quitar_de_lista(lista, &cancion.uri),
+            // Estos dos se ven hechos de inmediato. Si Spotify no los acepta, se deshacen.
+            EnLista::Renombrar { lista, nombre, .. } => {
+                self.poner_nombre(*lista, nombre, reloj);
+                rutas::renombrar_lista(lista, nombre)
+            }
+            EnLista::Eliminar { ficha, .. } => {
+                self.sacar_lista(ficha.uri, reloj);
+                rutas::guardar(&ficha.uri, false)
+            }
         };
         self.pedir(Asunto::Cambio(Box::new(cambio)), peticion);
     }
@@ -49,43 +61,141 @@ impl App {
     }
 
     pub(super) fn respuesta_de_cambio(&mut self, cambio: Cambio, respuesta: Respuesta, reloj: Reloj) {
-        let titulo = &cambio.titulo;
-        match (respuesta, &cambio.que) {
-            (Ok(Datos::Ficha(f)), EnLista::Crear) => {
-                let (lista, nombre) = (f.uri, f.nombre.to_string());
-                let que = EnLista::Agregar { lista, nombre, recien_creada: true };
-                self.cambiar_lista(Cambio { que, ..cambio }, reloj);
-            }
-            (Ok(_), EnLista::Crear) => {}
-            (Ok(_), EnLista::Agregar { lista, nombre, recien_creada }) => {
-                let texto = if *recien_creada {
-                    format!("Se creó la playlist «{nombre}» con la canción.")
-                } else {
-                    format!("«{titulo}» quedó en «{nombre}».")
-                };
-                self.anunciar(texto, reloj);
-                self.lista_cambio(*lista, reloj);
-            }
-            (Ok(_), EnLista::Quitar { lista, nombre }) => {
-                self.anunciar(format!("«{titulo}» ya no está en «{nombre}»."), reloj);
-                self.lista_cambio(*lista, reloj);
-            }
-            (Err(falla), _) if falla.falta_autorizar() && !cambio.con_permiso => {
-                self.ajustes.cambia_listas = false;
-                self.cambiar_lista(cambio, reloj);
-            }
-            (Err(falla), _) => {
-                if falla.falta_autorizar() {
-                    self.ajustes.cambia_listas = false;
-                }
-                if let EnLista::Agregar { lista, nombre, recien_creada: true } = &cambio.que {
-                    let motivo = falla.mensaje();
-                    self.anunciar(format!("Se creó «{nombre}», pero quedó vacía. {motivo}"), reloj);
-                    return self.lista_cambio(*lista, reloj);
-                }
-                self.anunciar(falla.mensaje(), reloj);
+        let falla = match respuesta {
+            Ok(datos) => return self.se_hizo(cambio, datos, reloj),
+            Err(falla) => falla,
+        };
+        self.deshacer(&cambio.que, reloj);
+        if falla.falta_autorizar() {
+            self.ajustes.cambia_listas = false;
+            if !cambio.con_permiso {
+                return self.cambiar_lista(cambio, reloj);
             }
         }
+        let motivo = falla.mensaje();
+        let texto = match &cambio.que {
+            EnLista::Agregar { nombre, recien_creada: true, .. } => {
+                format!("Se creó «{nombre}», pero quedó vacía. {motivo}")
+            }
+            EnLista::Renombrar { antes, .. } => format!("«{}» no cambió de nombre. {motivo}", corto(antes)),
+            EnLista::Eliminar { ficha, .. } => {
+                format!("«{}» sigue en tu biblioteca. {motivo}", corto(&ficha.nombre))
+            }
+            _ => motivo,
+        };
+        self.anunciar(texto, reloj);
+        if let EnLista::Agregar { lista, recien_creada: true, .. } = cambio.que {
+            self.lista_cambio(lista, reloj);
+        }
+    }
+
+    fn se_hizo(&mut self, cambio: Cambio, datos: Datos, reloj: Reloj) {
+        let (lista, texto) = match cambio.que {
+            EnLista::Crear { cancion, .. } => {
+                let Datos::Ficha(f) = datos else { return };
+                let (lista, nombre) = (f.uri, f.nombre.to_string());
+                // Spotify pone las nuevas arriba.
+                self.biblioteca.poner(0, *f);
+                self.mostrar_las_que_hay();
+                let que = EnLista::Agregar { lista, nombre, cancion, recien_creada: true };
+                return self.cambiar_lista(Cambio { que, con_permiso: cambio.con_permiso }, reloj);
+            }
+            EnLista::Agregar { lista, nombre, recien_creada: true, .. } => {
+                (lista, format!("Se creó la playlist «{nombre}» con la canción."))
+            }
+            EnLista::Agregar { lista, nombre, cancion, .. } => {
+                (lista, format!("«{}» quedó en «{nombre}».", cancion.titulo))
+            }
+            EnLista::Quitar { lista, nombre, cancion } => {
+                (lista, format!("«{}» ya no está en «{nombre}».", cancion.titulo))
+            }
+            // El nombre nuevo ya está a la vista.
+            EnLista::Renombrar { .. } => return,
+            EnLista::Eliminar { ficha, .. } => {
+                let nombre = corto(&ficha.nombre);
+                let texto = if ficha.es_de(&self.ajustes.usuario) {
+                    format!("Se eliminó «{nombre}».")
+                } else {
+                    format!("«{nombre}» ya no está en tu biblioteca.")
+                };
+                return self.anunciar(texto, reloj);
+            }
+        };
+        self.anunciar(texto, reloj);
+        self.lista_cambio(lista, reloj);
+    }
+
+    // ---- Lo que se ve cambiado antes de que conteste Spotify ------------------------------------
+
+    fn poner_nombre(&mut self, lista: Uri, nombre: &str, reloj: Reloj) {
+        self.biblioteca.renombrar(lista, nombre, reloj.mono);
+        for p in std::iter::once(&mut self.panel).chain(&mut self.historial) {
+            if p.destino == Destino::Ficha(lista) {
+                p.encabezado.titulo = nombre.into();
+            }
+            if let Contenido::Busqueda(b) = &mut p.contenido {
+                let fichas = b.propias.iter_mut().chain(&mut b.hallados.listas.elementos);
+                fichas.filter(|f| f.uri == lista).for_each(|f| f.nombre = nombre.into());
+            }
+        }
+        self.mostrar_las_que_hay();
+    }
+
+    fn sacar_lista(&mut self, lista: Uri, reloj: Reloj) {
+        self.biblioteca.sacar(lista, reloj.mono);
+        let suya = Destino::Ficha(lista);
+        self.historial.retain(|p| p.destino != suya);
+        if self.panel.destino == suya {
+            let columna = self.columna;
+            if self.historial.is_empty() {
+                self.mostrar(Panel::nuevo(Destino::MeGusta, 0), reloj);
+            } else {
+                self.atras(reloj);
+            }
+            self.columna = columna;
+        }
+        // Que al abrir la ventana otro día no se vuelva a ella.
+        if Destino::leer(&self.ajustes.destino) == suya {
+            self.ajustes.destino = Destino::MeGusta.a_texto().unwrap_or_default();
+        }
+        if !self.con_teclado {
+            // La había marcado el clic derecho, y la que ocupa su lugar es otra.
+            self.biblioteca.elegida = None;
+        }
+        self.buscar_propias();
+        self.mostrar_las_que_hay();
+    }
+
+    fn deshacer(&mut self, que: &EnLista, reloj: Reloj) {
+        match que {
+            EnLista::Renombrar { lista, antes, .. } => self.poner_nombre(*lista, antes, reloj),
+            EnLista::Eliminar { ficha, lugar } => {
+                self.biblioteca.poner(*lugar, Ficha::clone(ficha));
+                self.buscar_propias();
+                self.mostrar_las_que_hay();
+            }
+            _ => {}
+        }
+    }
+
+    /// El buscador también muestra playlists de la biblioteca.
+    fn buscar_propias(&mut self) {
+        for p in std::iter::once(&mut self.panel).chain(&mut self.historial) {
+            if let Contenido::Busqueda(b) = &mut p.contenido {
+                b.propias = self.biblioteca.buscar(&b.texto, PROPIAS_MAXIMO);
+                p.elegida = None;
+            }
+        }
+    }
+
+    /// Dibuja la columna de nuevo y deja igual la copia del disco, que es lo primero que se ve al abrir la ventana.
+    fn mostrar_las_que_hay(&mut self) {
+        if self.medidas.is_some() {
+            let copia = self.biblioteca.estante(Seccion::Listas).a_json();
+            self.efecto(Efecto::GuardarEstante(Seccion::Listas, copia));
+        }
+        self.acomodar();
+        self.ensuciar(Sucio::TODO);
     }
 
     /// Vuelve a leer una playlist que cambió, sin mover lo que se está mirando.

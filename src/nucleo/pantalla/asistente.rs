@@ -102,9 +102,16 @@ impl Obra<'_> {
         y + self.p(36)
     }
 
-    fn campo(&mut self, r: Rect, limite: Rect, cual: Cual, sugerencia: &'static str, secreto: bool) -> i32 {
+    pub(super) fn campo(
+        &mut self,
+        r: Rect,
+        limite: Rect,
+        cual: Cual,
+        sugerencia: &'static str,
+        secreto: bool,
+    ) -> i32 {
         let caja = Rect { al: self.p(40), an: r.an.min(self.p(440)), ..r };
-        self.caja_de_texto(caja);
+        self.caja_de_texto(caja, self.app.campo_enfocado);
         let alto = self.p(20);
         let dentro =
             Rect::nuevo(caja.x + self.p(12), caja.y + (caja.al - alto) / 2, caja.an - self.p(24), alto);

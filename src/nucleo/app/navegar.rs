@@ -12,7 +12,7 @@ use crate::nucleo::uri::Clase;
 
 /// Pantallas anteriores que se conservan para volver al instante.
 const HISTORIAL_MAXIMO: usize = 6;
-const PROPIAS_MAXIMO: usize = 5;
+pub(super) const PROPIAS_MAXIMO: usize = 5;
 const TIPOS: &str = "track,artist,album,playlist";
 
 pub(super) fn encabezado_de(f: &Ficha) -> Encabezado {
@@ -56,6 +56,10 @@ impl App {
     }
 
     pub(super) fn mostrar(&mut self, mut panel: Panel, reloj: Reloj) {
+        if panel.destino == Destino::Asistente {
+            // Ocupa la ventana entera y tiene sus propios campos.
+            self.cerrar_cuadro();
+        }
         self.vuelta += 1;
         panel.vuelta = self.vuelta;
         if let Destino::Ficha(uri) = panel.destino
@@ -405,6 +409,7 @@ impl App {
         match cual {
             Cual::IdCliente => self.texto_id = texto.into(),
             Cual::Clave => self.texto_clave = texto.into(),
+            Cual::Nombre => self.escribio_nombre(texto),
             Cual::Buscador => self.escribio_busqueda(texto.trim(), reloj),
         }
     }
