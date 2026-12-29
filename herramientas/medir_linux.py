@@ -937,6 +937,36 @@ def con_motor():
     ENTORNO = antes
 
 
+def crecer_y_volver(reposo):
+    """El motor vuelve a cargar su programa entero, como al cambiar de canción, con la ventana abierta."""
+    # CachyOS y Arch eligen qué soltar por generaciones; Ubuntu no siempre.
+    generaciones = Path("/sys/kernel/mm/lru_gen/enabled")
+    if generaciones.exists():
+        sudo("sh", "-c", f"echo 7 > {generaciones}")
+        print(f"generaciones: {generaciones.read_text().strip()}", flush=True)
+    # Leer la memoria de un programa desde fuera se la trae a la RAM.
+    traer = (
+        "import sys\n"
+        "for p in sys.argv[1:]:\n"
+        "    m = open(f'/proc/{p}/mem', 'rb', 0)\n"
+        "    for l in open(f'/proc/{p}/maps'):\n"
+        "        if l.rstrip().endswith('/soloist'):\n"
+        "            a, b = (int(n, 16) for n in l.split()[0].split('-'))\n"
+        "            for d in range(a, b, 4096):\n"
+        "                try: m.seek(d); m.read(1)\n"
+        "                except OSError: pass\n"
+    )
+    fallo = sudo("python3", "-c", traer, *motores())
+    crecido = medir("motor real, crecido", 2)["motor"]
+    comprobar(crecido > reposo + 10, f"el motor creció de {reposo} a {crecido} MB {fallo}")
+    motor = lambda: sum(memoria(p)["pss"] for p in motores())
+    inicio = time.time()
+    while motor() > reposo + 6 and time.time() - inicio < 150:
+        time.sleep(1)
+    quedo, demora = medir("motor real, tras crecer con la ventana abierta", 2)["motor"], time.time() - inicio
+    comprobar(quedo <= reposo + 6 and saluda() == "Sonus", f"lo recupera sin cerrar la ventana: {quedo} MB a los {demora:.0f} s")
+
+
 def de_verdad():
     """Sin nada de mentira: se instala, descarga el motor de Spotify, lo enciende y le abre paso al celular.
 
@@ -977,6 +1007,8 @@ def de_verdad():
     time.sleep(10)
     queda = medir("motor real, después de devolver lo que no usa")["motor"]
     comprobar(queda < 12 and saluda() == "Sonus", f"el motor devuelve la memoria que no usa ({queda} MB) y sigue atendiendo")
+
+    crecer_y_volver(queda)
 
     registro = datos / "soloist/motor.log"
     print("--- registro del motor\n" + registro.read_text(errors="replace")[:3000], flush=True)

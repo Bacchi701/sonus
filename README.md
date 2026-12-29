@@ -29,7 +29,10 @@ suena no se pudo medir aquí.
 - **En Windows** el sistema le hace respetar un tope de 56 MB. Con eso, lo más que puede llegar a sumar todo son 67 MB con
   la ventana abierta y 62 MB en la bandeja.
 - **En Linux** un tope así cortaría la música. En Plasma y GNOME, Sonus le pide al sistema que recupere lo que el motor no
-  está usando: en reposo pasa de 25 a 7 MB. Con música no hay una cifra asegurada.
+  está usando, y lo repite cada vez que crece: en reposo pasa de 25 a 7 MB. Con música no hay una cifra asegurada.
+
+**Las dos columnas no cuentan lo mismo.** Windows deja fuera las copias de lo que está en el disco, y Linux las incluye. El
+programa del motor es sobre todo eso: recién abierto y sin cuenta, Windows muestra 6 MB y Linux 25, aunque es el mismo.
 
 Cuando la uses, Sonus va anotando cada caso y lo muestra al hacer clic en la cifra de memoria, abajo a la izquierda.
 
@@ -79,7 +82,7 @@ abre y explica por qué no puede sonar. Funciona en Wayland y en X11, con PipeWi
 **Dónde se probó.** Una prueba automática la instala y la usa como lo haría una persona, en Wayland y en X11, dentro de
 CachyOS, Arch, Fedora 45, openSUSE Tumbleweed, Linux Mint 22, Ubuntu 24.04 y 26.04 y Debian 13. Aparte se revisó en los
 escritorios completos de Plasma 6.8, GNOME 46 con la bandeja de Ubuntu, Cinnamon 6.0 y XFCE. Todo eso fue con un Spotify de
-mentira: el motor de verdad se instala, se enciende y contesta, pero en Linux todavía no ha sonado con una cuenta Premium.
+mentira. El motor de verdad se instala, se enciende y contesta, y además suena con una cuenta Premium en un CachyOS con Plasma.
 
 ### Actualizarla
 

@@ -211,9 +211,11 @@ medias con el escritorio. Los datos rondan 2 MB. La letra casi no pesa: se lee d
 
 El tope que Windows le pone al motor aquí no sirve, porque Linux detiene al programa que lo pasa mientras le busca memoria, y
 la música se cortaría. En vez de eso se recupera lo que no usa. El motor se carga casi entero al partir y después toca una
-parte chica: sin cuenta, 0,4 de 25 MB en cinco segundos. Al cerrar la ventana, y cada tanto si crece, Sonus mira por cinco
-segundos qué está usando y le pide al núcleo que recupere el resto. Son copias de lo que ya está en el disco, así que nada va
+parte chica: sin cuenta, 0,4 de 25 MB en cinco segundos. Al abrir y cerrar la ventana, al empezar a sonar y cada vez que
+crece 8 MB, Sonus mira por cinco segundos qué está usando y le pide al núcleo que recupere el resto, a lo más cada dos
+minutos. Los datos del motor no entran en esa cuenta: con música son varios MB, y sumarlos hacía creer que no sobraba nada. Son copias de lo que ya está en el disco, así que nada va
 a dar al intercambio y lo que haga falta vuelve solo. En reposo queda en 7 MB. Con música no se pudo medir.
+El motor además parte con las páginas grandes apagadas, porque CachyOS reparte la memoria de a 2 MB aunque se use una parte.
 
 Eso solo se puede en un grupo de procesos propio, que es como abren los programas Plasma y GNOME, y con un núcleo 6.9 o más
 nuevo. En Cinnamon, XFCE o MATE todos comparten uno, y la app no toca la memoria de los demás: el motor queda como está.

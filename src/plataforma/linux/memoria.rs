@@ -9,12 +9,16 @@ use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Cuánto se mira qué usan los programas antes de decidir qué les sobra.
 const VISTAZO: Duration = Duration::from_secs(5);
 /// Por menos que esto no vale la pena molestar.
 const SOBRANTE_MINIMO: u64 = 1024 * 1024;
+/// Cuánto tiene que crecer el motor para volver a recuperar lo que no usa.
+const CRECIDA: u64 = 8 * 1024 * 1024;
+/// Lo menos que pasa entre una vez y la siguiente.
+const ENTRE_RECUPERACIONES: Duration = Duration::from_secs(120);
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Medida {
@@ -135,6 +139,31 @@ pub fn recuperar(motor: Vec<u32>) {
     }
 }
 
+/// Decide cuándo recuperar mientras el motor funciona. En Windows el sistema le pone un tope; aquí se mira si creció.
+#[derive(Debug, Default)]
+pub struct Vigia {
+    /// Lo menos que ocupó el motor desde la última vez.
+    piso: Option<u64>,
+    ultima: Option<Instant>,
+}
+
+impl Vigia {
+    /// Recibe cada medida del motor. Si no se pudo recuperar nada, el piso queda donde está y no se insiste.
+    pub fn conviene(&mut self, motor: u64, ahora: Instant) -> bool {
+        if motor == 0 {
+            *self = Self::default();
+            return false;
+        }
+        let piso = *self.piso.insert(self.piso.map_or(motor, |p| p.min(motor)));
+        let descanso = self.ultima.is_none_or(|u| ahora.duration_since(u) >= ENTRE_RECUPERACIONES);
+        if motor < piso + CRECIDA || !descanso {
+            return false;
+        }
+        *self = Self { piso: None, ultima: Some(ahora) };
+        true
+    }
+}
+
 fn recuperar_en(grupo: &Path, procesos: &[u32], vistazo: Duration) {
     if !esta_solo(grupo, procesos) {
         return;
@@ -170,9 +199,35 @@ fn empezar_a_mirar(id: u32) {
     let _ = fs::write(format!("/proc/{id}/clear_refs"), "1");
 }
 
-/// Cuánta memoria tocó un proceso desde que se lo empezó a mirar.
+/// Cuánto de lo que leyó del disco tocó un proceso desde que se lo empezó a mirar.
 fn usada(id: u32) -> Option<u64> {
-    renglon(&fs::read_to_string(format!("/proc/{id}/smaps_rollup")).ok()?, "Referenced")
+    let mapas = File::open(format!("/proc/{id}/smaps")).ok()?;
+    Some(usadas_del_disco(BufReader::new(mapas).lines().map_while(Result::ok)))
+}
+
+/// Entiende `/proc/<id>/smaps`. Los datos del programa no cuentan, porque no son algo que se vaya a recuperar. Mientras
+/// suena la música son varios MB, y contarlos haría creer que no sobra nada.
+fn usadas_del_disco(lineas: impl Iterator<Item = String>) -> u64 {
+    let (mut suma, mut del_disco, mut residente, mut tocada) = (0, false, 0, 0);
+    for l in lineas {
+        let mut partes = l.split_ascii_whitespace();
+        let Some(primera) = partes.next() else { continue };
+        let Some(clave) = primera.strip_suffix(':') else {
+            let archivo = partes.nth(4).unwrap_or_default();
+            del_disco =
+                archivo.starts_with('/') && !["/memfd:", "/dev/"].iter().any(|a| archivo.starts_with(a));
+            continue;
+        };
+        let valor = partes.next().and_then(|n| n.parse::<u64>().ok()).unwrap_or(0) * 1024;
+        match clave {
+            "Rss" => residente = valor,
+            "Referenced" => tocada = valor,
+            // Lo que el programa cambió ya no es una copia. De las demás, a lo más se usaron todas las que tocó.
+            "Anonymous" if del_disco => suma += tocada.min(residente.saturating_sub(valor)),
+            _ => {}
+        }
+    }
+    suma
 }
 
 /// Cuánto se puede recuperar según `memory.stat`: lo leído del disco, menos todo lo que se está usando.
@@ -205,7 +260,6 @@ mod pruebas {
     use std::io::Write;
     use std::process::{Child, Command, Stdio};
     use std::ptr;
-    use std::time::Instant;
 
     use super::*;
 
@@ -266,6 +320,53 @@ mod pruebas {
         assert_eq!(sobrante("", 0), None);
     }
 
+    #[test]
+    fn los_datos_en_uso_no_cuentan_como_copias_del_disco() {
+        // El programa del motor, con una parte corregida al partir; sus datos; y una imagen que comparte.
+        let mapas = "\
+55e0a0000000-55e0a2000000 r-xp 00000000 00:1f 42                         /home/x/mi música/soloist
+Rss:               20480 kB
+Referenced:         3072 kB
+Anonymous:             0 kB
+55e0a2000000-55e0a2100000 r--p 02000000 00:1f 42                         /home/x/mi música/soloist
+Rss:                1024 kB
+Referenced:         1024 kB
+Anonymous:           768 kB
+7f0000000000-7f0004000000 rw-p 00000000 00:00 0                          [heap]
+Rss:               18432 kB
+Referenced:        18432 kB
+Anonymous:         18432 kB
+7f1000000000-7f1000400000 rw-s 00000000 00:01 77                         /memfd:sonus (deleted)
+Rss:                4096 kB
+Referenced:         4096 kB
+Anonymous:             0 kB
+";
+        assert_eq!(usadas_del_disco(mapas.lines().map(String::from)), (3072 + 256) * 1024);
+    }
+
+    #[test]
+    fn se_recupera_cuando_el_motor_crece_y_no_a_cada_rato() {
+        const MB: u64 = 1024 * 1024;
+        let inicio = Instant::now();
+        let a_los = |s| inicio + Duration::from_secs(s);
+        let mut v = Vigia::default();
+        assert!(!v.conviene(0, a_los(0)), "todavía no hay motor");
+        assert!(!v.conviene(30 * MB, a_los(5)));
+        assert!(!v.conviene(24 * MB, a_los(10)), "bajó: desde aquí se cuenta");
+        assert!(!v.conviene(31 * MB, a_los(15)));
+        assert!(v.conviene(32 * MB, a_los(20)));
+        assert!(!v.conviene(33 * MB, a_los(25)), "la recuperación recién empieza");
+        assert!(!v.conviene(23 * MB, a_los(35)));
+        assert!(!v.conviene(40 * MB, a_los(100)), "acaba de hacerlo");
+        assert!(v.conviene(40 * MB, a_los(141)));
+        // Si no hubo nada que recuperar, no se insiste.
+        assert!((29..100).all(|i| !v.conviene(40 * MB, a_los(i * 5))));
+        // Otro motor empieza de nuevo.
+        assert!(!v.conviene(0, a_los(600)));
+        assert!(!v.conviene(12 * MB, a_los(605)));
+        assert!(v.conviene(20 * MB, a_los(610)));
+    }
+
     /// Un programa que ya usó más de 4 MB y no los va a tocar más.
     struct Dormido(Child);
 
@@ -311,12 +412,18 @@ mod pruebas {
     fn le_pide_al_nucleo_lo_que_no_se_uso_en_un_rato() {
         let otro = Dormido::nuevo();
         let carpeta = grupo_de_mentira("propio", &[otro.id()]);
-        let antes = usada(otro.id()).unwrap();
+        let tocado = || {
+            let texto = fs::read_to_string(format!("/proc/{}/smaps_rollup", otro.id())).unwrap();
+            renglon(&texto, "Referenced").unwrap()
+        };
+        let antes = tocado();
         recuperar_en(&carpeta, &[otro.id()], Duration::from_millis(20));
         let pedido = fs::read_to_string(carpeta.join("memory.reclaim")).unwrap();
         let cuanto = pedido.strip_suffix(" swappiness=0").and_then(|n| n.parse::<u64>().ok());
         let usado = LEIDO - cuanto.unwrap_or_else(|| panic!("{pedido:?}"));
-        assert!(antes > 4 << 20 && usado < antes / 2, "{antes} {usado}");
+        // Las copias de `sh` las pueden estar usando también las demás pruebas.
+        assert!(usado < 4 << 20, "{usado}");
+        assert!(antes > 4 << 20 && tocado() < antes / 2, "se empezó a mirar de nuevo: {antes}");
         fs::remove_dir_all(carpeta).unwrap();
     }
 
