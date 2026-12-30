@@ -249,6 +249,8 @@ pub fn lanzar(orden: Orden) -> io::Result<Proceso> {
             // Lo que guarde es solo para esta cuenta, y no puede ganar permisos que la app no tiene.
             libc::umask(0o077);
             libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0);
+            // Algunas distribuciones, como CachyOS, dan la memoria de a 2 MB aunque el programa use solo una parte.
+            libc::prctl(libc::PR_SET_THP_DISABLE, 1, 0, 0, 0);
             if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL as libc::c_ulong) != 0 {
                 return Err(io::Error::last_os_error());
             }
@@ -303,6 +305,17 @@ mod pruebas {
             registro: None,
             banderas: 0,
         }
+    }
+
+    /// CachyOS da de a 2 MB por omisión, aunque el programa use solo una parte.
+    #[test]
+    fn no_recibe_memoria_de_mas() {
+        let trabajo = Trabajo::nuevo().unwrap();
+        let pedido = ["THP_enabled", "/proc/self/status"];
+        let mut p = lanzar(Orden { con_salida: true, ..orden(&trabajo, "grep", &pedido) }).unwrap();
+        let mut texto = String::new();
+        p.salida.take().unwrap().read_to_string(&mut texto).unwrap();
+        assert_eq!(texto.split_ascii_whitespace().last(), Some("0"), "{texto}");
     }
 
     #[test]
@@ -363,7 +376,13 @@ mod pruebas {
         let mut p = lanzar(Orden { con_salida: true, ..o }).unwrap();
         let mut listo = [0; 6];
         p.salida.as_mut().unwrap().read_exact(&mut listo).unwrap();
-        let todos = trabajo.procesos();
+        // El separado alcanza a ser otros dos programas, y mientras cambia de uno a otro no se lo ve.
+        let limite = Instant::now() + Duration::from_secs(10);
+        let mut todos = trabajo.procesos();
+        while todos.len() < 2 && Instant::now() < limite {
+            thread::sleep(Duration::from_millis(5));
+            todos = trabajo.procesos();
+        }
         assert_eq!((todos.len(), todos[0]), (2, p.hijo.id));
         let otro = Trabajo::nuevo().unwrap();
         assert!(otro.procesos().is_empty(), "los de otro grupo no se mezclan");

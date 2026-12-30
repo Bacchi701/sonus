@@ -24,7 +24,8 @@ use crate::nucleo::websocket::{
 
 /// RAM que Windows le deja usar al motor. Con esto y su proceso auxiliar, que ocupa unos 2 MB, el
 /// motor completo no pasa de 60 MB: lo que queda de la meta al descontar la app. En Linux un tope así
-/// detendría la música, y al pasarlo se recupera lo que no esté usando.
+/// detendría la música: cada vez que el motor crece se recupera lo que no esté usando.
+#[cfg(windows)]
 pub const MAXIMO: usize = 56 * 1024 * 1024;
 /// Código con el que termina cuando su versión ya no sirve.
 const VENCIDO: u32 = 10;
@@ -269,7 +270,7 @@ fn funcionar(c: &Control, volumen: u8, igualar: bool, avisar: Avisar) -> AvisoMo
         banderas: SIN_CONSOLA,
     };
     #[cfg(target_os = "linux")]
-    super::memoria::leer_de_nuevo(orden.exe);
+    super::memoria::traer_copia(orden.exe);
     let proceso = match c.lanzar(orden) {
         Ok(p) => p,
         Err(e) => return AvisoMotor::Fallo(format!("No se pudo abrir el motor: {e}.")),

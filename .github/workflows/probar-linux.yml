@@ -164,6 +164,10 @@ jobs:
     needs: compilar
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        pasos: [real, musica]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -179,17 +183,27 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends $ESCRITORIO ufw firewalld fish libatomic1 > /dev/null
           sudo systemctl unmask --quiet firewalld
-          # Como viene en CachyOS.
+          # Como viene en CachyOS: la memoria se da de a 2 MB, y el intercambio es comprimido y en la RAM.
           echo always | sudo tee /sys/kernel/mm/transparent_hugepage/enabled
-      - name: Usarla con el motor de Spotify y con cortafuegos
+          sudo swapoff --all
+          sudo modprobe zram
+          # Recién aparecido, udev lo abre para ver qué es, y mientras lo tenga abierto no se puede cambiar.
+          sudo udevadm settle
+          # Algunas de estas máquinas ya lo traen andando, y así tampoco.
+          echo 1 | sudo tee /sys/block/zram0/reset
+          echo zstd | sudo tee /sys/block/zram0/comp_algorithm
+          echo 4G | sudo tee /sys/block/zram0/disksize
+          sudo mkswap --quiet /dev/zram0
+          sudo swapon --priority 100 /dev/zram0
+      - name: ${{ matrix.pasos == 'real' && 'Usarla con el motor de Spotify y con cortafuegos' || 'Medir lo que ocupa mientras suena' }}
         run: |
           chmod +x sonus/Sonus sonus/simulacion/*
           /usr/bin/python3 herramientas/medir_linux.py --app sonus/simulacion/Sonus \
-            --motor sonus/simulacion/soloist_simulado --publicada sonus/Sonus --pasos real --x11
+            --motor sonus/simulacion/soloist_simulado --publicada sonus/Sonus --pasos ${{ matrix.pasos }} --x11
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: real
+          name: ${{ matrix.pasos }}
           retention-days: 7
           path: |
             medicion-linux/capturas

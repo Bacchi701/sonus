@@ -45,6 +45,10 @@ fn main() {
             }
         });
     }
+    #[cfg(target_os = "linux")]
+    if env::var_os("SONUS_RAM_CON_MUSICA").is_some() {
+        thread::spawn(ram::como_con_musica);
+    }
     // Por aquí recibe el de verdad al celular que lo va a emparejar. En Windows, abrirlo haría aparecer el aviso del
     // firewall en cada prueba.
     let _para_el_celular = cfg!(unix).then(|| TcpListener::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap());
@@ -110,6 +114,10 @@ fn atender(mut app: TcpStream, puente: u16, presentacion: &str) -> io::Result<()
                 println!("{}", texto.trim_end_matches("\"}"));
                 continue;
             }
+            #[cfg(target_os = "linux")]
+            if linea.starts_with(r#"{"type": "track_changed""#) {
+                ram::CANCIONES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
             if hacia_la_app.lock().unwrap().write_all(&trama(1, linea.as_bytes())).is_err() {
                 break;
             }
@@ -166,4 +174,108 @@ fn leer_trama(lector: &mut impl Read) -> io::Result<(u8, Vec<u8>)> {
     lector.read_exact(&mut datos)?;
     datos.iter_mut().zip(mascara.iter().cycle()).for_each(|(d, m)| *d ^= m);
     Ok((cabeza[0] & 0x0F, datos))
+}
+
+/// Usa la RAM como el motor de verdad con música, según se midió en un equipo con CachyOS. Guarda 26 MB de datos y tiene un
+/// programa de 35. Con cada canción pasa por más de la mitad de su programa. Mientras suena usa una parte todo el tiempo, otra
+/// cada 5 segundos y otra cada 20: por eso no basta con mirarlo un momento para saber qué le sobra.
+#[cfg(target_os = "linux")]
+mod ram {
+    use std::hint::black_box;
+    use std::ops::Range;
+    use std::os::fd::AsRawFd;
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::time::{Duration, Instant};
+    use std::{array, fs, ptr, thread};
+
+    /// Cuántas van.
+    pub static CANCIONES: AtomicU32 = AtomicU32::new(0);
+
+    const PAGINA: usize = 4096;
+    /// De a tantas le trae el núcleo a un programa las páginas de un archivo que ya están en la RAM, y él usa solo algunas.
+    const PEDAZO: usize = 16;
+    const USADAS: usize = 7;
+    /// Pedazos de su programa, repartidos por todo el archivo.
+    const PEDAZOS: usize = 560;
+    const PARA_CAMBIAR: usize = 340;
+    /// Páginas de datos, y de esas, las de cada canción. Las de la que suena y las de la siguiente van al final.
+    const DATOS: usize = 6784;
+    const CANCION: usize = 1400;
+    /// En cuántos pasos termina de cargar una canción.
+    const CARGA: usize = 32;
+    const PASO: Duration = Duration::from_millis(250);
+    /// Cada cuántos pasos usa qué pedazos de su programa y qué páginas de datos.
+    const USOS: [(usize, Range<usize>, Range<usize>); 3] =
+        [(1, 0..44, 0..500), (20, 44..222, 500..1500), (80, 222..240, 1500..2100)];
+
+    /// Donde empieza un pedazo: si no, cada uno quedaría repartido entre dos.
+    fn mapear(largo: usize, permisos: i32, archivo: Option<&fs::File>) -> usize {
+        const ENTERO: usize = PEDAZO * PAGINA;
+        let (propio, anonimo) = (libc::MAP_PRIVATE, libc::MAP_PRIVATE | libc::MAP_ANONYMOUS);
+        let (forma, fd) = archivo.map_or((anonimo, -1), |a| (propio, a.as_raw_fd()));
+        unsafe {
+            let libre = libc::mmap(ptr::null_mut(), largo + ENTERO, libc::PROT_NONE, anonimo, -1, 0);
+            assert_ne!(libre, libc::MAP_FAILED);
+            let desde = (libre as usize).next_multiple_of(ENTERO);
+            let donde = libc::mmap(desde as *mut _, largo, permisos, forma | libc::MAP_FIXED, fd, 0);
+            assert_eq!(donde as usize, desde);
+            desde
+        }
+    }
+
+    pub fn como_con_musica() {
+        // Quien prueba le agregó al archivo lo que le falta para medir como el de verdad.
+        let archivo = fs::File::open("/proc/self/exe").unwrap();
+        let largo = archivo.metadata().unwrap().len() as usize;
+        assert!(largo >= PEDAZOS * PEDAZO * PAGINA, "el programa es muy chico: {largo}");
+        let programa = mapear(largo, libc::PROT_READ | libc::PROT_EXEC, Some(&archivo));
+        let datos = mapear(DATOS * PAGINA, libc::PROT_READ | libc::PROT_WRITE, None);
+        let pasar_por = |pedazos: Range<usize>| {
+            for i in pedazos {
+                let usadas: [usize; USADAS] = array::from_fn(|n| (i + n * 7) % PEDAZO);
+                for n in usadas {
+                    let donde = programa + (i * 337 % PEDAZOS * PEDAZO + n) * PAGINA;
+                    black_box(unsafe { ptr::read_volatile(donde as *const u8) });
+                }
+            }
+        };
+        // La música viene comprimida: no se puede comprimir más.
+        let mut semilla = 1_u64;
+        let mut llenar = |paginas: Range<usize>| {
+            for donde in (datos + paginas.start * PAGINA..datos + paginas.end * PAGINA).step_by(8) {
+                semilla ^= semilla << 13;
+                semilla ^= semilla >> 7;
+                semilla ^= semilla << 17;
+                unsafe { ptr::write_volatile(donde as *mut u64, semilla) };
+            }
+        };
+        llenar(0..DATOS);
+        let (mut van, mut paso) = (0, 0);
+        loop {
+            let ahora = CANCIONES.load(Ordering::Relaxed);
+            if ahora != van {
+                let inicio = Instant::now();
+                pasar_por(0..PARA_CAMBIAR);
+                println!("canción {ahora}: pasó por su programa en {} µs", inicio.elapsed().as_micros());
+                (van, paso) = (ahora, 0);
+            }
+            if van > 0 {
+                paso += 1;
+                for (cada, pedazos, paginas) in USOS {
+                    if paso % cada == 0 {
+                        pasar_por(pedazos);
+                        for i in paginas {
+                            let donde = (datos + i * PAGINA) as *mut u8;
+                            unsafe { ptr::write_volatile(donde, ptr::read_volatile(donde).wrapping_add(1)) };
+                        }
+                    }
+                }
+                if paso <= CARGA {
+                    let desde = DATOS - CANCION * (1 + van as usize % 2);
+                    llenar(desde + (paso - 1) * CANCION / CARGA..desde + paso * CANCION / CARGA);
+                }
+            }
+            thread::sleep(PASO);
+        }
+    }
 }

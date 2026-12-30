@@ -190,7 +190,15 @@ estado() {
     printf '%-28s repartida %6d kB (archivos %d) | cuenta del grupo %6d kB | lecturas del disco %s\n' "$1" "$(suma Pss)" "$(suma Pss_File)" \
         $(($(cat "$grupo/memory.current") / 1024)) "$(awk '$1 == "pgmajfault" {print $2}' "$grupo/memory.stat")"
 }
-for modo in 'swappiness=0' ''; do
+generaciones=/sys/kernel/mm/lru_gen/enabled # La otra manera de elegir qué soltar, que CachyOS y Arch traen encendida.
+echo "generaciones: $(cat $generaciones)"
+for modo in 'swappiness=0' 'swappiness=0 otra' ''; do
+    if [ "${modo#* }" = otra ]; then
+        modo=${modo% *}
+        [ "$(cat $generaciones)" = 0x0000 ] && otra=7 || otra=0
+        echo $otra | sudo tee $generaciones > /dev/null
+        echo "Ahora con las generaciones en $(cat $generaciones)"
+    fi
     esperar_carpeta
     fincore "$exe"
     # Lo que ya estaba leído del disco cuenta para otro grupo: se suelta para que lo lea este.

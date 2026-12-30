@@ -731,9 +731,12 @@ impl App {
         if cambios.tiene(Cambios::PISTA | Cambios::COLA) && self.panel.destino == Destino::Cola {
             self.pedir_cola();
         }
-        if cambios.tiene(Cambios::MARCHA) && self.rep.marcha() == Marcha::Sonando {
-            // Para empezar usó memoria que mientras suena ya no necesita.
-            self.adelgazar(20_000, true, reloj);
+        // Para empezar una canción el motor usa memoria que mientras suena ya no necesita. La que sigue sola puede partir sin
+        // que la música se detenga. En Windows, con la ventana cerrada no vale la pena despertar por cada una: ahí el motor
+        // tiene un tope.
+        let sigue_sola = cambios.tiene(Cambios::PISTA) && (!cfg!(windows) || self.medidas.is_some());
+        if (cambios.tiene(Cambios::MARCHA) || sigue_sola) && self.rep.marcha() == Marcha::Sonando {
+            self.adelgazar(TRAS_EMPEZAR_MS, true, reloj);
             self.medir_en.get_or_insert(reloj.mono + 45_000);
         }
         if cambios != Cambios::default() {

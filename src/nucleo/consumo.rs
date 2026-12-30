@@ -43,9 +43,9 @@ impl Situacion {
     }
 }
 
-/// Memoria en un instante, en bytes. Es la columna Memoria del Administrador de tareas de Windows, que cuenta el
-/// conjunto de trabajo privado, o la del Monitor del sistema de Plasma, que reparte lo compartido entre quienes lo
-/// usan.
+/// Memoria en un instante, en bytes. En los dos sistemas son los datos que cada proceso tiene en la RAM, sin las copias de lo
+/// que está en el disco. En Windows es la columna Memoria del Administrador de tareas, que cuenta el conjunto de trabajo
+/// privado. En Linux es menos que la del Monitor del sistema de Plasma, que incluye esas copias.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Medicion {
     pub app: u64,

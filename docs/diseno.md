@@ -28,7 +28,7 @@ Al abrirse, Sonus cierra Chincol si está abierta y pasa a su nombre el inicio c
 | En pausa más de 10 minutos | 6 MB | 6 MB |
 
 "RAM" es la columna Memoria del Administrador de tareas (conjunto de trabajo privado), sumando todos
-los procesos: la app, el motor y cualquier proceso que el motor abra.
+los procesos: la app, el motor y cualquier proceso que el motor abra. En Linux se cuenta lo mismo, como se explica más abajo.
 
 ### Lo que se midió
 
@@ -215,38 +215,65 @@ buscar equipos en la red, que en Android se llama «Dispositivos cercanos» y en
 en su lista.
 
 **El permiso.** Donde hay un chip TPM, systemd lo usa, y contestar puede tomarle varios segundos. Por eso solo se le pide una
-llave, y una sola vez: con ella la app cifra el permiso cada vez que Spotify lo renueva. Se lee cuando hace falta la primera
-lista, con la ventana ya abierta.
+llave, con la que la app cifra el permiso cada vez que Spotify lo renueva, y solo la primera vez que se abre desde que se
+enciende el equipo. Entre una apertura y otra queda en el llavero que el núcleo le guarda a cada cuenta, que se pierde al
+apagar: no se la muestra a nadie nuevo, porque a cualquier programa de la misma cuenta systemd también se la entregaría. Se lee
+cuando hace falta la primera lista, con la ventana ya abierta.
 
-**La memoria** es la columna Memoria del Monitor del sistema de Plasma, que los demás monitores llaman PSS: cada parte que
-se comparte con otros programas se divide entre los que la usan. Medida en Plasma 6.8 con el mismo archivo que se publica y
-música simulada, en MB. Cada cifra es la mayor que se vio en ese momento:
+**La memoria** cuenta lo mismo que en Windows: los datos que cada proceso tiene en la RAM. Quedan fuera las copias de lo que
+está en el disco, como el propio programa, porque el sistema las suelta solo cuando le falta memoria. La imagen de la ventana sí
+cuenta, a medias con el escritorio. El Monitor del sistema de Plasma suma además esas copias, repartidas entre los programas que
+las usan (PSS), así que muestra más, y la app lo dice en la página de consumo.
 
-| Momento | La app |
-|---|---:|
-| La primera vez, mientras llegan todas las carátulas | 12,8 |
-| Ventana recién usada | 9,9 |
-| **Ventana abierta, con música** | **8,7** |
-| Ventana recién cerrada | 4,3 |
-| **En la bandeja, con música** | **1,4** |
-| **En pausa más de 10 minutos** | **1,4** |
+Medida en Plasma 6.8 con el mismo archivo que se publica y música simulada, en MB. Cada cifra es la mayor que se vio en ese
+momento:
 
-En la bandeja, con música o en pausa, la app casi siempre duerme. Si algo la despierta, como una tecla, un cambio de canción
-o apagar el motor, sube hasta 3,3 MB por unos segundos: cuando lleva 8 sin nada que hacer, suelta las partes del programa que
-usó. Son copias de lo que está en el disco, así que vuelven solas cuando hacen falta. Medirse también la despierta, y por eso
-la cifra que ella misma muestra de esos casos es un poco mayor.
+| Momento | La app | En el Monitor de Plasma |
+|---|---:|---:|
+| La primera vez, mientras llegan todas las carátulas | 4,5 | 13,4 |
+| Ventana recién usada | 5,7 | 10,0 |
+| **Ventana abierta, con música** | **5,1** | 8,8 |
+| **En la bandeja, con música** | **0,6** | 3,0 |
+| **En pausa más de 10 minutos** | **0,5** | 2,7 |
 
-De lo que ocupa con la ventana abierta, cerca de 4 MB son el propio programa y 2,6 la imagen de la ventana, que se cuenta a
-medias con el escritorio. Los datos rondan 2 MB. La letra casi no pesa: se lee del archivo que ya usan los demás programas.
+De lo que ocupa con la ventana abierta, 2,6 MB son la imagen de la ventana y el resto, datos. La letra no pesa: se lee del archivo
+que ya usan los demás programas. En la bandeja, cuando lleva 8 segundos sin nada que hacer, la app suelta además las partes del
+programa que usó, que solo ve el Monitor de Plasma: vuelven solas cuando hacen falta, sin pasar por el disco.
 
 El tope que Windows le pone al motor aquí no sirve, porque Linux detiene al programa que lo pasa mientras le busca memoria, y
-la música se cortaría. En vez de eso se recupera lo que no usa. El motor se carga casi entero al partir y después toca una
-parte chica: sin cuenta, 0,4 de 25 MB en cinco segundos. Al cerrar la ventana, y cada tanto si crece, Sonus mira por cinco
-segundos qué está usando y le pide al núcleo que recupere el resto. Son copias de lo que ya está en el disco, así que nada va
-a dar al intercambio y lo que haga falta vuelve solo. En reposo queda en 7 MB. Con música no se pudo medir.
+la música se cortaría. En vez de eso se aparta lo que no usa. En un equipo real con CachyOS, el motor guardaba 26 MB de datos
+mientras sonaba la música y en diez segundos usaba menos de 5. Sonus mira cuáles no tocan él y el motor, y le pide al núcleo que
+los guarde comprimidos en la RAM, si el sistema tiene zram, como CachyOS y Fedora. Nunca van a un disco, porque lo que hiciera
+falta para seguir sonando tendría que esperarlo. Windows hace lo mismo: lo comprimido sigue ocupando algo, pero ya no se le
+cuenta al programa. En ese equipo, 22 MB ocupaban 10.
 
-Eso solo se puede en un grupo de procesos propio, que es como abren los programas Plasma y GNOME, y con un núcleo 6.9 o más
-nuevo. En Cinnamon, XFCE o MATE todos comparten uno, y la app no toca la memoria de los demás: el motor queda como está.
+Lo hace al abrir y cerrar la ventana, al empezar cada canción, y cuando el motor crece 8 MB por otra razón, a lo más cada dos
+minutos. Si con dos veces seguidas no baja, eso es lo que necesita y no se lo molesta más.
+
+Cada vez son dos vueltas. La primera mira 6 segundos y termina a los 7 y medio de empezar la canción: saca lo que el motor usó
+solo para partir. La segunda mira 16, termina a los 25 y medio, y saca lo que quedaba de la canción anterior. Mirar menos sale
+caro: el motor repite parte de lo suyo cada 5 segundos, y lo que se le quita antes de tiempo vuelve enseguida. Se pide por
+partes, con pausas, porque quien elige qué apartar es el núcleo, y solo respeta de verdad lo que ha visto usarse dos veces: una
+por pedido.
+
+| Los datos del motor, con Sonus en su propio grupo de procesos | Antes | Después |
+|---|---:|---:|
+| El de Spotify, sin cuenta, recién encendido | 5,0 | 0,2 |
+| El mismo, después de hacerlo crecer | 21,3 | 0,2 |
+| Uno simulado que usa la memoria como en ese equipo, al empezar la primera canción | 27 | 9 |
+| El simulado, al cambiar de canción | 12 | 8 |
+
+**Las copias del disco no se tocan.** El programa del motor mide 35 MB, y al partir y con cada canción lo recorre casi entero.
+Hasta la 1.3.3 también se soltaban, porque la app mostraba la misma cifra que el Monitor de Plasma. No ahorraba memoria, porque
+el sistema las guarda igual por si vuelven a hacer falta, y había que leerlas otra vez del disco. Con el núcleo de CachyOS, un
+motor imitado y siete canciones en dos minutos, dejar de hacerlo bajó lo leído de unos 230 MB a unos 20, y el procesador que
+gasta Sonus en esto, de 1,3 segundos a entre 0,6 y 0,9.
+
+El motor parte además con las páginas grandes apagadas, porque CachyOS reparte la memoria de a 2 MB aunque se use una parte.
+
+Apartar solo se puede en un grupo de procesos propio, que es como abren los programas Plasma y GNOME, y con un núcleo 6.16 o
+más nuevo: los anteriores no saben elegir solo datos. En Cinnamon, XFCE o MATE todos comparten un grupo, y la app no toca la
+memoria de los demás. Donde no se puede, el motor queda como está.
 
 **Lo que no cubre.** La escritura de chino, japonés o coreano con un método de entrada, las pantallas táctiles en Wayland y
 los equipos que no son x86 de 64 bits. En XFCE y MATE no siempre se sabe si el tema es oscuro, así que ahí puede hacer falta

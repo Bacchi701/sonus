@@ -375,7 +375,8 @@ impl Obra<'_> {
         let y = self.parrafo(&linea, self.linea(r, 12, 0), Fuente::Cuerpo, self.t.texto);
         let nota = segun(
             "Es la columna Memoria del Administrador de tareas, en MB, sumando la app y todos los procesos del motor.",
-            "Es la columna Memoria del Monitor del sistema de Plasma, en MB, sumando la app y todos los procesos del motor.",
+            "En MB, sumando la app y todos los procesos del motor. El Monitor del sistema muestra más, porque cuenta \
+             también las copias de lo que está en el disco.",
         );
         let caja = Rect { y: y + self.p(6), ..self.linea(r, 0, 0) };
         self.parrafo(nota, caja, Fuente::Menuda, self.t.suave);

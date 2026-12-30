@@ -4,10 +4,13 @@
 
 use std::io::{self, Read};
 use std::net::{IpAddr, SocketAddr};
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use rustls::pki_types::CertificateDer;
+use rustls_native_certs::{load_certs_from_paths, load_native_certs};
 use ureq::config::{Config, IpFamily};
 use ureq::http::{Request, Uri};
 use ureq::tls::{Certificate, RootCerts, TlsConfig, TlsProvider};
@@ -137,12 +140,28 @@ fn agente(local: bool) -> Result<Agent, Falla> {
 
 /// Los certificados en los que confía este equipo.
 fn certificados() -> Result<Vec<Certificate<'static>>, Falla> {
-    let hallados = rustls_native_certs::load_native_certs().certs;
+    let hallados = if openssl_probe::has_ssl_cert_env_vars() {
+        // La persona dijo cuáles son.
+        load_native_certs().certs
+    } else {
+        let lugares = openssl_probe::probe();
+        leer_certificados(lugares.cert_file.as_deref(), &lugares.cert_dir)
+    };
     if hallados.is_empty() {
         // Falta el paquete ca-certificates: ningún programa puede comprobar con quién habla.
         return Err(Falla::Certificado(libc::ENOENT as u32));
     }
     Ok(hallados.iter().map(|c| Certificate::from_der(c).to_owned()).collect())
+}
+
+/// Las distribuciones los traen dos veces: todos en un archivo, y sueltos en una carpeta. Los sueltos son cientos, y leerlos
+/// uno por uno demora la primera conexión, así que se buscan solo si falta el archivo.
+fn leer_certificados(archivo: Option<&Path>, carpetas: &[PathBuf]) -> Vec<CertificateDer<'static>> {
+    let juntos = load_certs_from_paths(archivo, None).certs;
+    if !juntos.is_empty() {
+        return juntos;
+    }
+    carpetas.iter().flat_map(|c| load_certs_from_paths(None, Some(c)).certs).collect()
 }
 
 fn falla(e: Error) -> Falla {
@@ -214,12 +233,14 @@ fn direcciones(salida: &str) -> Vec<IpAddr> {
 
 #[cfg(test)]
 mod pruebas {
+    use std::fs;
     use std::io::Write;
     use std::net::{Shutdown, TcpListener, TcpStream};
     use std::sync::mpsc::{Receiver, channel};
     use std::thread;
 
     use super::*;
+    use crate::nucleo::codificar::base64;
 
     /// Atiende en este equipo: a cada petición le contesta lo que diga `contestar`, y si devuelve verdadero
     /// mantiene la conexión. Entrega las peticiones tal como llegaron.
@@ -408,6 +429,28 @@ mod pruebas {
         let Ok(mut h) = Http::nuevo() else { return };
         assert!(matches!(pedir(&mut h, &d, &PETICION), Err(Falla::Conexion(_))));
         assert_eq!(recibidas.try_iter().count(), 0, "no salió ni un byte");
+    }
+
+    #[test]
+    fn los_certificados_se_leen_de_un_solo_archivo_si_lo_hay() {
+        let carpeta = std::env::temp_dir().join(format!("sonus-certificados-{}", std::process::id()));
+        let (juntos, sueltos) = (carpeta.join("juntos.crt"), carpeta.join("sueltos"));
+        fs::create_dir_all(&sueltos).unwrap();
+        let certificado = |datos: &[u8]| {
+            format!("-----BEGIN CERTIFICATE-----\n{}\n-----END CERTIFICATE-----\n", base64(datos))
+        };
+        fs::write(&juntos, certificado(b"primero") + &certificado(b"segundo")).unwrap();
+        fs::write(sueltos.join("0a1b2c3d.0"), certificado(b"suelto")).unwrap();
+        let leidos = |archivo: &Path| {
+            let hallados = leer_certificados(Some(archivo), std::slice::from_ref(&sueltos));
+            hallados.iter().map(|c| String::from_utf8_lossy(c).into_owned()).collect::<Vec<_>>()
+        };
+        assert_eq!(leidos(&juntos), ["primero", "segundo"]);
+        // Si ese archivo falta o no sirve, quedan los sueltos.
+        assert_eq!(leidos(&carpeta.join("no-existe")), ["suelto"]);
+        fs::write(&juntos, "").unwrap();
+        assert_eq!(leidos(&juntos), ["suelto"]);
+        fs::remove_dir_all(carpeta).unwrap();
     }
 
     #[test]

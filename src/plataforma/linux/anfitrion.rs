@@ -6,11 +6,11 @@
 use std::io;
 use std::ops::Range;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use super::buzon::{self, Aviso};
 use super::enlace::{Encargo, Enlace};
-use super::motor::{self, MAXIMO, Motor};
+use super::motor::{self, Motor};
 use super::pantalla::Testigo;
 use super::red::Red;
 use super::sesion::Entrada;
@@ -27,10 +27,8 @@ use crate::nucleo::tema::{self, ModoTema, Tema};
 
 const ESTANTE_MAXIMO: u64 = 8 * 1024 * 1024;
 const AJUSTES_MAXIMO: u64 = 256 * 1024;
-/// Si el motor pasa de su parte aunque ya se recuperó lo que no usaba, no sirve pedirlo a cada rato.
-const ENTRE_RECUPERACIONES: Duration = Duration::from_secs(600);
-/// Sin ventana, cuánto tiene que pasar sin que ocurra nada para soltar lo que se usó en lo último que ocurrió. Alcanza
-/// para que termine antes `memoria::recuperar`, que también usa memoria.
+/// Sin ventana, cuánto tiene que pasar sin que ocurra nada para soltar lo que se usó en lo último que ocurrió. Lo que usa
+/// `memoria::recuperar` lo suelta ella misma.
 const CALMA_MS: u64 = 8000;
 
 struct Anfitrion {
@@ -46,8 +44,7 @@ struct Anfitrion {
     enlace: Enlace,
     /// Avisa cuando la sesión termina.
     testigo: Option<Testigo>,
-    /// Última vez que se recuperó memoria del motor por pasar de su parte.
-    recuperada: Option<Instant>,
+    vigia: memoria::Vigia,
     /// Si el escritorio prefiere lo oscuro.
     oscuro: bool,
     /// Lo que muestra la bandeja ya no es lo que pasa en la app.
@@ -151,9 +148,8 @@ impl Anfitrion {
                 let app = memoria::propia().privada;
                 let procesos = self.motor.procesos();
                 let motor = memoria::de_procesos(&procesos).privada;
-                if motor > MAXIMO as u64 && self.recuperada.is_none_or(|t| t.elapsed() > ENTRE_RECUPERACIONES)
-                {
-                    self.recuperada = Some(Instant::now());
+                // Si ya se está en eso no se parte de nuevo: puede que justo ahora esté empezando una canción.
+                if self.vigia.conviene(motor, memoria::recuperando(), Instant::now()) {
                     memoria::recuperar(procesos);
                 }
                 self.app.medida(app, motor, reloj());
@@ -481,7 +477,7 @@ pub fn correr(en_bandeja: bool, novedad: Option<&str>) {
         unica,
         enlace,
         testigo: Testigo::nuevo(),
-        recuperada: None,
+        vigia: memoria::Vigia::default(),
         oscuro: escritorio::oscuro().unwrap_or(false),
         bandeja_atrasada: false,
         terminada: false,
