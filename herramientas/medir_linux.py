@@ -982,13 +982,18 @@ def con_motor():
     ENTORNO = antes
 
 
+def por_generaciones():
+    """CachyOS y Arch eligen por generaciones qué soltar de la RAM; Ubuntu no siempre."""
+    cuales = Path("/sys/kernel/mm/lru_gen/enabled")
+    if cuales.exists():
+        venia = cuales.read_text().strip()
+        sudo("sh", "-c", f"echo 7 > {cuales}")
+        print(f"núcleo {os.uname().release}, generaciones: {cuales.read_text().strip()} (venía en {venia})", flush=True)
+
+
 def crecer_y_volver(reposo):
     """El motor vuelve a cargar su programa entero, como al cambiar de canción, con la ventana abierta."""
-    # CachyOS y Arch eligen qué soltar por generaciones; Ubuntu no siempre.
-    generaciones = Path("/sys/kernel/mm/lru_gen/enabled")
-    if generaciones.exists():
-        sudo("sh", "-c", f"echo 7 > {generaciones}")
-        print(f"generaciones: {generaciones.read_text().strip()}", flush=True)
+    por_generaciones()
     grupo = Path("/sys/fs/cgroup" + Path(f"/proc/{APP.pid}/cgroup").read_text().strip().removeprefix("0::"))
     # Leer la memoria de un programa desde fuera se la trae a la RAM. Quien la lee entra un momento al grupo de la app:
     # lo que se trae del disco se le cuenta al grupo de quien lo pidió, y el motor lo habría pedido él mismo.
@@ -1057,16 +1062,19 @@ def con_musica():
         os.fsync(f.fileno())
     motor.chmod(0o755)
     ENTORNO = antes | {"SONUS_MOTOR": str(motor), "SONUS_RAM_CON_MUSICA": "1"}
+    por_generaciones()
     abrir_en_su_grupo(A.app)
     esperar(lambda: control("motor")["conectado"], 30, "el motor")
 
     def seguir(segundos):
         """Lo que ocupa en cada segundo."""
-        inicio, cifras = time.time(), []
+        inicio, cifras, datos = time.time(), [], []
         for s in range(segundos):
-            cifras.append(round(sum(memoria(p)["pss"] for p in motores())))
+            ahora = [memoria(p) for p in motores()]
+            cifras.append(round(sum(m["pss"] for m in ahora)))
+            datos.append(round(sum(m["propia"] for m in ahora)))
             time.sleep(max(0, inicio + s + 1 - time.time()))
-        print("MB por segundo:", *cifras, flush=True)
+        print("MB por segundo:", *cifras, "\n  de eso, datos:", *datos, flush=True)
         return cifras
 
     # Al empezar una canción se mira al motor y se le quita lo que no usa: lo primero a los 7 segundos y medio, y lo último a los
