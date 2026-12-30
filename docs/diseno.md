@@ -236,10 +236,14 @@ Lo que sobra es de dos clases:
 
 | El motor, con Sonus en su propio grupo de procesos | Antes | Después |
 |---|---:|---:|
-| El de Spotify, sin cuenta, recién encendido | 27,7 | 0,8 |
-| El mismo, después de hacerlo crecer | 37,7 | 1,1 |
-| Uno simulado que usa la memoria como en ese equipo, al empezar la primera canción | 46 | 7 a 11 |
-| El simulado, al cambiar de canción | 33 | 7 a 15 |
+| El de Spotify, sin cuenta, recién encendido | 28,1 | 0,7 |
+| El mismo, después de hacerlo crecer | 37,6 | 0,8 |
+| Uno simulado que usa la memoria como en ese equipo, al empezar la primera canción | 48 | 25 |
+| El simulado, al cambiar de canción | 33 | 24 a 27 |
+
+El simulado se midió con el núcleo 7.0 de Ubuntu. Con el 7.4 de CachyOS, en una máquina virtual, el motor imitado queda entre
+17 y 22: los núcleos anteriores al 7.3 no protegen la parte de un programa que vieron usarse una sola vez, así que la botan, y
+vuelve ocupando el doble.
 
 El motor parte además con las páginas grandes apagadas, porque CachyOS reparte la memoria de a 2 MB aunque se use una parte.
 
