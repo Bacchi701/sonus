@@ -12,6 +12,9 @@ mod v132;
 #[allow(dead_code)]
 #[path = "../versiones/v133.rs"]
 mod v133;
+#[allow(dead_code)]
+#[path = "../versiones/v134.rs"]
+mod v134;
 
 static CANCIONES: AtomicU32 = AtomicU32::new(0);
 extern "C" fn otra(_: i32) {
@@ -254,6 +257,7 @@ pub fn correr(a: &[String]) {
             "nada" => &[],
             "v131" => &[(20_000, 131)],
             "v132" => &[(3000, 132), (20_000, 132)],
+            "v134" => &[(0, 134)],
             _ => &[(0, 133)],
         };
         pendientes.extend(pasos.iter().map(|(d, q)| (c * 1000 + d, *q)));
@@ -269,6 +273,7 @@ pub fn correr(a: &[String]) {
             131 => v131::recuperar(vec![id]),
             132 => v132::recuperar(vec![id]),
             133 => v133::plan(vec![id], version.to_string()),
+            134 => v134::recuperar(vec![id]),
             _ => unreachable!(),
         }
     }

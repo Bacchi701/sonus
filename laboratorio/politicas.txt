@@ -1,8 +1,8 @@
 5 v132
-5 esp500,mira,esp3000,poco,esp3000,todo4,esp2000,mira,esp6000,poco,esp6000,todo4
-5 esp500,mira,esp3000,poco,esp3000,todo4,esp2000,mira,esp6000,poco,esp6000,todo4,ins5000
-5 esp500,mira,esp6000,todo4,esp2000,mira,esp12000,todo4,ins5000
-5 esp500,mira,esp3000,parte30,esp3000,todo4,esp2000,mira,esp6000,parte30,esp3000,parte50,esp3000,todo4
-5 esp500,mira,esp3000,poco,esp3000,todo4,esp2000,mira,esp6000,parte30,esp5000,parte50,esp5000,todo4
-5 esp500,mira,esp2000,poco,esp2000,poco,esp2000,todo4,esp2000,mira,esp3000,poco,esp3000,poco,esp3000,poco,esp3000,todo4
-8 esp500,mira,esp3000,parte30,esp3000,todo4,esp2000,mira,esp6000,parte30,esp3000,parte50,esp3000,todo4
+5 v134
+5 v134
+5 esp1500,mira,esp3000,parte30,poco0,esp3000,todo4,esp2000,mira,esp6000,parte30,poco0,esp5000,parte50,poco0,esp5000,todo4
+5 v134
+8 v134
+5 esp1500,mira,esp3000,parte30,poco0,esp3000,todo4,esp2000,mira,esp6000,parte30,poco0,esp5000,parte50,poco0,esp5000,todo4
+8 v132

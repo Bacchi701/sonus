@@ -70,6 +70,10 @@ pub fn plan(motor: Vec<u32>, pasos: String) {
                 procesos.iter().for_each(|id| empezar_a_mirar(*id));
                 continue;
             }
+            if paso == "poco0" {
+                pedir(4096, "0");
+                continue;
+            }
             if paso == "poco" {
                 pedir(4096, "max");
                 pedir(4096, "0");
