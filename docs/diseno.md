@@ -271,6 +271,12 @@ gasta Sonus en esto, de 1,3 segundos a entre 0,6 y 0,9.
 
 El motor parte además con las páginas grandes apagadas, porque CachyOS reparte la memoria de a 2 MB aunque se use una parte.
 
+**El procesador.** Con una canción sonando y sin tocar nada, la ventana despierta una vez por segundo para mover el avance.
+Arma la escena, la compara con la que está a la vista y pinta solo la diferencia: la franja que avanzó y la hora. Lo mismo hace
+con cada aviso del motor, que manda varios por canción. Y para medir la memoria no busca los procesos del motor entre todos los
+del equipo cada vez: los recuerda. Así gasta 0,4 milésimas de segundo por segundo con 100 programas abiertos o con 400, y en
+cualquier tamaño de ventana. La 1.4.2, que no lo hacía, gastaba entre 1 y 3.
+
 Apartar solo se puede en un grupo de procesos propio, que es como abren los programas Plasma y GNOME, y con un núcleo 6.16 o
 más nuevo: los anteriores no saben elegir solo datos. En Cinnamon, XFCE o MATE todos comparten un grupo, y la app no toca la
 memoria de los demás. Donde no se puede, el motor queda como está.

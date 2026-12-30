@@ -153,23 +153,35 @@ pub trait Superficie {
 /// Lo que un dedo o una rueda fina tienen que recorrer, en puntos, para contar como un punto de la rueda.
 pub const PUNTOS_POR_PASO: f32 = 112.0;
 
-/// Más partes sucias que estas se juntan en una sola.
+/// Partes por dibujar que se llevan aparte. Por cada una hay que recorrer la escena entera.
 const PARTES: usize = 8;
+/// Píxeles que cuesta menos pintar de más que llevar otra parte aparte.
+const DE_MAS: i64 = 2048;
 
-/// Agrega una parte por dibujar, sin repetir lo que otra ya cubre.
+/// Agrega una parte por dibujar. Las que están cerca se vuelven una, y si son demasiadas, las que menos agregan.
 pub fn juntar(partes: &mut Vec<Rect>, r: Rect) {
-    let dentro = |a: &Rect, b: &Rect| a.cruce(b) == *a;
-    if r.vacio() || partes.iter().any(|p| dentro(&r, p)) {
+    if r.vacio() || partes.iter().any(|p| r.cruce(p) == r) {
         return;
     }
-    partes.retain(|p| !dentro(p, &r));
     partes.push(r);
-    if partes.len() > PARTES {
-        let unir = |a: Rect, b: &Rect| {
-            let (x, y) = (a.x.min(b.x), a.y.min(b.y));
-            Rect::nuevo(x, y, a.derecha().max(b.derecha()) - x, a.abajo().max(b.abajo()) - y)
+    let area = |r: Rect| r.an as i64 * r.al as i64;
+    let unir = |a: Rect, b: Rect| {
+        let (x, y) = (a.x.min(b.x), a.y.min(b.y));
+        Rect::nuevo(x, y, a.derecha().max(b.derecha()) - x, a.abajo().max(b.abajo()) - y)
+    };
+    loop {
+        let pares = (1..partes.len()).flat_map(|j| (0..j).map(move |i| (i, j)));
+        let de_mas = |(i, j): (usize, usize)| {
+            let (a, b) = (partes[i], partes[j]);
+            (area(unir(a, b)) - area(a) - area(b), i, j)
         };
-        *partes = vec![partes.iter().fold(r, unir)];
+        match pares.map(de_mas).min() {
+            Some((de_mas, i, j)) if de_mas <= DE_MAS || partes.len() > PARTES => {
+                partes[i] = unir(partes[i], partes[j]);
+                partes.swap_remove(j);
+            }
+            _ => break,
+        }
     }
 }
 
@@ -214,13 +226,29 @@ mod pruebas {
         let r = |x, an| Rect::nuevo(x, 0, an, 10);
         let mut v = Vec::new();
         juntar(&mut v, r(0, 0));
+        assert!(v.is_empty());
         juntar(&mut v, r(10, 10));
         juntar(&mut v, r(12, 3));
-        assert_eq!(v, [r(10, 10)]);
-        juntar(&mut v, r(30, 5));
+        assert_eq!(v, [r(10, 10)], "ya estaba cubierta");
         juntar(&mut v, r(5, 20));
-        assert_eq!(v, [r(30, 5), r(5, 20)], "la grande reemplaza a la que cubre");
-        (0..7).for_each(|i| juntar(&mut v, r(100 + 20 * i, 10)));
-        assert_eq!(v, [Rect::nuevo(5, 0, 225, 10)], "demasiadas: una sola que las cubre");
+        assert_eq!(v, [r(5, 20)], "la grande reemplaza a la que cubre");
+        juntar(&mut v, r(27, 10));
+        assert_eq!(v, [r(5, 32)], "casi se tocan: cuesta menos pintarlas de una vez");
+        juntar(&mut v, r(900, 10));
+        assert_eq!(v, [r(5, 32), r(900, 10)], "están lejos: lo de entremedio no cambió");
+    }
+
+    /// Cambia algo en la barra de abajo y varias filas de una lista: no hay que pintar lo que queda entre ellas.
+    #[test]
+    fn si_son_demasiadas_se_juntan_las_que_menos_agregan() {
+        let abajo = Rect::nuevo(0, 900, 50, 20);
+        let mut v = vec![abajo];
+        (0..30).for_each(|i| juntar(&mut v, Rect::nuevo(300, 40 * i / 3, 600, 10)));
+        assert!(v.len() <= PARTES, "{v:?}");
+        assert!(v.contains(&abajo), "{v:?}");
+        for i in 0..30 {
+            let fila = Rect::nuevo(300, 40 * i / 3, 600, 10);
+            assert!(v.iter().any(|r| r.cruce(&fila) == fila), "falta {fila:?} en {v:?}");
+        }
     }
 }

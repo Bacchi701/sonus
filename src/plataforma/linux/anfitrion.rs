@@ -91,12 +91,12 @@ impl Anfitrion {
         let (tema, sucio) = (self.tema(), self.app.por_dibujar());
         if let Some(v) = &mut self.ventana {
             v.cambiar_tema(tema);
-            v.ensuciar(&self.app, sucio);
-            if v.pintar(&mut self.app, reloj()) {
-                let pedidos = self.app.caratulas.por_pedir();
-                if !pedidos.is_empty() {
-                    self.red.caratulas(pedidos);
-                }
+            v.ensuciar(sucio);
+            v.pintar(&mut self.app, reloj());
+            // Las que echó de menos la escena al armarse.
+            let pedidos = self.app.caratulas.por_pedir();
+            if !pedidos.is_empty() {
+                self.red.caratulas(pedidos);
             }
             v.enviar();
         }
