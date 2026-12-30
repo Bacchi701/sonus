@@ -1,0 +1,18 @@
+# De paso: qué núcleos de CachyOS se pueden descargar.
+name: Laboratorio, núcleos
+on:
+  push:
+    paths: [.github/workflows/laboratorio-nucleos.yml]
+permissions:
+  contents: read
+jobs:
+  mirar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - run: |
+          for u in mirror.cachyos.org/repo/x86_64/cachyos mirror.cachyos.org/repo/x86_64_v3/cachyos-v3 mirror.cachyos.org/repo/x86_64_v4/cachyos-v4 mirror.cachyos.org/repo/x86_64_v4/cachyos-znver4 \
+            cdn77.cachyos.org/repo/x86_64_v3/cachyos-v3 archive.cachyos.org/archive/cachyos-v3 archive.cachyos.org/archive/cachyos archive.cachyos.org/repo/x86_64_v3/cachyos-v3 archive.cachyos.org; do
+            echo "== $u"; curl -sL --max-time 25 "https://$u/" | grep -oE 'linux-cachyos-[0-9][^"<> ]*zst' | sort -uV | tail -8
+          done
+          curl -sL --max-time 20 https://archive.cachyos.org/ | head -c 600
