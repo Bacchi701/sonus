@@ -72,6 +72,8 @@ pub enum Trazada {
         color: Color,
         lado: Lado,
     },
+    /// Oscurece lo que ya está dibujado: 0 lo deja igual y 255 lo tapa.
+    Velo(Rect, u32),
     /// Todo lo que sigue se dibuja solo dentro de esta zona.
     Recorte(Rect),
 }
@@ -80,9 +82,11 @@ impl Trazada {
     /// Lugar que ocupa. `None` si no se puede descartar por posición.
     pub fn caja(&self) -> Option<Rect> {
         match self {
-            Self::Rect(r, _) | Self::Redondo(r, ..) | Self::Figura(_, r, _) | Self::Texto { r, .. } => {
-                Some(*r)
-            }
+            Self::Rect(r, _)
+            | Self::Redondo(r, ..)
+            | Self::Figura(_, r, _)
+            | Self::Texto { r, .. }
+            | Self::Velo(r, _) => Some(*r),
             Self::Imagen(i, x, y, _) => Some(Rect::nuevo(*x, *y, i.ancho as i32, i.alto as i32)),
             Self::Recorte(_) => None,
         }
@@ -97,6 +101,7 @@ impl Trazada {
                 lienzo.figura(&icono.trazo(), r.x as f32, r.y as f32, r.an as f32 / 24.0, *c)
             }
             Self::Imagen(imagen, x, y, radio) => lienzo.imagen(imagen, *x, *y, *radio),
+            Self::Velo(r, alfa) => lienzo.oscurecer(*r, *alfa),
             Self::Recorte(r) => lienzo.recortar(*r),
             Self::Texto { .. } => {}
         }

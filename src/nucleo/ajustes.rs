@@ -20,6 +20,10 @@ pub struct Ajustes {
     pub id_cliente: String,
     /// Falso si eligió usar la app sin biblioteca.
     pub con_biblioteca: bool,
+    /// Identificador de la cuenta en Spotify. Sirve para saber cuáles playlists son suyas.
+    pub usuario: String,
+    /// Al entrar aceptó que Sonus cambie sus playlists. Antes de la 1.4.0 no se pedía.
+    pub cambia_listas: bool,
     pub volumen: u8,
     pub tema: ModoTema,
     pub teclas_multimedia: bool,
@@ -41,6 +45,8 @@ impl Default for Ajustes {
         Self {
             id_cliente: String::new(),
             con_biblioteca: true,
+            usuario: String::new(),
+            cambia_listas: false,
             volumen: 50,
             tema: ModoTema::Sistema,
             teclas_multimedia: true,
@@ -66,6 +72,8 @@ impl Ajustes {
         let mut e = Escritor::nuevo()
             .texto("id_cliente", &self.id_cliente)
             .logico("con_biblioteca", self.con_biblioteca)
+            .texto("usuario", &self.usuario)
+            .logico("cambia_listas", self.cambia_listas)
             .numero("volumen", self.volumen as i64)
             .texto("tema", self.tema.como_texto())
             .logico("teclas_multimedia", self.teclas_multimedia)
@@ -105,6 +113,8 @@ impl Ajustes {
                         Some(l.texto()?.into_owned()).filter(|t| id_cliente_valido(t)).unwrap_or_default()
                 }
                 "con_biblioteca" => a.con_biblioteca = l.logico()?,
+                "usuario" => a.usuario = l.texto()?.into_owned(),
+                "cambia_listas" => a.cambia_listas = l.logico()?,
                 "volumen" => a.volumen = l.natural()?.min(100) as u8,
                 "tema" => a.tema = ModoTema::leer(&l.texto()?),
                 "teclas_multimedia" => a.teclas_multimedia = l.logico()?,
@@ -146,6 +156,8 @@ mod pruebas {
     fn ida_y_vuelta() {
         let a = Ajustes {
             id_cliente: "0123456789abcdef0123456789abcdef".into(),
+            usuario: "violeta".into(),
+            cambia_listas: true,
             volumen: 62,
             tema: ModoTema::Oscuro,
             marco: Some(Marco { x: -1200, y: 40, an: 980, al: 680, maximizada: true }),

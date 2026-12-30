@@ -107,9 +107,20 @@ la música se pausa y te espera en el mismo punto.
 En un escritorio de Linux sin iconos junto al reloj, como GNOME sin extensiones, la música también sigue al cerrar la
 ventana: para volver, abre Sonus otra vez. Si está en pausa, cerrar la ventana la termina.
 
-Con clic derecho sobre una canción puedes agregarla a la cola, guardarla, ir a su álbum o a su artista y
-abrirla en Spotify. En los ajustes puedes hacer que parta con el equipo, igualar el volumen entre canciones y
-elegir colores claros u oscuros. Si no eliges, siguen a los del sistema.
+Con clic derecho sobre una canción puedes agregarla a la cola, guardarla, ponerla en una de tus playlists o en una nueva,
+quitarla de la que estás mirando, ir a su álbum o a cualquiera de sus artistas y abrirla en Spotify. La primera vez que
+cambies una playlist, el navegador te pedirá aceptar ese permiso.
+
+Con clic derecho sobre una playlist, o sobre su nombre cuando está abierta, puedes cambiarle el nombre o eliminarla. Si la
+creó otra persona, solo se quita de tu biblioteca. Spotify guarda por 90 días las que eliminas, y puedes recuperarlas en la
+página de tu cuenta.
+
+Una canción elegida en el buscador suena sola y después Spotify sigue con otras parecidas. **Descubrir parecidas**, en el
+menú, hace lo mismo desde cualquier parte. Para eso, **Autoplay** tiene que estar encendido en la configuración de la app
+de Spotify. Si al terminar no sigue ninguna, Sonus te lo recuerda.
+
+En los ajustes puedes hacer que parta con el equipo, igualar el volumen entre canciones y elegir colores claros u
+oscuros. Si no eliges, siguen a los del sistema.
 
 La barra de abajo es también la línea de tiempo: se va llenando con la canción. Pasa el puntero para ver el minuto y haz
 clic en cualquier parte libre para saltar ahí.
@@ -152,7 +163,7 @@ El detalle, con las amenazas que se revisaron, está en [docs/diseno.md](docs/di
   sonando.
 - Es solo para uso personal y sin fines comerciales, como piden las reglas de Spotify. No compartas el motor ni tus
   claves: Sonus descarga el motor desde Spotify en cada equipo, y cada persona crea sus propias claves.
-- No tiene letras, edición de listas, ecualizador ni descarga para escuchar sin conexión.
+- No tiene letras, ecualizador ni descarga para escuchar sin conexión.
 
 ## Quitarla
 

@@ -1,6 +1,7 @@
 //! Ratón, teclado y menús.
 
 use super::*;
+use crate::nucleo::api::{Cancion, EnLista};
 use crate::nucleo::panel::Fila;
 use crate::nucleo::uri::Clase;
 
@@ -144,6 +145,7 @@ impl App {
 
     pub fn pulsar(&mut self, accion: Option<Accion>, x: i32, y: i32, reloj: Reloj) {
         self.con_teclado = false;
+        self.recien_cerrado = false;
         self.puntero = (x, y);
         self.quitar_rotulo();
         let Some(d) = self.distribucion() else { return };
@@ -198,6 +200,10 @@ impl App {
     }
 
     pub fn doble_clic(&mut self, accion: Option<Accion>, reloj: Reloj) {
+        // El primero cerró un cuadro: el segundo cayó en lo que había detrás.
+        if self.recien_cerrado {
+            return;
+        }
         match accion {
             Some(Accion::Fila(i)) if self.panel.fila(i).is_some_and(|f| self.panel.pista(f).is_some()) => {
                 self.activar_fila(i, reloj)
@@ -227,7 +233,7 @@ impl App {
     /// La rueda mueve la columna que está bajo el puntero, o el volumen. `pasos` positivo es hacia
     /// arriba y 1 es un punto de la rueda.
     pub fn rueda(&mut self, x: i32, y: i32, pasos: f32, reloj: Reloj) {
-        let Some(d) = self.distribucion() else { return };
+        let Some(d) = self.distribucion().filter(|_| self.cuadro.is_none()) else { return };
         if d.banda.contiene(x, y) {
             let resto = self.rueda_volumen + pasos;
             self.rueda_volumen = resto.fract();
@@ -322,7 +328,9 @@ impl App {
                 }
             }
             Accion::Asistente(boton) => self.asistente(boton, reloj),
-            Accion::Fila(_)
+            Accion::Cuadro(boton) => self.boton_de_cuadro(boton, reloj),
+            Accion::Cabecera
+            | Accion::Fila(_)
             | Accion::Avance
             | Accion::Volumen
             | Accion::BarraPanel
@@ -358,6 +366,9 @@ impl App {
     pub fn tecla(&mut self, tecla: Tecla, reloj: Reloj) {
         if self.medidas.is_none() {
             return;
+        }
+        if self.cuadro.is_some() {
+            return self.tecla_en_cuadro(tecla, reloj);
         }
         match tecla {
             Tecla::Espacio => return self.alternar(reloj),
@@ -462,6 +473,7 @@ impl App {
             }
             Cual::IdCliente => self.entrar(reloj),
             Cual::Clave => self.instalar(reloj),
+            Cual::Nombre => self.aceptar(reloj),
         }
     }
 
@@ -500,21 +512,24 @@ impl App {
             Some(a @ Accion::FilaBiblioteca(i)) => {
                 self.biblioteca.elegida = Some(i);
                 self.ensuciar(Sucio::BIBLIOTECA);
-                self.biblioteca.ficha(i).map(|f| Objetivo {
-                    uri: f.uri,
-                    titulo: f.nombre.to_string(),
-                    album: None,
-                    artista: None,
-                    accion: a,
-                })
+                self.biblioteca.ficha(i).map(|f| Objetivo::entero(f.uri, &f.nombre, a))
             }
+            Some(a @ Accion::Cabecera) => match self.panel.destino {
+                Destino::Ficha(uri) => Some(Objetivo::entero(uri, &self.panel.encabezado.titulo, a)),
+                _ => None,
+            },
             Some(a @ (Accion::VerAlbum | Accion::VerArtista | Accion::EnSpotify)) => {
                 let pista = self.a_la_vista();
                 Uri::leer(&pista.uri).map(|uri| Objetivo {
                     uri,
                     titulo: pista.nombre.clone(),
                     album: Uri::leer(&pista.origen.uri),
-                    artista: pista.autores.first().and_then(|r| Uri::leer(&r.uri)),
+                    artistas: pista
+                        .autores
+                        .iter()
+                        .filter_map(|r| Some((r.nombre.clone(), Uri::leer(&r.uri)?)))
+                        .collect(),
+                    lista: None,
                     accion: a,
                 })
             }
@@ -526,54 +541,112 @@ impl App {
         if !es_la_actual || !matches!(o.accion, Accion::VerAlbum | Accion::VerArtista | Accion::EnSpotify) {
             opciones.push(opcion(Comando::ReproducirObjetivo, "Reproducir", true));
         }
+        if o.uri.clase == Clase::Pista {
+            opciones.push(opcion(Comando::Descubrir, "Descubrir parecidas", true));
+        }
         if es_pista {
+            let con_cuenta = self.sesion == Sesion::Lista;
             let conectado = self.motor == EstadoMotor::Listo && self.rep.activo;
             opciones.push(opcion(Comando::Encolar, "Agregar a la cola", conectado));
+            opciones.push(Opcion::Separador);
             if o.uri.clase == Clase::Pista {
-                let guardada = match self.guardada {
-                    Some((uri, valor)) if uri == o.uri => valor,
-                    _ => self.panel.destino == Destino::MeGusta && matches!(o.accion, Accion::Fila(_)),
-                };
+                let en_me_gusta = self.panel.destino == Destino::MeGusta
+                    && matches!(o.accion, Accion::Fila(_) | Accion::ReproducirFila(_));
+                let guardada = self.gusta(o.uri).unwrap_or(en_me_gusta);
                 let texto = if guardada {
                     "Quitar de Canciones que te gustan"
                 } else {
                     "Guardar en Canciones que te gustan"
                 };
-                opciones.push(opcion(Comando::Guardar(!guardada), texto, self.sesion == Sesion::Lista));
+                opciones.push(opcion(Comando::Guardar(!guardada), texto, con_cuenta));
+            }
+            let mut listas = vec![opcion(Comando::AgregarAListaNueva, "Nueva playlist", true)];
+            for (i, f) in self.listas_propias().enumerate() {
+                if i == 0 {
+                    listas.push(Opcion::Separador);
+                }
+                listas.push(opcion(Comando::AgregarALista(f.uri), &corto(&f.nombre), true));
+            }
+            let texto = "Agregar a una playlist".into();
+            opciones.push(Opcion::Submenu { texto, opciones: listas, activa: con_cuenta });
+            if o.lista.is_some() {
+                opciones.push(opcion(Comando::QuitarDeLista, "Quitar de esta playlist", con_cuenta));
             }
             opciones.push(Opcion::Separador);
             if o.album.is_some() {
                 opciones.push(opcion(Comando::IrAlbum, "Ir al álbum", true));
             }
-            if o.artista.is_some() {
-                opciones.push(opcion(Comando::IrArtista, "Ir al artista", true));
+            let artista =
+                |(nombre, uri): &(String, Uri)| opcion(Comando::IrArtista(*uri), &corto(nombre), true);
+            match &o.artistas[..] {
+                [] => {}
+                [(_, uri)] => opciones.push(opcion(Comando::IrArtista(*uri), "Ir al artista", true)),
+                varios => opciones.push(Opcion::Submenu {
+                    texto: "Ir al artista".into(),
+                    opciones: varios.iter().map(artista).collect(),
+                    activa: true,
+                }),
             }
-            if es_la_actual && !self.rep.contexto.nombre.is_empty() {
-                let texto = format!("Ir a {}", self.rep.contexto.nombre);
-                opciones.push(opcion(Comando::IrContexto, &texto, true));
+            // El motor puede seguir con el nombre que tenía la playlist cuando empezó a sonar.
+            let contexto = &self.rep.contexto;
+            let conocida = Uri::leer(&contexto.uri).and_then(|uri| self.biblioteca.lista(uri));
+            let nombre = conocida.map_or(&*contexto.nombre, |(_, f)| &f.nombre);
+            if es_la_actual && !nombre.is_empty() && self.contexto_visible() {
+                opciones.push(opcion(Comando::IrContexto, &format!("Ir a {}", corto(nombre)), true));
+            }
+            if opciones.last() != Some(&Opcion::Separador) {
+                opciones.push(Opcion::Separador);
             }
         } else {
-            opciones.push(opcion(Comando::AbrirObjetivo, "Abrir", true));
+            if o.accion != Accion::Cabecera {
+                opciones.push(opcion(Comando::AbrirObjetivo, "Abrir", true));
+            }
             opciones.push(Opcion::Separador);
+            // Sin saber quién es no se sabe cuáles creó.
+            let conocida = self.biblioteca.lista(o.uri).filter(|_| !self.ajustes.usuario.is_empty());
+            if let Some((_, ficha)) = conocida {
+                let con_cuenta = self.sesion == Sesion::Lista;
+                let propia = ficha.es_de(&self.ajustes.usuario);
+                if propia {
+                    opciones.push(opcion(Comando::Renombrar, "Cambiar nombre", con_cuenta));
+                }
+                let texto = if propia { "Eliminar playlist" } else { "Quitar de tu biblioteca" };
+                opciones.push(opcion(Comando::Eliminar, texto, con_cuenta));
+                opciones.push(Opcion::Separador);
+            }
         }
         opciones.push(opcion(Comando::AbrirEnSpotify, "Abrir en Spotify", true));
         opciones.push(opcion(Comando::CopiarEnlace, "Copiar enlace", true));
         self.efecto(Efecto::Menu(opciones));
     }
 
+    /// La lista de la que viene lo que suena se puede abrir. La que arma Spotify para seguir solo, no.
+    fn contexto_visible(&self) -> bool {
+        let uri = &self.rep.contexto.uri;
+        uri.contains(":collection")
+            || Uri::leer(uri).is_some_and(|u| matches!(u.clase, Clase::Album | Clase::Artista | Clase::Lista))
+    }
+
     fn objetivo_de_fila(&self, i: usize, accion: Accion) -> Option<Objetivo> {
         let fila = self.panel.fila(i)?;
         if let Some(p) = self.panel.pista(fila) {
+            let artista = |id| Uri::nueva(Clase::Artista, id);
+            let mut artistas: Vec<_> =
+                p.autores.iter().map(|a| (a.nombre.to_string(), artista(a.id))).collect();
+            if artistas.is_empty() {
+                artistas.extend(p.artista_id.map(|id| (p.artistas.to_string(), artista(id))));
+            }
+            let abierta = self.listas_propias().find(|f| self.panel.destino == Destino::Ficha(f.uri));
             return Some(Objetivo {
                 uri: p.uri?,
                 titulo: p.titulo.to_string(),
                 album: p.album_id.map(|id| Uri::nueva(Clase::Album, id)),
-                artista: p.artista_id.map(|id| Uri::nueva(Clase::Artista, id)),
+                artistas,
+                lista: abierta.map(|f| (f.uri, f.nombre.to_string())),
                 accion,
             });
         }
-        let f = self.panel.ficha(fila)?;
-        Some(Objetivo { uri: f.uri, titulo: f.nombre.to_string(), album: None, artista: None, accion })
+        self.panel.ficha(fila).map(|f| Objetivo::entero(f.uri, &f.nombre, accion))
     }
 
     pub fn menu_bandeja(&self) -> Vec<Opcion> {
@@ -646,6 +719,7 @@ impl App {
                 }
                 _ => self.reproducir_lista(o.uri, None, false, reloj),
             },
+            Comando::Descubrir => self.descubrir(o.uri, reloj),
             Comando::AbrirObjetivo => match o.accion {
                 Accion::FilaBiblioteca(i) => self.abrir_fila_biblioteca(i, reloj),
                 Accion::Fila(i) => self.activar_fila(i, reloj),
@@ -656,8 +730,28 @@ impl App {
                 self.anunciar(format!("«{}» quedó en la cola.", o.titulo), reloj);
             }
             Comando::Guardar(valor) => self.guardar(o.uri, valor, reloj),
+            Comando::AgregarAListaNueva => self.preguntar(Cuadro::Crear(o.cancion())),
+            Comando::AgregarALista(lista) => {
+                let nombre = self.listas_propias().find(|f| f.uri == lista).map(|f| f.nombre.to_string());
+                let Some(nombre) = nombre else { return };
+                let que = EnLista::Agregar { lista, nombre, cancion: o.cancion(), recien_creada: false };
+                self.cambiar_lista(Cambio { que, con_permiso: false }, reloj);
+            }
+            Comando::QuitarDeLista => {
+                let cancion = o.cancion();
+                if let Some((lista, nombre)) = o.lista {
+                    let que = EnLista::Quitar { lista, nombre, cancion };
+                    self.cambiar_lista(Cambio { que, con_permiso: false }, reloj);
+                }
+            }
+            Comando::Renombrar => self.preguntar(Cuadro::Renombrar { lista: o.uri, antes: o.titulo }),
+            Comando::Eliminar => {
+                let ficha = self.biblioteca.lista(o.uri).map(|(_, f)| f);
+                let propia = ficha.is_some_and(|f| f.es_de(&self.ajustes.usuario));
+                self.preguntar(Cuadro::Eliminar { lista: o.uri, nombre: o.titulo, propia });
+            }
             Comando::IrAlbum => self.abrir_referencia(o.album, reloj),
-            Comando::IrArtista => self.abrir_referencia(o.artista, reloj),
+            Comando::IrArtista(uri) => self.abrir_referencia(Some(uri), reloj),
             Comando::IrContexto => self.accionar(Accion::VerContexto, reloj),
             Comando::AbrirEnSpotify => self.efecto(Efecto::Navegar(o.uri.enlace())),
             Comando::CopiarEnlace => {
@@ -679,11 +773,33 @@ impl App {
     }
 }
 
+impl Objetivo {
+    /// Una playlist, un álbum o un artista.
+    fn entero(uri: Uri, titulo: &str, accion: Accion) -> Self {
+        Self { uri, titulo: titulo.into(), album: None, artistas: Vec::new(), lista: None, accion }
+    }
+
+    fn cancion(&self) -> Cancion {
+        Cancion { uri: self.uri, titulo: self.titulo.clone() }
+    }
+}
+
+/// Un nombre que cabe en un menú o en un aviso. Hay playlists con nombres de cien letras.
+pub(super) fn corto(nombre: &str) -> String {
+    const LETRAS: usize = 40;
+    if nombre.chars().count() <= LETRAS {
+        return nombre.into();
+    }
+    let comienzo: String = nombre.chars().take(LETRAS - 1).collect();
+    format!("{}…", comienzo.trim_end())
+}
+
 /// Parte de la ventana a la que pertenece cada zona.
 fn parte_de(accion: Option<Accion>) -> Sucio {
     use Accion::*;
     match accion {
-        None => Sucio::default(),
+        None | Some(Cabecera) => Sucio::default(),
+        Some(Cuadro(_)) => Sucio::TODO,
         Some(
             Pestana(_) | FilaBiblioteca(_) | BarraBiblioteca | Consumo | Ajustes | VolverAEntrar
             | LimpiarBusqueda,

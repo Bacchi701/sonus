@@ -7,7 +7,7 @@ use crate::nucleo::pedido::{Accion as PorHacer, SUELTAS_MAXIMO, Veredicto, Via};
 use crate::nucleo::reproduccion::{Cambios, Retorno};
 use crate::nucleo::rutas;
 use crate::nucleo::soloist::Referencia;
-use crate::nucleo::uri::{Clase, ME_GUSTA};
+use crate::nucleo::uri::{Clase, Id, ME_GUSTA};
 
 /// Caídas seguidas que se toleran antes de dejar de insistir.
 const CAIDAS_MAXIMO: usize = 3;
@@ -28,6 +28,10 @@ const ACTIVAR_MS: u64 = 2_500;
 const SOSPECHA_MS: u64 = 13_000;
 /// Canciones que se encolan cuando no se pudo abrir la lista completa.
 const ENCOLAR_MAXIMO: usize = 20;
+/// Lo que se deja sonar para pasar a la siguiente cuando el motor todavía no sabe cuál es.
+const FINAL_MS: u32 = 1_000;
+/// Cuánto se espera a que Spotify siga con otra canción antes de pensar que no lo va a hacer.
+const PARECIDA_MS: u64 = 8_000;
 /// Pasos de volumen que distingue Soloist.
 pub const PASOS_VOLUMEN: i32 = 16;
 
@@ -57,12 +61,17 @@ fn anticipar(p: &Pista, album: &str, caratula: &str) -> Entidad {
         nombre: nombre.into(),
     };
     let album = if p.album.is_empty() { album } else { &p.album };
+    let artista = |id: Id| Uri::nueva(Clase::Artista, id);
+    let mut autores: Vec<_> = p.autores.iter().map(|a| referencia(Some(artista(a.id)), &a.nombre)).collect();
+    if autores.is_empty() {
+        autores.push(referencia(p.artista_id.map(artista), &p.artistas));
+    }
     Entidad {
         uri: p.uri.map(|u| u.to_string()).unwrap_or_default(),
         nombre: p.titulo.to_string(),
         caratula: caratula.into(),
         origen: referencia(p.album_id.map(|id| Uri::nueva(Clase::Album, id)), album),
-        autores: vec![referencia(p.artista_id.map(|id| Uri::nueva(Clase::Artista, id)), &p.artistas)],
+        autores,
         duracion_ms: p.duracion_ms,
         explicita: p.explicita,
     }
@@ -202,6 +211,17 @@ impl App {
 
     pub(super) fn saltar(&mut self, orden: Orden, reloj: Reloj) {
         if self.con_cancion() {
+            if orden == Orden::Siguiente && self.sin_siguiente() {
+                // Al llegar al final, Spotify elige la que sigue.
+                let final_ = self.rep.pista.duracion_ms - FINAL_MS;
+                if self.rep.posicion(reloj.mono) < final_ {
+                    self.ir_a(final_, reloj);
+                }
+                if !self.rep.en_marcha() {
+                    self.ordenar(Orden::Seguir);
+                }
+                return;
+            }
             self.ordenar(orden);
         } else if self.esperando() {
             // Ya viene algo en camino.
@@ -212,6 +232,15 @@ impl App {
             // Sin motor no hay lista que recorrer: primero se retoma donde quedó.
             self.retomar(reloj);
         }
+    }
+
+    /// Suena una canción sola. Spotify elige una parecida recién cuando termina, y hasta entonces el motor no
+    /// tiene a cuál pasar.
+    fn sin_siguiente(&self) -> bool {
+        self.suelta.as_ref() == Some(&self.rep.pista.uri)
+            && self.rep.opciones.repetir == Repetir::No
+            && self.rep.pista.duracion_ms > FINAL_MS
+            && self.pedido.is_none()
     }
 
     /// Sigue aquí con lo que suena en otro dispositivo.
@@ -325,7 +354,33 @@ impl App {
         }
     }
 
-    /// Pone a sonar una canción de la pantalla actual, con el resto de su lista detrás.
+    /// Pone a sonar una canción sola. Al terminar, Spotify sigue con otras parecidas.
+    pub(super) fn descubrir(&mut self, uri: Uri, reloj: Reloj) {
+        let en_panel = |i: usize| self.panel.fila(i).and_then(|f| self.panel.pista(f));
+        let pista = match self.objetivo.as_ref().map(|o| o.accion) {
+            Some(Accion::Fila(i) | Accion::ReproducirFila(i)) => en_panel(i).filter(|p| p.uri == Some(uri)),
+            _ => None,
+        };
+        if pista.is_some_and(|p| !p.disponible) {
+            self.anunciar("Esta canción no está disponible en Spotify.", reloj);
+            return;
+        }
+        let actual = self.a_la_vista();
+        // La que ya suena sigue donde va: solo cambia lo que viene después.
+        let (anticipo, posicion) = if actual.uri == uri.to_string() {
+            (Some(actual.clone()), self.posicion(reloj.mono))
+        } else {
+            (pista.map(|p| anticipar(p, "", "")), 0)
+        };
+        let nombre = anticipo.as_ref().map(|a| a.nombre.clone()).unwrap_or_default();
+        let uri = uri.to_string();
+        let pedido = Pedido::nuevo(None, Some(uri.clone()), vec![uri], posicion).con_titulo(&nombre);
+        let opciones = Opciones { repetir: Repetir::No, ..self.rep.opciones };
+        self.reproducir(pedido, anticipo, Some(opciones), reloj);
+    }
+
+    /// Pone a sonar una canción de la pantalla actual, con el resto de su lista detrás. Las del buscador
+    /// suenan solas, y después sigue Spotify con otras parecidas.
     pub(super) fn reproducir_pista(&mut self, fila: super::super::panel::Fila, reloj: Reloj) {
         let Some(pista) = self.panel.pista(fila).cloned() else { return };
         let Some(uri) = pista.uri.filter(|_| pista.disponible) else {
@@ -339,9 +394,6 @@ impl App {
             (Contenido::Cola(Some(c)), super::super::panel::Fila::Pista(i)) => {
                 (contexto_reproducible(&self.rep.contexto.uri), direcciones(&c[i..]))
             }
-            (Contenido::Busqueda(b), super::super::panel::Fila::Resultado(_, i)) => {
-                (None, direcciones(&b.hallados.pistas.elementos[i..]))
-            }
             _ => (None, vec![uri.to_string()]),
         };
         let de_album = matches!(self.panel.destino, Destino::Ficha(u) if u.clase == Clase::Album);
@@ -349,7 +401,11 @@ impl App {
         let anticipo =
             if de_album { anticipar(&pista, &e.titulo, &e.imagen) } else { anticipar(&pista, "", "") };
         let pedido = Pedido::nuevo(contexto, Some(uri.to_string()), sueltas, 0).con_titulo(&pista.titulo);
-        self.reproducir(pedido, Some(anticipo), None, reloj);
+        // Repetir la lista, cuando es una sola canción, sería no salir nunca de ella.
+        let buscada = matches!(self.panel.contenido, Contenido::Busqueda(_));
+        let opciones = (buscada && self.rep.opciones.repetir == Repetir::Lista)
+            .then_some(Opciones { repetir: Repetir::No, ..self.rep.opciones });
+        self.reproducir(pedido, Some(anticipo), opciones, reloj);
     }
 
     /// Pone a sonar una lista completa.
@@ -460,6 +516,9 @@ impl App {
             Veredicto::Logrado => {
                 let pedido = self.pedido.take().unwrap();
                 self.anticipo = None;
+                let sola =
+                    pedido.via() == Via::Directa && pedido.contexto.is_none() && pedido.sueltas.len() < 2;
+                self.suelta = sola.then(|| self.rep.pista.uri.clone());
                 if pedido.via() == Via::Directa {
                     if pedido.posicion_ms > 0 {
                         self.ordenar(Orden::Ir(pedido.posicion_ms));
@@ -643,7 +702,11 @@ impl App {
         let es_sesion = matches!(suceso, Suceso::Sesion { .. });
         let es_foto = matches!(suceso, Suceso::Foto(_));
         let (sonaba, era_activo) = (self.rep.en_marcha(), self.rep.activo);
+        let terminaba = sonaba && self.termina_sola(reloj);
         let cambios = self.rep.aplicar(suceso, reloj);
+        if terminaba && !self.rep.en_marcha() {
+            self.sin_parecida_en = Some(reloj.mono + PARECIDA_MS);
+        }
         if es_sesion && !self.rep.conectado {
             self.fuera_de_la_cuenta(sonaba, reloj);
         } else if self.rep.conectado && self.motor != EstadoMotor::Listo {
@@ -677,6 +740,25 @@ impl App {
             self.ensuciar(Sucio::BANDA);
         }
         self.revisar_pedido(reloj);
+    }
+
+    /// A la canción que se puso sola le quedan segundos.
+    fn termina_sola(&self, reloj: Reloj) -> bool {
+        let pista = &self.rep.pista;
+        self.suelta.as_ref() == Some(&pista.uri)
+            && self.rep.posicion(reloj.mono).saturating_add(3 * FINAL_MS) >= pista.duracion_ms
+    }
+
+    /// Al terminar sin que siga otra, el motor queda en pausa en el comienzo de la misma.
+    pub(super) fn avisar_sin_parecida(&mut self, reloj: Reloj) {
+        let detenida = self.rep.marcha() == Marcha::Detenida || self.rep.posicion(reloj.mono) < FINAL_MS;
+        let misma = self.suelta.as_ref() == Some(&self.rep.pista.uri) && self.pedido.is_none();
+        if misma && detenida && !self.rep.en_marcha() && !self.rep.en_otra_parte() && self.medidas.is_some() {
+            self.anunciar(
+                "Spotify no siguió con otra canción. Revisa que Autoplay esté encendido en la configuración de su app.",
+                reloj,
+            );
+        }
     }
 
     /// La cuenta acaba de pasar a este equipo.
@@ -920,9 +1002,12 @@ impl App {
         if self.guardada.is_some_and(|(u, _)| Some(u) == uri) {
             return;
         }
-        self.guardada = None;
+        self.guardada = uri.and_then(|u| Some((u, self.gusta(u)?)));
+        if self.guardada.is_some() {
+            return;
+        }
         if let Some(uri) = uri.filter(|_| self.medidas.is_some() && self.sesion == Sesion::Lista) {
-            self.pedir(Asunto::Guardada(uri), rutas::esta_guardada(&uri));
+            self.pedir(Asunto::Guardada(uri), rutas::estan_guardadas(&[uri]));
         }
     }
 
@@ -938,6 +1023,7 @@ impl App {
         {
             *estado = guardar;
         }
+        self.gustan.insert(uri, Some(guardar));
         self.pedir(Asunto::Guardar(uri, guardar), rutas::guardar(&uri, guardar));
         self.anunciar(
             if guardar {

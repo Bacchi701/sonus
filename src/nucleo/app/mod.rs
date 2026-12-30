@@ -3,6 +3,8 @@
 //! Aquí no se toca el sistema ni la red: cada suceso cambia el estado y deja anotados efectos, que la
 //! plataforma ejecuta después. Así todo el comportamiento se puede probar sin abrir una ventana.
 
+mod cambios;
+pub mod cuadro;
 pub mod entrada;
 pub mod navegar;
 #[cfg(test)]
@@ -10,9 +12,10 @@ mod pruebas;
 pub mod sonido;
 
 use std::cell::Cell;
+use std::collections::HashMap;
 
 use super::ajustes::Ajustes;
-use super::api::{Asunto, FallaApi, Grupo};
+use super::api::{Asunto, Cambio, FallaApi, Grupo};
 use super::biblioteca::{Biblioteca, Seccion};
 use super::caratulas::Caratulas;
 use super::consumo::{Medicion, Situacion};
@@ -24,6 +27,7 @@ use super::rutas::Peticion;
 use super::segun;
 use super::soloist::{Entidad, Marcha, Opciones, Orden, Registro, Repetir, Suceso};
 use super::uri::Uri;
+use cuadro::{BotonCuadro, Cuadro};
 
 /// Dirección a la que vuelve el navegador después de dar permiso. Hay que registrarla tal cual.
 /// Lleva el primer nombre de la app para no obligar a cambiarla en el panel de Spotify.
@@ -73,6 +77,8 @@ pub enum Cual {
     Buscador,
     IdCliente,
     Clave,
+    /// Cómo se va a llamar una playlist.
+    Nombre,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -135,7 +141,7 @@ pub enum Efecto {
     Navegar(String),
     Copiar(String),
     Menu(Vec<Opcion>),
-    /// Deja el foco en el buscador y selecciona su texto.
+    /// Deja el foco en el campo de texto y selecciona lo escrito.
     EnfocarCampo,
     /// Devuelve el foco del teclado a la ventana.
     SoltarCampo,
@@ -169,11 +175,20 @@ pub enum Comando {
     InicioConWindows,
     Salir,
     ReproducirObjetivo,
+    /// Solo esa canción. Después sigue Spotify con otras parecidas.
+    Descubrir,
     AbrirObjetivo,
     Encolar,
     Guardar(bool),
+    AgregarALista(Uri),
+    AgregarAListaNueva,
+    /// De la playlist que se está mirando.
+    QuitarDeLista,
+    Renombrar,
+    /// Si es de otra persona, solo sale de la biblioteca.
+    Eliminar,
     IrAlbum,
-    IrArtista,
+    IrArtista(Uri),
     /// La lista de la que viene lo que suena.
     IrContexto,
     AbrirEnSpotify,
@@ -182,7 +197,18 @@ pub enum Comando {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Opcion {
-    Comando { comando: Comando, texto: String, activa: bool, marcada: bool },
+    Comando {
+        comando: Comando,
+        texto: String,
+        activa: bool,
+        marcada: bool,
+    },
+    /// Se abre al lado con más opciones.
+    Submenu {
+        texto: String,
+        opciones: Vec<Opcion>,
+        activa: bool,
+    },
     Separador,
 }
 
@@ -233,7 +259,10 @@ pub enum Accion {
     Atras,
     LimpiarBusqueda,
     Reintentar,
+    /// El nombre y la carátula de lo que está abierto. Solo tiene menú.
+    Cabecera,
     Asistente(BotonAsistente),
+    Cuadro(BotonCuadro),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -283,7 +312,10 @@ struct Objetivo {
     uri: Uri,
     titulo: String,
     album: Option<Uri>,
-    artista: Option<Uri>,
+    /// Nombre y dirección de cada uno.
+    artistas: Vec<(String, Uri)>,
+    /// La playlist en la que está, si se puede sacar de ahí.
+    lista: Option<(Uri, String)>,
     accion: Accion,
 }
 
@@ -321,6 +353,11 @@ pub struct App {
     pub anuncio: Option<Anuncio>,
     /// Si lo que suena está en «Canciones que te gustan». `None` mientras no se sabe.
     pub guardada: Option<(Uri, bool)>,
+    /// Lo mismo de las canciones que se han visto. `None` si se preguntó y no ha llegado.
+    gustan: HashMap<Uri, Option<bool>>,
+    usuario_en_camino: bool,
+    /// Cambio en una playlist que espera a que la persona dé permiso en el navegador.
+    cambio_pendiente: Option<Cambio>,
     pub inicio_con_windows: bool,
     /// Canción que se pidió y todavía no empieza.
     anticipo: Option<Entidad>,
@@ -336,6 +373,10 @@ pub struct App {
     despachar_en: Option<u64>,
     /// Volumen elegido mientras la cuenta sonaba en otro lado.
     volumen_pendiente: Option<u8>,
+    /// Canción que se puso sola, sin lista detrás.
+    suelta: Option<String>,
+    /// La canción sola ya terminó. Si a esta hora no ha seguido otra, se dice por qué.
+    sin_parecida_en: Option<u64>,
     /// Última canción por la que hubo que reiniciar el motor.
     pegada: String,
     registro_en: Option<u64>,
@@ -351,6 +392,11 @@ pub struct App {
     clave_por_guardar: Option<String>,
     texto_id: String,
     texto_clave: String,
+    /// Lo que se está preguntando encima de todo lo demás.
+    pub cuadro: Option<Cuadro>,
+    texto_nombre: String,
+    /// El último clic cerró un cuadro.
+    recien_cerrado: bool,
     historial: Vec<Panel>,
     objetivo: Option<Objetivo>,
     vuelta: u32,
@@ -402,6 +448,9 @@ impl App {
             con_teclado: false,
             anuncio: None,
             guardada: None,
+            gustan: HashMap::new(),
+            usuario_en_camino: false,
+            cambio_pendiente: None,
             inicio_con_windows: false,
             anticipo: None,
             pedido: None,
@@ -413,6 +462,8 @@ impl App {
             activando: false,
             despachar_en: None,
             volumen_pendiente: None,
+            suelta: None,
+            sin_parecida_en: None,
             pegada: String::new(),
             registro_en: None,
             sin_entrar: None,
@@ -425,6 +476,9 @@ impl App {
             clave_por_guardar: None,
             texto_id: String::new(),
             texto_clave: String::new(),
+            cuadro: None,
+            texto_nombre: String::new(),
+            recien_cerrado: false,
             historial: Vec::new(),
             objetivo: None,
             vuelta: 0,
@@ -539,6 +593,7 @@ impl App {
             Cual::IdCliente if self.texto_id.is_empty() => &self.ajustes.id_cliente,
             Cual::IdCliente => &self.texto_id,
             Cual::Clave => &self.texto_clave,
+            Cual::Nombre => &self.texto_nombre,
         }
     }
 
@@ -555,6 +610,8 @@ impl App {
         self.mostrar(Panel::nuevo(destino, 0), reloj);
         self.columna = if destino == Destino::Asistente { Columna::Panel } else { Columna::Biblioteca };
         self.poner_al_dia(self.biblioteca.seccion, false, reloj);
+        // El menú de una canción ofrece las playlists aunque se esté mirando otra sección.
+        self.poner_al_dia(Seccion::Listas, false, reloj);
         self.revisar_guardada();
         // El motor parte junto con la ventana para que la primera canción no tarde.
         self.encender(reloj);
@@ -587,8 +644,9 @@ impl App {
         self.vuelta += 1;
         self.panel = Panel::nuevo(Destino::Consumo, self.vuelta);
         self.historial = Vec::new();
-        self.biblioteca = Biblioteca::en(self.biblioteca.seccion);
+        self.biblioteca.soltar();
         self.caratulas.vaciar();
+        self.gustan = HashMap::new();
         self.encima = None;
         self.rotulo = false;
         self.rotulo_en = None;
@@ -600,6 +658,8 @@ impl App {
         self.cargar_en = None;
         self.texto_id = String::new();
         self.texto_clave = String::new();
+        self.cuadro = None;
+        self.texto_nombre = String::new();
         self.dejar_de_insistir();
         self.anotar_retorno(reloj);
         self.efecto(Efecto::GuardarAjustes);
@@ -627,6 +687,7 @@ impl App {
             self.adelgazar_en,
             self.despachar_en,
             self.registro_en,
+            self.sin_parecida_en,
             self.reintentar_en,
             self.rotulo_en,
             self.borrar_hasta,
@@ -679,6 +740,9 @@ impl App {
         if vencio(&mut self.reintentar_en) {
             self.encender(reloj);
         }
+        if vencio(&mut self.sin_parecida_en) {
+            self.avisar_sin_parecida(reloj);
+        }
         self.revisar_pedido(reloj);
         self.vigilar_motor(reloj);
     }
@@ -723,6 +787,18 @@ impl App {
     // ---- Preparación ------------------------------------------------------------------------
 
     pub fn sesion(&mut self, aviso: AvisoSesion, reloj: Reloj) {
+        if aviso == AvisoSesion::Lista {
+            self.ajustes.cambia_listas = true;
+            // Pudo entrar con otra cuenta.
+            self.ajustes.usuario = String::new();
+        }
+        if self.sesion == Sesion::Lista && self.cambio_pendiente.is_some() {
+            // Solo faltaba ampliar el permiso: el que había sigue sirviendo, resulte o no.
+            self.efecto(Efecto::GuardarAjustes);
+            self.preguntar_usuario();
+            return self.seguir_con_el_cambio(&aviso, reloj);
+        }
+        self.cambio_pendiente = None;
         match aviso {
             AvisoSesion::Lista => {
                 self.sesion = Sesion::Lista;
@@ -860,6 +936,9 @@ impl App {
         self.sesion = Sesion::SinEntrar;
         self.tiene_clave = false;
         self.guardada = None;
+        self.gustan = HashMap::new();
+        self.cambio_pendiente = None;
+        self.usuario_en_camino = false;
         self.dispositivo = None;
         self.biblioteca = Biblioteca::default();
         self.cuenta += 1;

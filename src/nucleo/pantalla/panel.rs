@@ -116,6 +116,10 @@ impl Obra<'_> {
     fn cabecera(&mut self, r: Rect, limite: Rect) {
         let e = self.app.panel.encabezado.clone();
         let destino = self.app.panel.destino;
+        // Va primero para que los botones queden encima.
+        if matches!(destino, Destino::Ficha(_)) {
+            self.zona_en(limite, r, Accion::Cabecera);
+        }
         let grande = self.m.encabezado_grande();
         // Con poco ancho la carátula cede lugar al nombre.
         let (lado, hueco, orilla) = if grande { (132, 24, 24) } else { (84, 14, 16) };

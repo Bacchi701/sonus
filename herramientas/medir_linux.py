@@ -569,6 +569,112 @@ def con_cortes():
     cerrar()
 
 
+# Cuánto más abajo del clic queda cada opción del menú de una canción, si se abre hacia abajo.
+DESCUBRIR, GUARDAR, A_PLAYLIST, QUITAR = 53, 126, 158, 190
+# Y las del menú de una playlist.
+NOMBRE, ELIMINAR = 94, 126
+
+
+def elegir(donde, *opcion):
+    """Clic derecho en ese lugar y después en una opción. Las de un submenú se eligen con el teclado."""
+    cx, cy = donde
+    clic(cx, cy, 0.5, boton=3)
+    raton(cx + 60, cy + opcion[0])
+    time.sleep(0.4)
+    if len(opcion) == 1:
+        return x("click", 1)
+    foto("33-submenu")
+    tecla(*["Down"] * opcion[1], "Return")
+
+
+def columna():
+    """Las playlists que muestra Sonus, según la copia que deja en el disco para la próxima vez."""
+    return (Path(ENTORNO["SONUS_DATOS"]) / "cache/listas.json").read_text(encoding="utf-8")
+
+
+def en_menu():
+    """Las opciones del clic derecho que cambian la cuenta, y lo que sigue después de una canción sola."""
+    ajustes = Path(ENTORNO["SONUS_DATOS"]) / "ajustes.json"
+    # Como quien entró antes de que Sonus pidiera permiso para cambiar playlists.
+    ajustes.write_text(json.dumps(json.loads(ajustes.read_text(encoding="utf-8")) | {"cambia_listas": False}), encoding="utf-8")
+    control("permisos?son=user-library-modify")
+    abrir()
+    esperar(lambda: control("motor")["conectado"], 30, "el motor")
+    clic(*LISTAS)
+    clic(*fila(2), 1.2)
+    control("olvidar-pedidos")
+    canciones, cuantas = control("listas")[1]["canciones"], len(control("listas"))
+    nueva = lambda: control("listas")[0]
+    elegir(cancion(1), A_PLAYLIST, 1)
+    time.sleep(0.5)
+    foto("34-como-se-llama")
+    comprobar(len(control("listas")) == cuantas, "antes de crear una playlist pregunta cómo se llama")
+    escribir("Domingo de asado")
+    esperar(lambda: nueva()["canciones"] == [canciones[1]], 10, "la playlist nueva")
+    comprobar(nueva()["nombre"] == "Domingo de asado", f"crea una playlist con la canción ({nueva()['nombre']})")
+    permisos = [p for p in control("pedidos") if "/authorize" in p]
+    comprobar(len(permisos) == 1, f"pide una vez el permiso que faltaba ({len(permisos)})")
+    time.sleep(0.8)
+    foto("35-playlist-nueva")
+
+    elegir(cancion(2), A_PLAYLIST, 2)
+    esperar(lambda: nueva()["canciones"] == canciones[1:3], 5, "que se agregue")
+    comprobar(True, "agrega otra a la playlist elegida")
+    clic(*fila(1), 1.2)
+    elegir(cancion(0), QUITAR)
+    esperar(lambda: nueva()["canciones"] == [canciones[2]], 5, "que se quite")
+    time.sleep(1)
+    foto("36-sin-la-quitada")
+    comprobar(True, "quita una de la playlist abierta")
+    antes = canciones[2]["uri"] in control("gustan")
+    elegir(cancion(0), GUARDAR)
+    esperar(lambda: (canciones[2]["uri"] in control("gustan")) != antes, 5, "que se guarde")
+    comprobar(True, f"la opción de guardar sabía si ya estaba guardada (antes: {antes})")
+
+    # Con Spotify lento se nota si la ventana lo espera.
+    control("demora?s=3")
+    elegir(fila(1), NOMBRE)
+    time.sleep(0.5)
+    foto("37-cambiar-nombre")
+    escribir("Asado del domingo")
+    esperar(lambda: "Asado del domingo" in columna(), 2, "el nombre nuevo")
+    comprobar(nueva()["nombre"] == "Domingo de asado", "el nombre nuevo se ve sin esperar a Spotify")
+    foto("38-nombre-nuevo")
+    esperar(lambda: nueva()["nombre"] == "Asado del domingo", 8, "que Spotify lo cambie")
+    control("demora?s=0.03")
+    elegir(fila(1), ELIMINAR)
+    time.sleep(0.5)
+    foto("39-eliminar")
+    comprobar(len(control("listas")) == cuantas + 1, "antes de eliminar una playlist pregunta")
+    tecla("Return")
+    esperar(lambda: len(control("listas")) == cuantas, 5, "que se elimine")
+    time.sleep(0.8)
+    foto("40-eliminada")
+    comprobar("Asado del domingo" not in columna(), "la playlist eliminada desaparece de la columna")
+
+    # Una canción del buscador, y lo que Spotify pone después.
+    clic(*BUSCADOR, 0.4)
+    escribir("viento", intro=False)
+    time.sleep(1.8)
+    doble(*cancion(0))
+    sola = control("motor")
+    comprobar(sola["estado"] == "playing" and not sola["contexto"], f"la canción buscada suena sola ({sola['pista']})")
+    clic(*SIGUIENTE, 0.3)
+    esperar(lambda: control("motor")["uri"] != sola["uri"], 6, "una parecida")
+    esperar(lambda: control("motor")["estado"] == "playing", 3, "que suene")
+    m = control("motor")
+    comprobar(m["posicion"] < 3000, f"después sigue una parecida ({m['pista']})")
+    time.sleep(0.8)
+    foto("41-sigue-una-parecida")
+    clic(*LISTAS)
+    clic(*fila(3), 1.2)
+    canciones = control("listas")[2]["canciones"]
+    elegir(cancion(1), DESCUBRIR)
+    esperar(lambda: control("motor")["uri"] == canciones[1]["uri"], 5, "que suene la elegida")
+    comprobar(not control("motor")["contexto"], "Descubrir parecidas la saca de su playlist")
+    cerrar()
+
+
 def sin_bandeja():
     """En un escritorio sin bandeja la música no se corta al cerrar la ventana, y en pausa la app no queda escondida."""
     con_bandeja(False)
@@ -991,6 +1097,7 @@ PASOS = {
     "inicio": con_el_sistema,
     "celular": con_celular,
     "cortes": con_cortes,
+    "menu": en_menu,
     "sin_bandeja": sin_bandeja,
     "chip": con_chip,
     "instalacion": instalacion,
@@ -1015,7 +1122,7 @@ def main():
     p.add_argument("--x11", action="store_true")
     p.add_argument("--pausa", action="store_true")
     p.add_argument("--rapido", action="store_true", help="no espera a que la memoria se asiente")
-    p.add_argument("--pasos", default="recorrido,inicio,celular,cortes,sin_bandeja,instalacion,borrar")
+    p.add_argument("--pasos", default="recorrido,inicio,celular,cortes,menu,sin_bandeja,instalacion,borrar")
     A = p.parse_args()
     A.app, A.motor = A.app.resolve(), A.motor.resolve()
     BASE, PANEL = f"http://127.0.0.1:{A.puerto}", None

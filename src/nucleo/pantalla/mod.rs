@@ -3,6 +3,7 @@
 mod asistente;
 mod banda;
 mod biblioteca;
+mod cuadro;
 mod panel;
 #[cfg(test)]
 mod pruebas;
@@ -83,6 +84,7 @@ pub fn componer(app: &App, t: &Tema, medidor: &dyn Medidor, reloj: Reloj) -> Opt
     o.banda();
     o.globo_del_avance();
     o.dibujar_rotulo();
+    o.cuadro();
     o.anuncio();
     Some(o.e)
 }
@@ -91,6 +93,8 @@ pub fn componer(app: &App, t: &Tema, medidor: &dyn Medidor, reloj: Reloj) -> Opt
 enum Boton {
     Principal,
     Normal,
+    /// No hace nada mientras falte algo.
+    Apagado,
 }
 
 impl Obra<'_> {
@@ -123,8 +127,7 @@ impl Obra<'_> {
     }
 
     /// Fondo de un campo de texto. El borde toma el acento mientras se escribe en él.
-    fn caja_de_texto(&mut self, r: Rect) {
-        let activo = self.app.campo_enfocado;
+    fn caja_de_texto(&mut self, r: Rect, activo: bool) {
         let borde = if activo { self.p(2) } else { self.p(1) }.max(1);
         let reposo = mezclar(self.t.linea, self.t.suave, 90);
         self.redondo(r, 6, if activo { self.t.acento } else { reposo });
@@ -228,6 +231,7 @@ impl Obra<'_> {
             (Boton::Principal, true) => (self.t.avance, self.t.tinta),
             (Boton::Normal, false) => (self.t.elegida, self.t.texto),
             (Boton::Normal, true) => (mezclar(self.t.elegida, self.t.suave, 50), self.t.texto),
+            (Boton::Apagado, _) => (self.t.elegida, mezclar(self.t.elegida, self.t.suave, 130)),
         };
         self.redondo(r, 18, fondo);
         if let Some(icono) = icono {
