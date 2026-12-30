@@ -131,6 +131,10 @@ fn atender(mut app: TcpStream, puente: u16, presentacion: &str) -> io::Result<()
             if linea.starts_with(r#"{"type": "track_changed""#) {
                 imitador::pedir(imitador::Accion::Cancion);
             }
+            #[cfg(windows)]
+            if linea.contains(r#""status": "buffering""#) && env::var_os("LAB_SEGUIDO").is_some() {
+                continue;
+            }
             if hacia_la_app.lock().unwrap().write_all(&trama(1, linea.as_bytes())).is_err() {
                 break;
             }

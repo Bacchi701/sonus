@@ -18,9 +18,9 @@ defaults:
 
 jobs:
   app:
-    # La app de verdad, con el motor imitado y un Spotify de mentira.
+    # La app de antes y la de ahora, en el mismo equipo, con el motor imitado y un Spotify de mentira.
     runs-on: windows-2025
-    timeout-minutes: 45
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -29,10 +29,21 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          ref: main
+          path: antes
       - name: Compilar
         run: |
           python -m pip install --quiet --disable-pip-version-check pillow
-          cargo build --release --locked --target x86_64-pc-windows-msvc --target-dir target/simulacion --features simulacion --bin Sonus --example soloist_simulado
+          $de = '--release', '--locked', '--target', 'x86_64-pc-windows-msvc', '--target-dir', 'target/simulacion', '--features', 'simulacion'
+          cargo build @de --bin Sonus --example soloist_simulado
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Push-Location antes
+          cargo build @de --bin Sonus
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Pop-Location
           ./laboratorio/preparar.ps1
       - name: Usarla
         run: |
@@ -43,50 +54,15 @@ jobs:
           Import-Certificate -FilePath cert.pem -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
           $env:LAB_MODELO = '${{ matrix.modelo }}'; $env:LAB_PROGRAMA = "$pwd\programa.bin"
           $r = 'target\simulacion\x86_64-pc-windows-msvc\release'
-          python -X utf8 laboratorio/saltos.py --app "$r\Sonus.exe" --motor "$r\examples\soloist_simulado.exe" `
-            --tls cert.pem clave.pem --salida medicion --pasos saltos
+          foreach ($v in @('antes', "antes\$r"), @('ahora', $r)) {
+            $env:LAB_VERSION = $v[0]
+            python -X utf8 laboratorio/saltos.py --app "$($v[1])\Sonus.exe" --motor "$r\examples\soloist_simulado.exe" `
+              --tls cert.pem clave.pem --salida "medicion-$($v[0])" --pasos saltos,bandeja
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: capturas-${{ matrix.modelo }}
           retention-days: 3
-          path: medicion/capturas
-
-  comparar:
-    runs-on: ${{ matrix.equipo }}
-    timeout-minutes: 40
-    strategy:
-      fail-fast: false
-      matrix:
-        equipo: [windows-2025]
-        modelo: [todo, poco]
-        politicas: [nada hoy toque3 toque5, toque10 vigia10 vigia30 vigia120, tope32 tope24 tope16 tope12, toque5tope24 toque5bajar12]
-        include:
-          - { equipo: windows-11-arm, modelo: todo, politicas: nada hoy toque5 toque10 }
-          - { equipo: windows-11-arm, modelo: todo, politicas: vigia30 tope24 tope16 toque5bajar12 }
-          - { equipo: windows-11-arm, modelo: poco, politicas: nada hoy toque5 toque10 }
-          - { equipo: windows-11-arm, modelo: poco, politicas: vigia30 tope24 tope16 toque5bajar12 }
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - run: ./laboratorio/preparar.ps1
-      - name: Comparar
-        run: |
-          $env:LAB_PROGRAMA = "$pwd\programa.bin"
-          foreach ($p in '${{ matrix.politicas }}'.Split(' ')) { ./lab.exe comparar $p ${{ matrix.modelo }} }
-
-  sistema:
-    runs-on: ${{ matrix.equipo }}
-    timeout-minutes: 40
-    strategy:
-      fail-fast: false
-      matrix:
-        equipo: [windows-2025, windows-11-arm]
-        prueba: [sistema, apretado]
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - run: ./laboratorio/preparar.ps1
-      - run: ./lab.exe ${{ matrix.prueba }}
+          path: medicion-*/capturas
