@@ -38,7 +38,6 @@ jobs:
         run: |
           rustc --version
           python --version
-          python -m pip install --quiet --disable-pip-version-check pillow
           (Get-CimInstance Win32_OperatingSystem | Select-Object Caption, BuildNumber | Out-String).Trim()
 
       - name: Compilar lo que se publica
@@ -53,7 +52,27 @@ jobs:
 
       - name: Revisar el ejecutable
         shell: pwsh
-        run: ./herramientas/revisar-exe.ps1 "target/$env:OBJETIVO/release/Sonus.exe"
+        run: |
+          $exe = "target\$env:OBJETIVO\release\Sonus.exe"
+          ./herramientas/revisar-exe.ps1 $exe
+          Get-Item $exe | Select-Object Length, @{n='Version';e={$_.VersionInfo.FileVersion}} | Format-List
+          (Get-FileHash $exe).Hash
+
+      # El que se publica se aparta aquí, recién compilado y revisado. Lo que corra después en esta máquina ya no lo
+      # puede cambiar.
+      - uses: actions/upload-artifact@v7
+        if: inputs.medir
+        with:
+          name: ejecutable
+          retention-days: 7
+          if-no-files-found: error
+          path: target/${{ env.OBJETIVO }}/release/Sonus.exe
+
+      - name: Lo que usan las mediciones
+        if: inputs.medir
+        run: >-
+          python -m pip install --quiet --disable-pip-version-check --only-binary :all: --require-hashes
+          --requirement herramientas/requisitos.txt
 
       - name: Usar la app y medirla
         if: inputs.medir
@@ -75,22 +94,12 @@ jobs:
           Get-Content medicion\resultados.json
           exit $codigo
 
-      - name: Ejecutable
-        if: always() && inputs.medir
-        shell: pwsh
-        run: |
-          $exe = "target\$env:OBJETIVO\release\Sonus.exe"
-          Get-Item $exe | Select-Object Length, @{n='Version';e={$_.VersionInfo.FileVersion}} | Format-List
-          (Get-FileHash $exe).Hash
-          Copy-Item $exe medicion\Sonus.exe
-
       - uses: actions/upload-artifact@v7
         if: always() && inputs.medir
         with:
           name: medicion
           retention-days: 7
           path: |
-            medicion/Sonus.exe
             medicion/resultados.json
             medicion/capturas
 
@@ -116,9 +125,11 @@ jobs:
           gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name medicion --dir medicion
           cd medicion
           git init --quiet --initial-branch medicion
-          if [ "$RESULTADO" != success ]; then
+          if [ "$RESULTADO" = success ]; then
+            gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name ejecutable
+            sha256sum Sonus.exe
+          else
             # Uno que falló no se entrega: se queda el último que pasó todo, si lo hay.
-            rm -f Sonus.exe
             git fetch --quiet --depth 1 "$repo" medicion && git checkout --quiet FETCH_HEAD -- '*.exe' || true
           fi
           git add --all

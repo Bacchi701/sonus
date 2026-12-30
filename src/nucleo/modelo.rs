@@ -492,6 +492,8 @@ pub fn cola(datos: &[u8]) -> Resultado<Vec<Pista>> {
 pub struct Dispositivo {
     pub id: String,
     pub nombre: String,
+    /// La cuenta suena ahí.
+    pub activo: bool,
 }
 
 /// `/me/player/devices`.
@@ -503,11 +505,12 @@ pub fn dispositivos(datos: &[u8]) -> Resultado<Vec<Dispositivo>> {
                 return l.saltar();
             }
             l.lista(|l| {
-                let mut d = Dispositivo { id: String::new(), nombre: String::new() };
+                let mut d = Dispositivo { id: String::new(), nombre: String::new(), activo: false };
                 l.objeto(|l, clave| {
                     match clave {
                         "id" => d.id = l.texto()?.into_owned(),
                         "name" => d.nombre = l.texto()?.into_owned(),
+                        "is_active" => d.activo = l.logico()?,
                         _ => l.saltar()?,
                     }
                     Ok(())
@@ -736,7 +739,7 @@ mod pruebas {
             .unwrap();
         assert_eq!(c.len(), 2);
         let d = dispositivos(br#"{"devices":[{"id":null,"name":"Web"},{"id":"abc","is_active":true,"name":"Sonus","type":"Speaker"}]}"#);
-        assert_eq!(d.unwrap(), [Dispositivo { id: "abc".into(), nombre: "Sonus".into() }]);
+        assert_eq!(d.unwrap(), [Dispositivo { id: "abc".into(), nombre: "Sonus".into(), activo: true }]);
         assert_eq!(guardadas(b"[true,false]").unwrap(), [true, false]);
     }
 

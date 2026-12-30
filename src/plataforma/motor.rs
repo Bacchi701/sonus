@@ -214,18 +214,42 @@ impl Motor {
 
 // ---- Reproducir -------------------------------------------------------------------------------
 
-/// Esta versión del motor solo quiso atender en 127.0.0.1.
-static SOLO_LA_COMUN: AtomicBool = AtomicBool::new(false);
-
 /// Dónde atiende el motor. Su puerto no pide clave ni se fija en quién llama, así que una página web
 /// podría encontrarlo probando los puertos de 127.0.0.1 y manejar la música. Pero todas las direcciones
 /// que empiezan con 127 son este mismo equipo: se usa una al azar, y ya no hay cómo adivinarla.
-fn direccion() -> Ipv4Addr {
-    if SOLO_LA_COMUN.load(Ordering::Relaxed) {
-        return Ipv4Addr::LOCALHOST;
+///
+/// Si con una al azar no abre, la vez siguiente se prueba con la común, por si esa versión del motor no acepta otra.
+/// Un arranque puede fallar por muchas cosas, así que después se vuelve al azar: la común se queda solo cuando ya
+/// resultó dos veces donde la otra no.
+struct Direcciones {
+    comun: bool,
+    /// Veces seguidas que no abrió con una al azar, sin contar las que tampoco abrió con la común.
+    fallos: u8,
+}
+
+static DIRECCIONES: Mutex<Direcciones> = Mutex::new(Direcciones { comun: false, fallos: 0 });
+
+impl Direcciones {
+    fn elegir(&self) -> Ipv4Addr {
+        if self.comun {
+            return Ipv4Addr::LOCALHOST;
+        }
+        let [a, b, c] = azar::<3>().map(|n| n.clamp(1, 254));
+        Ipv4Addr::new(127, a, b, c)
     }
-    let [a, b, c] = azar::<3>().map(|n| n.clamp(1, 254));
-    Ipv4Addr::new(127, a, b, c)
+
+    /// Cómo le fue al motor con la dirección que se eligió.
+    fn anotar(&mut self, abrio: bool) {
+        match (self.comun, abrio) {
+            (false, false) => {
+                self.fallos += 1;
+                self.comun = true;
+            }
+            (true, true) => self.comun = self.fallos >= 2,
+            // O la al azar sirve, o el problema no es la dirección.
+            _ => *self = Self { comun: false, fallos: 0 },
+        }
+    }
 }
 
 fn funcionar(c: &Control, volumen: u8, igualar: bool, avisar: Avisar) -> AvisoMotor {
@@ -240,7 +264,7 @@ fn funcionar(c: &Control, volumen: u8, igualar: bool, avisar: Avisar) -> AvisoMo
         let _ = fs::remove_file(datos.join(viejo));
     }
     let volumen = volumen.min(100).to_string();
-    let direccion = direccion();
+    let direccion = DIRECCIONES.lock().unwrap().elegir();
     let orden = Lanzar {
         exe: &programa(),
         argumentos: &[
@@ -280,10 +304,13 @@ fn funcionar(c: &Control, volumen: u8, igualar: bool, avisar: Avisar) -> AvisoMo
         archivos::anotar("Windows no aceptó el límite de memoria del motor");
     }
     match conectar(c, &proceso, direccion, &datos.join("ws.port")) {
-        Some((socket, receptor)) => escuchar(c, socket, receptor, avisar),
+        Some((socket, receptor)) => {
+            DIRECCIONES.lock().unwrap().anotar(true);
+            escuchar(c, socket, receptor, avisar)
+        }
         None if !c.apagado() => {
             archivos::anotar("el motor no abrió su puerto");
-            SOLO_LA_COMUN.store(true, Ordering::Relaxed);
+            DIRECCIONES.lock().unwrap().anotar(false);
         }
         None => {}
     }
@@ -443,12 +470,31 @@ mod pruebas {
 
     #[test]
     fn el_motor_atiende_donde_nadie_lo_busca() {
-        let varias: Vec<_> = (0..8).map(|_| direccion()).collect();
+        let donde = Direcciones { comun: false, fallos: 0 };
+        let varias: Vec<_> = (0..8).map(|_| donde.elegir()).collect();
         assert!(varias.iter().all(|d| d.is_loopback() && *d != Ipv4Addr::LOCALHOST));
         assert!(varias.iter().any(|d| *d != varias[0]));
         // Y el nombre de la dirección llega entero al pedido.
         let pedido = saludo(SocketAddrV4::new(varias[0], 5000), &azar());
         assert!(pedido.contains(&format!("Host: {}:5000\r\n", varias[0])));
+    }
+
+    #[test]
+    fn un_arranque_fallido_no_deja_el_motor_en_la_direccion_comun() {
+        let mut donde = Direcciones { comun: false, fallos: 0 };
+        // Qué pasa en cada arranque, y si el siguiente va en la común.
+        let mut probar = |pasos: &[(bool, bool)]| {
+            for (i, (abrio, comun)) in pasos.iter().enumerate() {
+                donde.anotar(*abrio);
+                assert_eq!(donde.elegir() == Ipv4Addr::LOCALHOST, *comun, "arranque {i} de {pasos:?}");
+            }
+        };
+        // Un tropiezo cualquiera: se prueba una vez con la común y se vuelve al azar.
+        probar(&[(true, false), (false, true), (true, false), (true, false)]);
+        // Si tampoco abre con la común, no era por la dirección.
+        probar(&[(false, true), (false, false), (false, true), (false, false)]);
+        // Un motor que de verdad solo acepta la común se queda en ella, hasta que tampoco ahí abra.
+        probar(&[(false, true), (true, false), (false, true), (true, true), (true, true), (false, false)]);
     }
 
     #[test]

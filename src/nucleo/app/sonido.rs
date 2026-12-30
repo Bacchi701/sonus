@@ -551,14 +551,25 @@ impl App {
         if self.pedido.is_none() || self.motor != EstadoMotor::Listo {
             return;
         }
-        let hallado = match respuesta {
-            Ok(Datos::Dispositivos(todos)) => todos.into_iter().find(|d| d.nombre == NOMBRE).map(|d| d.id),
-            _ => None,
+        let mut sonus = match respuesta {
+            Ok(Datos::Dispositivos(todos)) => todos,
+            _ => Vec::new(),
         };
-        if hallado.is_some() {
-            self.dispositivo = hallado;
+        sonus.retain(|d| d.nombre == NOMBRE);
+        // En la cuenta puede haber otro equipo con Sonus, y Spotify no dice cuál es cuál. Pero el motor sabe si la
+        // cuenta suena aquí, y la lista dice dónde suena.
+        let (hay, aqui) = (!sonus.is_empty(), self.rep.activo);
+        let en_duda = sonus.len() > 1 || self.activando;
+        sonus.retain(|d| d.activo == aqui || !en_duda && aqui);
+        if sonus.len() == 1 {
+            self.dispositivo = sonus.pop().map(|d| d.id);
             self.dispositivo_confirmado = true;
             self.despachar(reloj);
+        } else if hay && !aqui && !self.activando {
+            // Con la cuenta en este equipo ya se lo puede reconocer.
+            self.activando = true;
+            self.despachar_en = Some(reloj.mono + ACTIVAR_MS);
+            self.ordenar(Orden::Activar, reloj);
         } else if self.intentos_dispositivo < 2 {
             // Recién encendido, el motor puede tardar un poco en aparecer en la lista de Spotify.
             self.intentos_dispositivo += 1;
@@ -784,10 +795,7 @@ impl App {
         }
         match self.pedido.as_ref().map(|p| (p.via(), p.se_envio())) {
             Some((Via::Traer, true)) if !self.rep.en_marcha() => self.ordenar(Orden::Seguir, reloj),
-            Some((Via::Directa, false)) if self.activando => {
-                self.despachar_en = None;
-                self.despachar(reloj);
-            }
+            Some((_, false)) if self.activando && self.despachar_en.take().is_some() => self.despachar(reloj),
             _ => {}
         }
     }

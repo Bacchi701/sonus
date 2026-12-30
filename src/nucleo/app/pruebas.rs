@@ -146,7 +146,7 @@ impl Banco {
     }
 
     fn dispositivo(&mut self) {
-        let d = Dispositivo { id: "aparato".into(), nombre: NOMBRE.into() };
+        let d = Dispositivo { id: "aparato".into(), nombre: NOMBRE.into(), activo: self.app.rep.activo };
         self.responder(|a| *a == Asunto::Dispositivos, Ok(Datos::Dispositivos(vec![d])));
     }
 
@@ -286,6 +286,78 @@ fn un_dispositivo_viejo_se_vuelve_a_buscar_una_vez() {
     b.dispositivo();
     b.responder(|a| *a == Asunto::Reproducir, Err(FallaApi::NoExiste));
     assert!(b.reproducciones()[0].contains("uris"), "esta vez el problema es la lista, no el dispositivo");
+}
+
+/// Contesta con los Sonus de la cuenta: cómo se llama cada uno y si la cuenta suena ahí.
+fn hay_sonus(b: &mut Banco, cuales: &[(&str, bool)]) {
+    let todos = cuales.iter().map(|(id, activo)| Dispositivo {
+        id: id.to_string(),
+        nombre: NOMBRE.into(),
+        activo: *activo,
+    });
+    b.responder(|a| *a == Asunto::Dispositivos, Ok(Datos::Dispositivos(todos.collect())));
+}
+
+/// En qué equipos se pidió reproducir.
+fn donde_se_pidio(b: &Banco) -> Vec<bool> {
+    b.api.iter().filter(|(a, _)| *a == Asunto::Reproducir).map(|(_, p)| p.ruta.contains("=este")).collect()
+}
+
+#[test]
+fn con_otro_sonus_en_la_cuenta_la_musica_sale_en_este_equipo() {
+    // La cuenta suena en el otro: este es el que está quieto.
+    let mut b = Banco::listo();
+    b.llenar();
+    b.celular(&uri(7), LISTA, 0);
+    b.motor.clear();
+    b.hacer(|a, r| a.doble_clic(Some(Accion::Fila(1)), r));
+    hay_sonus(&mut b, &[("otro", true), ("este", false)]);
+    assert_eq!(donde_se_pidio(&b), [true]);
+    assert!(b.ordenes().is_empty(), "no hizo falta nada más");
+
+    // Suena en este.
+    let mut b = Banco::listo();
+    b.llenar();
+    b.suena(&uri(7), LISTA, 0);
+    b.hacer(|a, r| a.doble_clic(Some(Accion::Fila(1)), r));
+    hay_sonus(&mut b, &[("otro", false), ("este", true)]);
+    assert_eq!(donde_se_pidio(&b), [true]);
+}
+
+#[test]
+fn si_no_se_sabe_cual_sonus_es_este_primero_se_trae_la_cuenta() {
+    // Ninguno de los dos suena, o este todavía no aparece en la lista.
+    for lista in [&[("otro", false), ("este", false)][..], &[("otro", true)][..]] {
+        let mut b = Banco::listo();
+        b.llenar();
+        b.motor.clear();
+        b.hacer(|a, r| a.doble_clic(Some(Accion::Fila(1)), r));
+        hay_sonus(&mut b, lista);
+        assert!(donde_se_pidio(&b).is_empty());
+        assert_eq!(b.ordenes(), [Orden::Activar]);
+        b.avanzar(300);
+        b.suceso(Suceso::Dispositivo { activo: true });
+        hay_sonus(&mut b, &[("otro", false), ("este", true)]);
+        assert_eq!(donde_se_pidio(&b), [true]);
+        assert_eq!(b.ordenes(), [Orden::VerEstado], "se trae una sola vez");
+    }
+}
+
+#[test]
+fn si_el_otro_sonus_tapa_a_este_se_usa_el_motor() {
+    let mut b = Banco::listo();
+    b.llenar();
+    b.motor.clear();
+    b.hacer(|a, r| a.doble_clic(Some(Accion::Fila(1)), r));
+    hay_sonus(&mut b, &[("otro", true)]);
+    b.avanzar(300);
+    b.suceso(Suceso::Dispositivo { activo: true });
+    for _ in 0..3 {
+        hay_sonus(&mut b, &[("otro", false)]);
+        b.avanzar(3000);
+    }
+    assert!(donde_se_pidio(&b).is_empty(), "nunca al otro");
+    assert_eq!(b.ordenes(), [Orden::Activar, Orden::VerEstado, Orden::Abrir(uri(0))]);
 }
 
 #[test]

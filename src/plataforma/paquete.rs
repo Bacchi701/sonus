@@ -70,9 +70,14 @@ fn extraer(zip: &Path, destino: &Path, nombre: &str) -> Result<(), String> {
     })
     .map_err(error)?;
     match proceso.esperar(120_000) {
-        Some(0) if destino.join(nombre).is_file() => Ok(()),
+        Some(0) if es_un_archivo(&destino.join(nombre)) => Ok(()),
         codigo => Err(format!("{nombre}: tar terminó con {codigo:?}")),
     }
+}
+
+/// Un enlace no sirve: se revisaría la firma de lo que hay hoy al otro lado, y mañana se abriría otra cosa.
+fn es_un_archivo(ruta: &Path) -> bool {
+    fs::symlink_metadata(ruta).is_ok_and(|m| m.is_file())
 }
 
 /// Comprueba la firma digital y devuelve la organización que firmó.
@@ -149,5 +154,20 @@ mod pruebas {
     fn un_programa_sin_firma_no_pasa() {
         let exe = std::env::current_exe().unwrap();
         assert_ne!(firmante(&exe).ok().as_deref(), Some(FIRMANTE));
+    }
+
+    #[test]
+    fn un_enlace_no_pasa_por_el_programa() {
+        let carpeta = std::env::temp_dir().join(format!("sonus-enlace-{}", std::process::id()));
+        fs::create_dir_all(&carpeta).unwrap();
+        let (verdadero, enlace) = (carpeta.join("verdadero.exe"), carpeta.join(PROGRAMA));
+        fs::write(&verdadero, "x").unwrap();
+        assert!(es_un_archivo(&verdadero) && !es_un_archivo(&carpeta) && !es_un_archivo(&enlace));
+        // Windows solo deja crear enlaces a un administrador o en el modo de desarrollador.
+        match std::os::windows::fs::symlink_file(&verdadero, &enlace) {
+            Ok(()) => assert!(!es_un_archivo(&enlace)),
+            Err(e) => eprintln!("sin permiso para crear enlaces: {e}"),
+        }
+        let _ = fs::remove_dir_all(&carpeta);
     }
 }
