@@ -4,6 +4,7 @@
 //! no quede ni la conexión ni su memoria.
 
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -124,6 +125,8 @@ struct Compartido {
     api: Fila<Pedido>,
     caratulas: Fila<PedidoCaratula>,
     permiso: Mutex<Permiso>,
+    /// Copia de `Permiso::vuelta`. La ventana la mira sin esperar a que un hilo termine de guardar el permiso.
+    vuelta: AtomicU32,
     /// Hasta cuándo pidió Spotify que no se le pregunte.
     espera: Mutex<Option<Instant>>,
 }
@@ -152,26 +155,25 @@ impl Red {
         Self(Arc::new(Compartido {
             api: Fila::nueva(),
             caratulas: Fila::nueva(),
+            vuelta: AtomicU32::new(permiso.vuelta),
             permiso: Mutex::new(permiso),
             espera: Mutex::new(None),
         }))
     }
 
     pub fn entrar(&self, credencial: Credencial, acceso: Option<Acceso>) {
-        let mut p = self.0.permiso.lock().unwrap();
-        *p = Permiso { credencial: Some(credencial), por_leer: None, acceso, vuelta: p.vuelta + 1 };
+        let nuevo = Permiso { credencial: Some(credencial), acceso, ..Default::default() };
+        self.0.cambiar(&mut self.0.permiso.lock().unwrap(), nuevo);
     }
 
     pub fn salir(&self) {
-        let mut p = self.0.permiso.lock().unwrap();
-        *p = Permiso { vuelta: p.vuelta + 1, ..Default::default() };
-        drop(p);
+        self.0.cambiar(&mut self.0.permiso.lock().unwrap(), Permiso::default());
         self.0.caratulas.apurar();
         self.0.api.apurar();
     }
 
     pub fn pedir(&self, asunto: Asunto, peticion: Peticion) {
-        let vuelta = self.0.permiso.lock().unwrap().vuelta;
+        let vuelta = self.0.vuelta.load(Ordering::Acquire);
         self.encolar([Pedido { asunto, peticion, vuelta }]);
     }
 
@@ -202,6 +204,12 @@ impl Red {
 }
 
 impl Compartido {
+    fn cambiar(&self, p: &mut Permiso, nuevo: Permiso) {
+        let vuelta = p.vuelta + 1;
+        *p = Permiso { vuelta, ..nuevo };
+        self.vuelta.store(vuelta, Ordering::Release);
+    }
+
     // ---- Biblioteca, buscador y órdenes -------------------------------------------------------
 
     fn atender_api(&self) {
@@ -326,7 +334,7 @@ impl Compartido {
             }
             Err(FallaPermiso::SinInternet) => Err(FallaApi::SinInternet),
             Err(FallaPermiso::Revocado) => {
-                *p = Permiso { vuelta: p.vuelta + 1, ..Default::default() };
+                self.cambiar(&mut p, Permiso::default());
                 let _ = std::fs::remove_file(archivos::ruta(archivos::SESION));
                 Err(FallaApi::SinPermiso)
             }
@@ -551,13 +559,19 @@ mod pruebas {
             let d = red.0.api.dentro.lock().unwrap();
             d.cosas.iter().map(|p| (p.escribe(), p.vuelta)).collect()
         };
+        let guardando = red.0.permiso.lock().unwrap();
         for p in guardar_y_preguntar(0) {
             red.pedir(p.asunto, p.peticion);
         }
+        drop(guardando);
         assert_eq!(en_fila(), [(true, 0), (false, 0)]);
         entra(&red, "nicanor");
         red.soltar();
         assert_eq!(en_fila(), [(true, 0)], "sigue siendo de la cuenta anterior");
+        for p in guardar_y_preguntar(0) {
+            red.pedir(p.asunto, p.peticion);
+        }
+        assert_eq!(en_fila()[1..], [(true, 1), (false, 1)]);
         red.salir();
         assert_eq!(en_fila(), []);
     }

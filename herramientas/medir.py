@@ -89,6 +89,15 @@ def procesos():
     k.CloseHandle(foto)
 
 
+def nacio(id_):
+    """Cuándo empezó un proceso, o cero si ya no está."""
+    tiempos = [w.FILETIME() for _ in range(4)]
+    p = k.OpenProcess(0x1000, False, id_)
+    k.GetProcessTimes(w.HANDLE(p), *map(ctypes.byref, tiempos))
+    k.CloseHandle(w.HANDLE(p))
+    return (tiempos[0].dwHighDateTime << 32) + tiempos[0].dwLowDateTime
+
+
 def memoria(id_):
     p = k.OpenProcess(0x1000 | 0x400 | 0x10, False, id_)
     if not p:
@@ -144,9 +153,11 @@ def medir(etiqueta, segundos=6):
     muestras, vistos = [], {}
     for _ in range(segundos):
         arbol, suma = {APP.pid}, {"app": 0.0, "motor": 0.0, "app_total": 0.0, "app_reservada": 0.0}
+        # Windows reutiliza los números: uno más viejo que la app es hijo de otro que ya terminó.
+        desde = nacio(APP.pid)
         todos = list(procesos())
         for _ in range(3):
-            arbol |= {id_ for id_, padre, _, _ in todos if padre in arbol}
+            arbol |= {id_ for id_, padre, _, _ in todos if padre in arbol and nacio(id_) >= desde}
         for id_, _, exe, hilos in todos:
             if id_ in arbol and (m := memoria(id_)):
                 es_app = id_ == APP.pid
@@ -349,9 +360,10 @@ def usar():
     doble(*cancion(3))
     m = control("motor")
     comprobar(m["estado"] == "playing" and m["indice"] == 3, f"suena la canción elegida ({m['pista']})")
+    antes = control("motor")["posicion"]
     clic(400, 616)
     m = control("motor")
-    comprobar(64_000 < m["posicion"] < 69_000, f"un clic en la barra salta a ese punto ({m['posicion']} ms)")
+    comprobar(64_000 < m["posicion"] < 69_000, f"un clic en la barra salta a ese punto (de {antes} a {m['posicion']} ms)")
     raton(*cancion(0))
     time.sleep(0.4)
     foto("5-sonando", True)
