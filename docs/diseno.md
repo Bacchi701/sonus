@@ -111,8 +111,8 @@ como estaba y la app dice por qué. Por un minuto vale más lo que se hizo aquí
 salir antes del cambio. Spotify no tiene cómo borrar una playlist: la da por eliminada cuando quien la creó la saca de su
 biblioteca, y eso es lo que hace Sonus.
 
-Las parecidas se probaron con el Spotify de mentira. Con el motor real se sabe por lo que cuentan otros proyectos, no
-porque se haya medido aquí.
+Las parecidas, «Siguiente» y los cambios en las playlists se probaron con el Spotify de mentira en los dos sistemas y, en
+Windows, también con una cuenta de verdad.
 
 ## Instalación
 
