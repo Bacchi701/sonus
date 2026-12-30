@@ -1088,7 +1088,9 @@ def con_musica():
         al_partir, despues = max(cifras[:6]), max(cifras[9:])
         que = f"con la {cual}, el motor sube a {al_partir} MB, y desde los 9 segundos no pasa de {despues}"
         comprobar(al_partir > 25 and despues <= 28, que)
-    comprobar(max(siguiente[28:]) <= 24, f"y cuando ya cargó, de {max(siguiente[28:])}")
+    # Con un núcleo 7.3 o más nuevo son unos 5 menos. Los anteriores no protegen lo que vieron usarse una sola vez de un
+    # programa: lo botan, y vuelve ocupando el doble.
+    comprobar(max(siguiente[28:]) <= 26, f"y cuando ya cargó, de {max(siguiente[28:])}")
     demoras = re.findall(r"en (\d+) µs", next(Path(ENTORNO["SONUS_DATOS"]).rglob("motor.log")).read_text())
     comprobar(int(demoras[-1]) < 20_000, f"sin que la canción espere al disco ({', '.join(demoras)} µs)")
     cerrar(A.app)
