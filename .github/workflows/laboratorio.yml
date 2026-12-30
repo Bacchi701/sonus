@@ -23,14 +23,14 @@ jobs:
       - name: Preparar
         run: |
           set -e
-          B="$RUNNER_TEMP/b"; mkdir -p "$B/raiz"/{bin,mod,proc,sys,dev,tmp,disco} "$B/paquete"
-          docker run --rm -v "$B/paquete:/n" cachyos/cachyos:latest sh -c 'pacman -Sy >/dev/null && pacman -Swdd --noconfirm --cachedir /n ${{ matrix.nucleo }} >/dev/null && cd /n && bsdtar -xf ${{ matrix.nucleo }}-[0-9]*.pkg.tar.zst && chmod -R a+rwX .' &
+          B="$RUNNER_TEMP/b"; mkdir -p laboratorio/versiones "$B/raiz"/{bin,mod,proc,sys,dev,tmp,disco} "$B/paquete"
+          docker run --rm -v "$B/paquete:/n" cachyos/cachyos:latest sh -c 'pacman -Sy >/dev/null && pacman -Swdd --noconfirm --cachedir /n ${{ matrix.nucleo }} >/dev/null && cd /n && bsdtar -xf ${{ matrix.nucleo }}-[0-9]*.pkg.tar.zst && chmod -R a+rwX .' & traer=$!
           sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends qemu-system-x86 btrfs-progs busybox-static cpio kmod musl-tools > /dev/null
           rustup target add x86_64-unknown-linux-musl
           for v in 0101fcf:v131 61a0f70:v132; do git show "${v%:*}:src/plataforma/linux/memoria.rs" > "laboratorio/versiones/${v#*:}.rs"; done
           cat laboratorio/versiones/v132.rs laboratorio/src/plan.rs > laboratorio/versiones/v133.rs
           (cd laboratorio && cargo build --release --locked --target x86_64-unknown-linux-musl 2>&1 | tail -1)
-          wait %1
+          wait "$traer"
           ls "$B/paquete"
           v=$(ls "$B/paquete/usr/lib/modules"); cp "$B/paquete/usr/lib/modules/$v/vmlinuz" "$B/vmlinuz"
           sudo depmod -b "$B/paquete/usr" "$v"
