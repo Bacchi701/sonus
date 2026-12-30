@@ -72,7 +72,11 @@ fn valor<'a>(a: &'a [String], clave: &str, si_no: &'a str) -> &'a str {
 
 /// El motor: `motor prog=… datos=… cambio=340 cancion=2048 descarga=10000 bajando=0-120@1000`.
 pub fn motor(a: &[String]) {
-    unsafe { libc::signal(libc::SIGUSR1, otra as *const () as usize) };
+    unsafe {
+        libc::signal(libc::SIGUSR1, otra as *const () as usize);
+        // Como lo enciende Sonus.
+        assert_eq!(libc::prctl(libc::PR_SET_THP_DISABLE, 1, 0, 0, 0), 0);
+    }
     let f = File::open("/proc/self/exe").unwrap();
     let largo = f.metadata().unwrap().len() as usize;
     assert!(largo >= VENTANAS * 16 * P, "programa chico: {largo}");
