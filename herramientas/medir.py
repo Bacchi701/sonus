@@ -682,7 +682,7 @@ def al_tocar():
     tocado = medir("motor, al cambiar el volumen", 1)["motor"]
     time.sleep(6)
     despues = medir("motor, un momento después", 1)["motor"]
-    comprobar(tocado >= 24 and despues < 12, f"el motor devuelve lo que usó para obedecer (de {tocado} a {despues} MB)")
+    comprobar(tocado > 20 and despues < 5, f"el motor devuelve lo que usó para obedecer (de {tocado} a {despues} MB)")
     cerrar()
 
 

@@ -50,8 +50,8 @@ const ESPERA_BORRAR_MS: u64 = 8000;
 const TRAS_ABRIR_MS: u64 = if cfg!(windows) { 8000 } else { 3000 };
 const TRAS_CERRAR_MS: u64 = if cfg!(windows) { 4000 } else { 0 };
 const TRAS_EMPEZAR_MS: u64 = if cfg!(windows) { 20_000 } else { 0 };
-/// Para atender cualquier cosa que se toque, el motor vuelve a ocupar de golpe lo que había devuelto, y ahí se queda. En
-/// Windows se le pide de nuevo después de la última. Linux nota que creció al medirlo.
+/// Para atender lo que se toque, el motor puede volver a ocupar de golpe todo lo que había devuelto, y ahí se queda. En
+/// Windows se le pide de nuevo después de la última vez. Linux nota que creció al medirlo.
 const TRAS_TOCAR_MS: u64 = 5000;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
