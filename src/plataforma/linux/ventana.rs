@@ -1055,7 +1055,7 @@ pub mod pruebas {
         }
 
         fn cambios(&self) -> usize {
-            self.efectos.iter().filter(|e| matches!(e, Efecto::Api(Asunto::Cambio(_), _))).count()
+            self.efectos.iter().filter(|e| matches!(e, Efecto::Api(Asunto::Cambio { .. }, _))).count()
         }
 
         const ACTIVA: Estado = Estado { activa: true, maximizada: false, marco_propio: false, oculta: false };

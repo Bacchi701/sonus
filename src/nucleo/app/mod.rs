@@ -830,6 +830,7 @@ impl App {
             AvisoSesion::Lista => {
                 self.sesion = Sesion::Lista;
                 self.ajustes.con_biblioteca = true;
+                self.empezar_cuenta();
                 self.efecto(Efecto::GuardarAjustes);
                 self.poner_al_dia(self.biblioteca.seccion, true, reloj);
                 self.revisar_guardada();
@@ -846,6 +847,16 @@ impl App {
         }
         self.terminar_asistente(reloj);
         self.ensuciar(Sucio::TODO);
+    }
+
+    /// Lo que se sabía, y lo que venía en camino, puede ser de otra persona. La biblioteca se sigue viendo mientras
+    /// llega la nueva.
+    fn empezar_cuenta(&mut self) {
+        self.cuenta += 1;
+        self.usuario_en_camino = false;
+        self.gustan.clear();
+        self.guardada = None;
+        self.biblioteca.olvidar_revision();
     }
 
     fn asistente(&mut self, boton: BotonAsistente, reloj: Reloj) {

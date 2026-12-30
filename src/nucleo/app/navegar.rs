@@ -237,8 +237,13 @@ impl App {
     }
 
     pub fn respuesta(&mut self, asunto: Asunto, respuesta: Respuesta, reloj: Reloj) {
-        // Venía en camino cuando se borró todo: guardarla devolvería al disco lo que ya no debe estar.
-        if matches!(asunto, Asunto::Estante { cuenta, .. } | Asunto::Usuario { cuenta } if cuenta != self.cuenta)
+        // Venía en camino cuando se borró todo o se entró con otra cuenta: devolvería al disco lo que ya no debe estar,
+        // o mezclaría las dos.
+        if let Asunto::Estante { cuenta, .. }
+        | Asunto::Usuario { cuenta }
+        | Asunto::Guardar { cuenta, .. }
+        | Asunto::Cambio { cuenta, .. } = asunto
+            && cuenta != self.cuenta
         {
             return;
         }
@@ -251,7 +256,7 @@ impl App {
             Asunto::Estante { seccion, desde, .. } => {
                 return self.llego_estante(seccion, desde, respuesta, reloj);
             }
-            Asunto::Guardar(uri, valor) => {
+            Asunto::Guardar { uri, valor, .. } => {
                 if respuesta.is_ok() {
                     self.vencer_pistas(Destino::MeGusta);
                 } else if let Err(falla) = respuesta {
@@ -267,7 +272,7 @@ impl App {
                 return;
             }
             Asunto::Guardadas(uris) => return self.llegaron_guardadas(&uris, respuesta),
-            Asunto::Cambio(cambio) => return self.respuesta_de_cambio(*cambio, respuesta, reloj),
+            Asunto::Cambio { cambio, .. } => return self.respuesta_de_cambio(*cambio, respuesta, reloj),
             Asunto::Usuario { .. } => {
                 self.usuario_en_camino = false;
                 if let Ok(Datos::Usuario(id)) = respuesta {

@@ -45,7 +45,7 @@ impl App {
                 rutas::guardar(&ficha.uri, false)
             }
         };
-        self.pedir(Asunto::Cambio(Box::new(cambio)), peticion);
+        self.pedir(Asunto::Cambio { cambio: Box::new(cambio), cuenta: self.cuenta }, peticion);
     }
 
     /// Terminó la vuelta por el navegador que se abrió solo para cambiar una playlist.

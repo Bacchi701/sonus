@@ -1042,7 +1042,10 @@ impl App {
             *estado = guardar;
         }
         self.gustan.insert(uri, Some(guardar));
-        self.pedir(Asunto::Guardar(uri, guardar), rutas::guardar(&uri, guardar));
+        self.pedir(
+            Asunto::Guardar { uri, valor: guardar, cuenta: self.cuenta },
+            rutas::guardar(&uri, guardar),
+        );
         self.anunciar(
             if guardar {
                 "Agregada a Canciones que te gustan."

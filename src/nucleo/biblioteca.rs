@@ -218,6 +218,15 @@ impl Biblioteca {
         self.estantes[s as usize].vencido = true;
     }
 
+    /// Lo que viene en camino no va a llegar, y todo hay que leerlo de nuevo.
+    pub fn olvidar_revision(&mut self) {
+        for e in &mut self.estantes {
+            e.en_camino = false;
+            e.nuevas = Vec::new();
+            e.vencido = true;
+        }
+    }
+
     /// Dónde está una playlist, contando desde cero.
     pub fn lista(&self, uri: Uri) -> Option<(usize, &Ficha)> {
         self.estante(Seccion::Listas).fichas.iter().enumerate().find(|(_, f)| f.uri == uri)

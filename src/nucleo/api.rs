@@ -84,7 +84,8 @@ pub enum EnLista {
 /// respuesta ya se está en otra, se descarta.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Asunto {
-    /// `cuenta` es a la biblioteca lo que `vuelta` al panel: lo pedido antes de desconectar se descarta.
+    /// `cuenta` es a la biblioteca lo que `vuelta` al panel: lo pedido antes de desconectar o de entrar con otra
+    /// se descarta.
     Estante {
         seccion: Seccion,
         desde: u32,
@@ -112,13 +113,20 @@ pub enum Asunto {
         vuelta: u32,
     },
     Guardada(Uri),
-    Guardar(Uri, bool),
+    Guardar {
+        uri: Uri,
+        valor: bool,
+        cuenta: u32,
+    },
     /// Si están en «Canciones que te gustan» las que se ven.
     Guardadas(Vec<Uri>),
     Usuario {
         cuenta: u32,
     },
-    Cambio(Box<Cambio>),
+    Cambio {
+        cambio: Box<Cambio>,
+        cuenta: u32,
+    },
     Dispositivos,
     Reproducir,
 }
@@ -142,6 +150,8 @@ pub enum FallaApi {
     SinInternet,
     /// El permiso venció o fue retirado: hay que volver a entrar.
     SinPermiso,
+    /// Se entró de nuevo antes de que esto saliera, quizás con otra cuenta: no se envió.
+    OtraSesion,
     /// Demasiadas peticiones. Segundos que pide esperar.
     Espera(u32),
     NoExiste,
@@ -160,6 +170,9 @@ impl FallaApi {
             Self::SinInternet => "Sin conexión con Spotify. Revisa tu internet.".into(),
             Self::SinPermiso => {
                 "Tu permiso de Spotify venció. Vuelve a entrar para ver tu biblioteca.".into()
+            }
+            Self::OtraSesion => {
+                "Entraste de nuevo a Spotify antes de que se enviara. Vuelve a intentarlo.".into()
             }
             Self::Espera(s) if *s < 90 => format!("Spotify pide esperar {s} segundos."),
             Self::Espera(s) if *s < 5400 => format!("Spotify pide esperar {} minutos.", s.div_ceil(60)),
@@ -208,11 +221,11 @@ fn leer(asunto: &Asunto, cuerpo: &[u8]) -> Resultado<Datos> {
         Asunto::Guardada(_) => Datos::Guardada(modelo::guardadas(cuerpo)?.first() == Some(&true)),
         Asunto::Guardadas(_) => Datos::Guardadas(modelo::guardadas(cuerpo)?),
         Asunto::Usuario { .. } => Datos::Usuario(modelo::usuario(cuerpo)?),
-        Asunto::Cambio(c) if matches!(c.que, EnLista::Crear { .. }) => {
+        Asunto::Cambio { cambio, .. } if matches!(cambio.que, EnLista::Crear { .. }) => {
             Datos::Ficha(Box::new(modelo::una_ficha(cuerpo)?))
         }
         // Estas responden vacío, o con un cuerpo que no importa.
-        Asunto::Guardar(..) | Asunto::Cambio(_) | Asunto::Reproducir => Datos::Hecho,
+        Asunto::Guardar { .. } | Asunto::Cambio { .. } | Asunto::Reproducir => Datos::Hecho,
     })
 }
 

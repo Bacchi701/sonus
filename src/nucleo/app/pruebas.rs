@@ -730,7 +730,10 @@ fn el_boton_de_guardar_dice_la_verdad() {
     b.responder(|a| *a == Asunto::Guardada(actual), Ok(Datos::Guardada(false)));
     b.hacer(|a, r| a.accionar(Accion::GuardarActual, r));
     assert_eq!(b.app.guardada, Some((actual, true)), "responde de inmediato");
-    b.responder(|a| *a == Asunto::Guardar(actual, true), Err(FallaApi::SinInternet));
+    b.responder(
+        |a| matches!(a, Asunto::Guardar { uri, valor: true, .. } if *uri == actual),
+        Err(FallaApi::SinInternet),
+    );
     assert_eq!(b.app.guardada, Some((actual, false)), "si falla, se deshace");
 }
 
@@ -1044,7 +1047,7 @@ fn el_menu_sabe_si_la_cancion_esta_guardada() {
     assert_eq!(dice(&mut b, 2), "Quitar de Canciones que te gustan");
     b.hacer(|a, r| a.comando(Comando::Guardar(false), r));
     assert_eq!(dice(&mut b, 2), "Guardar en Canciones que te gustan");
-    b.responder(|a| matches!(a, Asunto::Guardar(..)), Err(FallaApi::SinInternet));
+    b.responder(|a| matches!(a, Asunto::Guardar { .. }), Err(FallaApi::SinInternet));
     assert_eq!(dice(&mut b, 2), "Quitar de Canciones que te gustan", "no se pudo");
     // No se pregunta de nuevo por lo que ya se sabe.
     b.api.clear();
@@ -1068,8 +1071,8 @@ fn quitar_de_las_que_te_gustan_actualiza_la_lista() {
     let antes = b.app.panel.desplazamiento;
     en_menu(&mut b, Accion::Fila(6));
     b.hacer(|a, r| a.comando(Comando::Guardar(false), r));
-    b.api.retain(|(a, _)| matches!(a, Asunto::Guardar(..)));
-    b.responder(|a| matches!(a, Asunto::Guardar(..)), Ok(Datos::Hecho));
+    b.api.retain(|(a, _)| matches!(a, Asunto::Guardar { .. }));
+    b.responder(|a| matches!(a, Asunto::Guardar { .. }), Ok(Datos::Hecho));
     assert!(b.app.panel.pista(Fila::Pista(5)).is_some(), "la pantalla no se vacía");
     b.responder(|a| matches!(a, Asunto::Pistas { .. }), Ok(Datos::Pistas(pagina(0, 999))));
     assert_eq!((b.app.panel.cuenta(), b.app.panel.desplazamiento), (1000, antes));
@@ -1083,7 +1086,7 @@ fn es_usuario(a: &Asunto) -> bool {
 }
 
 fn es_cambio(a: &Asunto) -> bool {
-    matches!(a, Asunto::Cambio(_))
+    matches!(a, Asunto::Cambio { .. })
 }
 
 fn anuncio(b: &Banco) -> &str {
@@ -1666,6 +1669,88 @@ fn lo_que_venia_en_camino_no_vuelve_a_guardarse_al_desconectar() {
     b.hacer(|a, r| a.poner_al_dia(Seccion::Listas, true, r));
     b.responder(de(Seccion::Listas), de_antes());
     assert!(guarda(&b));
+}
+
+/// Deja un cambio y un corazón sin contestar, y el permiso retirado.
+fn con_cambios_en_camino() -> Banco {
+    let mut b = en_una_propia();
+    en_la_columna(&mut b, 3, Comando::Eliminar);
+    b.hacer(|a, r| a.tecla(Tecla::Intro, r));
+    en_menu(&mut b, Accion::Fila(3));
+    b.hacer(|a, r| a.comando(Comando::Guardar(true), r));
+    assert_eq!(b.api.iter().filter(|(a, _)| es_cambio(a) || es_guardar(a)).count(), 2);
+    b
+}
+
+fn es_guardar(a: &Asunto) -> bool {
+    matches!(a, Asunto::Guardar { .. })
+}
+
+#[test]
+fn un_cambio_atrasado_no_toca_nada_despues_de_desconectar() {
+    let mut b = con_cambios_en_camino();
+    b.hacer(|a, r| a.desconectar(r));
+    b.otros.clear();
+    let antes = anuncio(&b).to_string();
+    // Con esta respuesta, antes se volvía a abrir el navegador para pedir permiso.
+    b.responder(es_cambio, Err(FallaApi::Rechazada(403, "Insufficient client scope".into())));
+    b.responder(es_guardar, Err(FallaApi::SinInternet));
+    assert_eq!((b.otros.as_slice(), anuncio(&b)), (&[][..], antes.as_str()));
+}
+
+#[test]
+fn un_cambio_atrasado_no_se_mezcla_con_la_cuenta_nueva() {
+    let mut b = con_cambios_en_camino();
+    b.hacer(|a, r| a.ajustar(Ajuste::Cuenta, r));
+    b.hacer(|a, r| a.accionar(Accion::Asistente(BotonAsistente::Entrar), r));
+    b.hacer(|a, r| a.sesion(AvisoSesion::Lista, r));
+    assert_eq!(b.app.sesion, Sesion::Lista);
+    let cancion = Uri::leer(&uri(2)).unwrap();
+    assert_eq!(b.app.gusta(cancion), None, "lo que le gusta a la otra persona no se sabe todavía");
+    let antes = (nombres(&b).join(","), anuncio(&b).to_string());
+    b.otros.clear();
+    b.responder(es_cambio, Err(FallaApi::SinPermiso));
+    b.responder(es_guardar, Err(FallaApi::SinPermiso));
+    assert_eq!(b.app.sesion, Sesion::Lista, "la falla es de la cuenta anterior");
+    assert_eq!((nombres(&b).join(","), anuncio(&b).to_string()), antes);
+    assert!(b.otros.is_empty(), "{:?}", b.otros);
+}
+
+#[test]
+fn al_entrar_con_otra_cuenta_se_lee_todo_de_nuevo() {
+    let de = |s: Seccion| move |a: &Asunto| matches!(a, Asunto::Estante { seccion, .. } if *seccion == s);
+    let una = |n: usize, nombre: &str| {
+        let elementos = vec![ficha(n, nombre)];
+        Ok(Datos::Fichas(Pagina { elementos, recibidos: 1, total: 1, ..Default::default() }))
+    };
+    // Con las listas y quién es a medio pedir.
+    let mut b = Banco::con(Ajustes { id_cliente: ID.into(), ..Default::default() }, true, true);
+    b.hacer(|a, r| a.abrir_ventana(MEDIDAS, r));
+    b.hacer(|a, r| a.poner_al_dia(Seccion::Albumes, true, r));
+    b.responder(de(Seccion::Albumes), una(1, "Ajeno"));
+    b.hacer(|a, r| a.ajustar(Ajuste::Cuenta, r));
+    b.hacer(|a, r| a.sesion(AvisoSesion::Lista, r));
+    b.otros.clear();
+    // Primero llega lo de la cuenta anterior, y después lo de la nueva.
+    b.responder(de(Seccion::Listas), una(1, "Privada"));
+    b.responder(es_usuario, Ok(Datos::Usuario("violeta".into())));
+    assert!(b.otros.is_empty() && b.app.ajustes.usuario.is_empty(), "{:?}", b.otros);
+    b.responder(de(Seccion::Listas), una(2, "Mía"));
+    b.responder(es_usuario, Ok(Datos::Usuario("nicanor".into())));
+    assert_eq!((nombres(&b), b.app.ajustes.usuario.as_str()), (vec!["Mía"], "nicanor"));
+    // Las otras secciones se leen al abrirlas, aunque se hayan revisado recién.
+    b.hacer(|a, r| a.poner_al_dia(Seccion::Albumes, false, r));
+    assert!(b.api.iter().any(|(a, _)| de(Seccion::Albumes)(a)));
+}
+
+#[test]
+fn si_el_cambio_no_alcanzo_a_salir_se_deshace_y_se_dice() {
+    let mut b = con_cambios_en_camino();
+    b.responder(es_cambio, Err(FallaApi::OtraSesion));
+    assert_eq!(b.app.sesion, Sesion::Lista);
+    assert!(nombres(&b).contains(&"Asado & más") && anuncio(&b).contains("sigue en tu biblioteca"));
+    b.responder(es_guardar, Err(FallaApi::OtraSesion));
+    assert_eq!(b.app.gusta(Uri::leer(&uri(2)).unwrap()), Some(false));
 }
 
 #[test]

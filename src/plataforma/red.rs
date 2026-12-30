@@ -91,12 +91,37 @@ struct Permiso {
     /// Client ID del permiso que está guardado y todavía no se lee.
     por_leer: Option<String>,
     acceso: Option<Acceso>,
-    /// Cambia al entrar o salir, para descartar una renovación que venía de antes.
+    /// Cambia al entrar o salir, para descartar una renovación que venía de antes y no mezclar cuentas.
     vuelta: u32,
 }
 
+struct Pedido {
+    asunto: Asunto,
+    peticion: Peticion,
+    /// La del permiso que había al pedirlo.
+    vuelta: u32,
+}
+
+impl Pedido {
+    /// Cambia algo en la cuenta, así que solo vale para la que lo pidió.
+    fn escribe(&self) -> bool {
+        self.peticion.metodo != Metodo::Get
+    }
+}
+
+impl Permiso {
+    /// Lo que cambia algo no sale con el permiso de otra cuenta.
+    fn vale_para(&self, pedido: &Pedido) -> Result<(), FallaApi> {
+        match &self.credencial {
+            _ if !pedido.escribe() || pedido.vuelta == self.vuelta => Ok(()),
+            Some(_) => Err(FallaApi::OtraSesion),
+            None => Err(FallaApi::SinPermiso),
+        }
+    }
+}
+
 struct Compartido {
-    api: Fila<(Asunto, Peticion)>,
+    api: Fila<Pedido>,
     caratulas: Fila<PedidoCaratula>,
     permiso: Mutex<Permiso>,
     /// Hasta cuándo pidió Spotify que no se le pregunte.
@@ -141,11 +166,17 @@ impl Red {
         let mut p = self.0.permiso.lock().unwrap();
         *p = Permiso { vuelta: p.vuelta + 1, ..Default::default() };
         drop(p);
-        self.soltar();
+        self.0.caratulas.apurar();
+        self.0.api.apurar();
     }
 
     pub fn pedir(&self, asunto: Asunto, peticion: Peticion) {
-        if self.0.api.poner([(asunto, peticion)]) {
+        let vuelta = self.0.permiso.lock().unwrap().vuelta;
+        self.encolar([Pedido { asunto, peticion, vuelta }]);
+    }
+
+    fn encolar(&self, pedidos: impl IntoIterator<Item = Pedido>) {
+        if self.0.api.poner(pedidos) {
             let c = self.0.clone();
             hilo("spotify", move || c.atender_api());
         }
@@ -166,11 +197,7 @@ impl Red {
     /// salvo lo que cambia algo en la cuenta.
     pub fn soltar(&self) {
         self.0.caratulas.apurar();
-        let pendientes: Vec<_> =
-            self.0.api.apurar().into_iter().filter(|(_, p)| p.metodo != Metodo::Get).collect();
-        for (asunto, peticion) in pendientes {
-            self.pedir(asunto, peticion);
-        }
+        self.encolar(self.0.api.apurar().into_iter().filter(Pedido::escribe));
     }
 }
 
@@ -179,13 +206,38 @@ impl Compartido {
 
     fn atender_api(&self) {
         let mut http = None;
-        while let Some((asunto, peticion)) = self.api.sacar(false) {
-            let respuesta = self.resolver(&mut http, &asunto, &peticion);
-            buzon::dejar(Aviso::Api(asunto, respuesta));
+        while let Some(pedido) = self.api.sacar(false) {
+            self.atender(pedido, |p| self.resolver(&mut http, p), |a, r| buzon::dejar(Aviso::Api(a, r)));
         }
     }
 
-    fn resolver(&self, http: &mut Option<Http>, asunto: &Asunto, p: &Peticion) -> Respuesta {
+    /// Entrega la respuesta. Si mientras tanto se entró de nuevo, puede ser de otra cuenta: lo que solo se lee se vuelve
+    /// a pedir, y que a la anterior le faltara permiso no dice nada de la nueva.
+    fn atender(
+        &self,
+        pedido: Pedido,
+        mut resolver: impl FnMut(&Pedido) -> Respuesta,
+        entregar: impl FnOnce(Asunto, Respuesta),
+    ) {
+        loop {
+            let antes = self.permiso.lock().unwrap().vuelta;
+            let mut respuesta = resolver(&pedido);
+            // Se entrega sin soltarlo, para que llegue antes que el aviso de que se entró.
+            let p = self.permiso.lock().unwrap();
+            if p.vuelta != antes && p.credencial.is_some() {
+                if !pedido.escribe() {
+                    continue;
+                }
+                if respuesta == Err(FallaApi::SinPermiso) {
+                    respuesta = Err(FallaApi::OtraSesion);
+                }
+            }
+            return entregar(pedido.asunto, respuesta);
+        }
+    }
+
+    fn resolver(&self, http: &mut Option<Http>, pedido: &Pedido) -> Respuesta {
+        let Pedido { asunto, peticion: p, .. } = pedido;
         if let Some(hasta) = *self.espera.lock().unwrap()
             && let Some(resto) = hasta.checked_duration_since(Instant::now()).filter(|r| !r.is_zero())
         {
@@ -198,7 +250,7 @@ impl Compartido {
         let mut renovado = false;
         let mut reintentado = false;
         loop {
-            let token = self.acceso(http, renovado)?;
+            let token = self.acceso(http, pedido, renovado)?;
             let mut cabeceras = format!("Authorization: Bearer {token}\r\nAccept: application/json");
             if p.cuerpo.is_some() {
                 cabeceras.push_str("\r\nContent-Type: application/json");
@@ -250,14 +302,11 @@ impl Compartido {
     }
 
     /// Permiso vigente. Con `forzar` pide uno nuevo aunque el actual parezca servir.
-    fn acceso(&self, http: &mut Http, forzar: bool) -> Result<String, FallaApi> {
-        if let Some(a) = &self.permiso.lock().unwrap().acceso
-            && !forzar
-            && a.vence > Instant::now()
-        {
-            return Ok(a.token.clone());
+    fn acceso(&self, http: &mut Http, pedido: &Pedido, forzar: bool) -> Result<String, FallaApi> {
+        if let Some(token) = self.token(pedido)?.filter(|_| !forzar) {
+            return Ok(token);
         }
-        let (credencial, vuelta) = self.credencial(Credencial::leer)?;
+        let (credencial, vuelta) = self.credencial(pedido, Credencial::leer)?;
         cripto::preparar();
         // Mientras se espera la respuesta no se retiene nada que la ventana pueda necesitar.
         let resultado = sesion::renovar(http, &credencial);
@@ -285,8 +334,19 @@ impl Compartido {
         }
     }
 
+    /// El de una hora, si todavía sirve.
+    fn token(&self, pedido: &Pedido) -> Result<Option<String>, FallaApi> {
+        let p = self.permiso.lock().unwrap();
+        p.vale_para(pedido)?;
+        Ok(p.acceso.as_ref().filter(|a| a.vence > Instant::now()).map(|a| a.token.clone()))
+    }
+
     /// El permiso de larga duración y la vuelta a la que pertenece. Lo saca del disco si todavía no se hace.
-    fn credencial(&self, leer: impl FnOnce() -> Option<Credencial>) -> Result<(Credencial, u32), FallaApi> {
+    fn credencial(
+        &self,
+        pedido: &Pedido,
+        leer: impl FnOnce() -> Option<Credencial>,
+    ) -> Result<(Credencial, u32), FallaApi> {
         let por_leer = self.permiso.lock().unwrap().por_leer.clone();
         let leida = por_leer.and_then(|id| leer().filter(|c| c.id_cliente == id));
         let mut p = self.permiso.lock().unwrap();
@@ -294,6 +354,7 @@ impl Compartido {
         if p.por_leer.take().is_some() {
             p.credencial = leida;
         }
+        p.vale_para(pedido)?;
         p.credencial.clone().map(|c| (c, p.vuelta)).ok_or(FallaApi::SinPermiso)
     }
 
@@ -342,6 +403,7 @@ fn nombre_de(f: &FallaApi) -> String {
         FallaApi::Ilegible => "respuesta ilegible".into(),
         FallaApi::NoExiste => "no existe".into(),
         FallaApi::SinPermiso => "sin permiso".into(),
+        FallaApi::OtraSesion => "se entró de nuevo".into(),
         FallaApi::SinInternet => "sin conexión".into(),
         FallaApi::Espera(s) => format!("esperar {s} s"),
     }
@@ -421,6 +483,124 @@ fn decodificar(datos: &[u8], lado: u32) -> Option<Imagen> {
 #[cfg(test)]
 mod pruebas {
     use super::*;
+    use crate::nucleo::api::Datos;
+    use crate::nucleo::rutas;
+    use crate::nucleo::uri::Uri;
+
+    fn pedido(asunto: Asunto, peticion: Peticion, vuelta: u32) -> Pedido {
+        Pedido { asunto, peticion, vuelta }
+    }
+
+    /// Guardar una canción, que cambia algo, y preguntar por ella, que no.
+    fn guardar_y_preguntar(vuelta: u32) -> [Pedido; 2] {
+        let uri = Uri::leer("spotify:track:0000000000000000000001").unwrap();
+        [
+            pedido(Asunto::Guardar { uri, valor: true, cuenta: 0 }, rutas::guardar(&uri, true), vuelta),
+            pedido(Asunto::Guardada(uri), rutas::estan_guardadas(&[uri]), vuelta),
+        ]
+    }
+
+    fn persona(cual: &str) -> (Credencial, Option<Acceso>) {
+        let vence = Instant::now() + Duration::from_secs(3600);
+        (
+            Credencial { id_cliente: "mio".into(), renovacion: cual.into() },
+            Some(Acceso { token: cual.into(), vence }),
+        )
+    }
+
+    fn red_de(cual: &str) -> Red {
+        let (credencial, acceso) = persona(cual);
+        Red::con(Permiso { credencial: Some(credencial), acceso, ..Default::default() })
+    }
+
+    fn entra(red: &Red, cual: &str) {
+        let (credencial, acceso) = persona(cual);
+        red.entrar(credencial, acceso);
+    }
+
+    #[test]
+    fn lo_que_cambia_algo_no_sale_con_el_permiso_de_otra_cuenta() {
+        let red = red_de("violeta");
+        let [guardar, preguntar] = guardar_y_preguntar(0);
+        assert_eq!(red.0.token(&guardar), Ok(Some("violeta".into())));
+
+        entra(&red, "nicanor");
+        assert_eq!(red.0.token(&guardar), Err(FallaApi::OtraSesion));
+        assert_eq!(red.0.token(&preguntar), Ok(Some("nicanor".into())), "leer no cambia nada");
+        // Lo mismo si hay que renovar, y si se entró justo mientras se leía el permiso.
+        assert!(matches!(red.0.credencial(&guardar, || None), Err(FallaApi::OtraSesion)));
+        let red = Red::con(Permiso { por_leer: Some("mio".into()), ..Default::default() });
+        let leida = red.0.credencial(&guardar, || {
+            entra(&red, "nicanor");
+            Some(persona("violeta").0)
+        });
+        assert!(matches!(leida, Err(FallaApi::OtraSesion)));
+
+        let [de_nicanor, _] = guardar_y_preguntar(1);
+        assert_eq!(red.0.token(&de_nicanor), Ok(Some("nicanor".into())));
+        red.salir();
+        assert_eq!(red.0.token(&de_nicanor), Err(FallaApi::SinPermiso));
+    }
+
+    #[test]
+    fn al_salir_se_olvida_la_fila_y_al_cerrar_la_ventana_solo_lo_que_se_lee() {
+        let red = red_de("violeta");
+        // Como si un hilo ya la estuviera atendiendo.
+        red.0.api.dentro.lock().unwrap().atendida = true;
+        let en_fila = || -> Vec<_> {
+            let d = red.0.api.dentro.lock().unwrap();
+            d.cosas.iter().map(|p| (p.escribe(), p.vuelta)).collect()
+        };
+        for p in guardar_y_preguntar(0) {
+            red.pedir(p.asunto, p.peticion);
+        }
+        assert_eq!(en_fila(), [(true, 0), (false, 0)]);
+        entra(&red, "nicanor");
+        red.soltar();
+        assert_eq!(en_fila(), [(true, 0)], "sigue siendo de la cuenta anterior");
+        red.salir();
+        assert_eq!(en_fila(), []);
+    }
+
+    #[test]
+    fn la_respuesta_que_se_cruza_con_otra_cuenta() {
+        // Contesta con el nombre de quien estaba al salir, y se entra con otra cuenta mientras tanto.
+        let cruzar = |pedido: Pedido, respuesta: &dyn Fn(&str) -> Respuesta| {
+            let red = red_de("violeta");
+            let (mut salidas, mut entregada) = (vec![], None);
+            let resolver = |p: &Pedido| {
+                let token = red.0.token(p)?.unwrap();
+                salidas.push(token.clone());
+                if salidas.len() == 1 {
+                    entra(&red, "nicanor");
+                }
+                respuesta(&token)
+            };
+            let entregar = |_, r| {
+                assert!(red.0.permiso.try_lock().is_err(), "otra entrada podría adelantarse");
+                entregada = Some(r);
+            };
+            red.0.atender(pedido, resolver, entregar);
+            (salidas, entregada.unwrap())
+        };
+        let sin_permiso = |_: &str| Err(FallaApi::SinPermiso);
+        let quien = |token: &str| Ok(Datos::Usuario(token.into()));
+
+        let [guardar, preguntar] = guardar_y_preguntar(0);
+        let nicanor = Ok(Datos::Usuario("nicanor".into()));
+        assert_eq!(cruzar(preguntar, &quien), (vec!["violeta".into(), "nicanor".into()], nicanor));
+        assert_eq!(cruzar(guardar, &sin_permiso), (vec!["violeta".into()], Err(FallaApi::OtraSesion)));
+        // Lo que sí se hizo se cuenta como fue, y no se repite.
+        let [guardar, _] = guardar_y_preguntar(0);
+        assert_eq!(cruzar(guardar, &|_| Ok(Datos::Hecho)), (vec!["violeta".into()], Ok(Datos::Hecho)));
+
+        // Sin otra entrada de por medio, la falla llega igual.
+        for p in guardar_y_preguntar(0) {
+            let mut entregada = None;
+            red_de("violeta").0.atender(p, |_| Err(FallaApi::SinPermiso), |_, r| entregada = Some(r));
+            assert_eq!(entregada, Some(Err(FallaApi::SinPermiso)));
+        }
+    }
 
     #[test]
     fn el_registro_no_dice_que_se_abrio() {
@@ -435,42 +615,43 @@ mod pruebas {
     #[test]
     fn el_permiso_guardado_se_lee_una_vez_y_sin_detener_a_nadie() {
         let guardada = |id: &str| Some(Credencial { id_cliente: id.into(), renovacion: "R".into() });
+        let pedido = pedido(Asunto::Dispositivos, rutas::dispositivos(), 0);
         let no_se_lee = || -> Option<Credencial> { panic!("ya se sabía") };
 
         let red = Red::por_leer("mio".into());
-        let leida = red.0.credencial(|| {
+        let leida = red.0.credencial(&pedido, || {
             assert!(red.0.permiso.try_lock().is_ok(), "la ventana puede necesitarlo mientras tanto");
             guardada("mio")
         });
         assert_eq!(leida.unwrap().0.renovacion, "R");
-        assert_eq!(red.0.credencial(no_se_lee).unwrap().0.renovacion, "R");
+        assert_eq!(red.0.credencial(&pedido, no_se_lee).unwrap().0.renovacion, "R");
 
         // Uno que no se puede leer, o que es de otra app registrada, no sirve. Tampoco se insiste.
         for otra in [None, guardada("otro")] {
             let red = Red::por_leer("mio".into());
-            assert!(matches!(red.0.credencial(|| otra), Err(FallaApi::SinPermiso)));
-            assert!(matches!(red.0.credencial(no_se_lee), Err(FallaApi::SinPermiso)));
+            assert!(matches!(red.0.credencial(&pedido, || otra), Err(FallaApi::SinPermiso)));
+            assert!(matches!(red.0.credencial(&pedido, no_se_lee), Err(FallaApi::SinPermiso)));
         }
 
         // Si mientras se leía la persona se desconectó o entró de nuevo, eso es lo que vale.
         let red = Red::por_leer("mio".into());
-        let leida = red.0.credencial(|| {
+        let leida = red.0.credencial(&pedido, || {
             red.salir();
             guardada("mio")
         });
         assert!(matches!(leida, Err(FallaApi::SinPermiso)));
-        assert!(matches!(red.0.credencial(no_se_lee), Err(FallaApi::SinPermiso)));
+        assert!(matches!(red.0.credencial(&pedido, no_se_lee), Err(FallaApi::SinPermiso)));
         let red = Red::por_leer("mio".into());
-        let leida = red.0.credencial(|| {
+        let leida = red.0.credencial(&pedido, || {
             red.entrar(Credencial { id_cliente: "mio".into(), renovacion: "nueva".into() }, None);
             guardada("mio")
         });
         assert_eq!(leida.unwrap().0.renovacion, "nueva");
-        assert_eq!(red.0.credencial(no_se_lee).unwrap().0.renovacion, "nueva");
+        assert_eq!(red.0.credencial(&pedido, no_se_lee).unwrap().0.renovacion, "nueva");
 
         // Como en Windows, donde ya viene leída, o no hay.
-        assert_eq!(Red::nueva(guardada("mio")).0.credencial(no_se_lee).unwrap().0.renovacion, "R");
-        assert!(matches!(Red::nueva(None).0.credencial(no_se_lee), Err(FallaApi::SinPermiso)));
+        assert_eq!(Red::nueva(guardada("mio")).0.credencial(&pedido, no_se_lee).unwrap().0.renovacion, "R");
+        assert!(matches!(Red::nueva(None).0.credencial(&pedido, no_se_lee), Err(FallaApi::SinPermiso)));
     }
 
     #[test]

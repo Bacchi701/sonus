@@ -156,8 +156,9 @@ impl Entrada {
                     if senal.load(Ordering::Acquire) {
                         return;
                     }
+                    // En este orden una renovación atrasada de la cuenta anterior ya no puede pisar lo que se guarda.
+                    red.entrar(credencial.clone(), Some(acceso));
                     credencial.guardar();
-                    red.entrar(credencial, Some(acceso));
                     AvisoSesion::Lista
                 }
                 Err(None) => AvisoSesion::Cancelada,
