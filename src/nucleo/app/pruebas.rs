@@ -162,6 +162,19 @@ impl Banco {
             .map(|(_, p)| p.cuerpo.as_deref().unwrap())
             .collect()
     }
+
+    /// A cuántos milisegundos se le pide al motor la memoria que no usa, mirando por un minuto.
+    fn cuando_devuelve(&mut self) -> Vec<u64> {
+        let mut veces = vec![];
+        for ms in (0..60_000).step_by(100) {
+            if self.otros.contains(&Efecto::Adelgazar { motor: true }) {
+                veces.push(ms);
+            }
+            self.otros.clear();
+            self.avanzar(100);
+        }
+        veces
+    }
 }
 
 fn uri(n: usize) -> String {
@@ -376,11 +389,17 @@ fn en_la_bandeja_casi_no_despierta() {
         b.suena(&uri(n), LISTA, 0);
         b.avanzar(200_000);
     }
-    assert!(b.despertares <= 10, "despertó {} veces en una hora", b.despertares);
-    // En Linux, con cada canción el motor deja sin usar la mitad de lo que ocupa. Se pide ahí mismo, así que no cuesta despertar
-    // de nuevo. En Windows tiene un tope.
+    // Con cada canción el motor deja sin usar la mitad de lo que ocupa. Linux se lo pide ahí mismo, así que no cuesta despertar
+    // de nuevo. En Windows hay que esperar a que termine de cargarla: una vez más por canción.
+    let de_mas = if cfg!(windows) { 18 } else { 0 };
+    assert!(b.despertares <= 10 + de_mas, "despertó {} veces en una hora", b.despertares);
     let pedidos = b.otros.iter().filter(|e| **e == Efecto::Adelgazar { motor: true }).count();
-    assert_eq!(pedidos, if cfg!(windows) { 0 } else { 18 });
+    assert_eq!(pedidos, 18);
+    // Da lo mismo si la música se detiene un momento entre una y otra.
+    b.otros.clear();
+    b.marcha(Marcha::Cargando);
+    b.suena(&uri(20), LISTA, 0);
+    assert_eq!(b.cuando_devuelve(), [if cfg!(windows) { 20_000 } else { 0 }]);
 }
 
 #[test]
@@ -1456,37 +1475,62 @@ fn navegar_no_molesta_al_motor() {
 }
 
 #[test]
-fn la_memoria_del_motor_se_pide_una_vez_por_cada_cosa_que_la_deja_sin_usar() {
+fn la_memoria_del_motor_se_pide_con_cada_cosa_que_la_deja_sin_usar() {
     let mut b = Banco::listo();
-    // A cuántos milisegundos se pide, mirando por un minuto.
-    let cuando = |b: &mut Banco| {
-        let mut veces = vec![];
-        for ms in (0..60_000_u64).step_by(100) {
-            if b.otros.contains(&Efecto::Adelgazar { motor: true }) {
-                veces.push(ms);
-            }
-            b.otros.clear();
-            b.avanzar(100);
-        }
-        veces
-    };
     // Windows la devuelve en ese momento. Linux primero mira por varios segundos qué se usa, así que parte antes.
-    let (abrir, cerrar, empezar) = if cfg!(windows) { (8_000, 4_000, 20_000) } else { (3_000, 0, 0) };
+    let (abrir, cerrar) = if cfg!(windows) { (8_000, 4_000) } else { (3_000, 0) };
+    // En Windows, primero lo que usó para partir y después lo que siguió cargando. Linux hace las dos cosas con un pedido.
+    let empezar: &[u64] = if cfg!(windows) { &[5_000, 20_000] } else { &[0] };
     let desde_que_abrio = b.ms - 1000;
-    assert_eq!(cuando(&mut b), [abrir - desde_que_abrio]);
+    assert_eq!(b.cuando_devuelve(), [abrir - desde_que_abrio]);
     b.suena(&uri(7), LISTA, 0);
-    assert_eq!(cuando(&mut b), [empezar]);
+    assert_eq!(b.cuando_devuelve(), empezar);
     // La siguiente puede partir sin que la música se detenga.
     b.suena(&uri(8), LISTA, 0);
-    assert_eq!(cuando(&mut b), [empezar]);
+    assert_eq!(b.cuando_devuelve(), empezar);
     // Si se pasan varias seguidas, se cuenta desde la última.
     b.suena(&uri(9), LISTA, 0);
     b.avanzar(2_000);
     b.otros.clear();
     b.suena(&uri(10), LISTA, 0);
-    assert_eq!(cuando(&mut b), [empezar]);
+    assert_eq!(b.cuando_devuelve(), empezar);
     b.hacer(|a, r| a.cerrar_ventana(r));
-    assert_eq!(cuando(&mut b), [cerrar]);
+    assert_eq!(b.cuando_devuelve(), [cerrar]);
+}
+
+#[test]
+fn el_motor_devuelve_lo_que_uso_para_obedecer() {
+    let mut b = Banco::listo();
+    b.suena(&uri(7), LISTA, 0);
+    b.avanzar(60_000);
+    b.otros.clear();
+    b.motor.clear();
+    // Con cualquier orden vuelve a ocupar de golpe lo que había devuelto. En Linux se nota al medirlo, y ahí se decide.
+    let despues: &[u64] = if cfg!(windows) { &[5_000] } else { &[] };
+    for orden in [Comando::Volumen(20), Comando::Ir(90_000), Comando::Aleatorio(true), Comando::Detener] {
+        b.hacer(|a, r| a.comando(orden, r));
+        assert_eq!(b.ordenes().len(), 1);
+        assert_eq!(b.cuando_devuelve(), despues, "{orden:?}");
+    }
+    // Preguntarle cómo va no es darle trabajo.
+    b.hacer(|a, r| a.despertar(r));
+    assert_eq!(b.ordenes(), [Orden::VerEstado]);
+    assert!(b.cuando_devuelve().is_empty());
+}
+
+#[test]
+fn mientras_se_siga_tocando_no_se_le_pide_la_memoria_al_motor() {
+    let mut b = Banco::listo();
+    b.suena(&uri(7), LISTA, 0);
+    b.avanzar(60_000);
+    b.otros.clear();
+    // Subir el volumen de a poco. Pedírsela entremedio lo haría traer todo de vuelta con cada paso.
+    for paso in 1..=16 {
+        b.hacer(|a, r| a.comando(Comando::Volumen(sonido::volumen_de_paso(paso)), r));
+        b.avanzar(1_000);
+        assert!(!b.otros.contains(&Efecto::Adelgazar { motor: true }), "en el paso {paso}");
+    }
+    assert_eq!(b.cuando_devuelve(), if cfg!(windows) { vec![4_000] } else { vec![] });
 }
 
 #[test]
@@ -1710,7 +1754,7 @@ fn el_volumen_espera_a_que_la_cuenta_pase_aqui() {
     let mut b = Banco::listo();
     b.celular(&uri(7), LISTA, 0);
     let antes = b.app.rep.volumen;
-    b.hacer(|a, _| a.mover_volumen(-2));
+    b.hacer(|a, r| a.mover_volumen(-2, r));
     let nuevo = b.app.rep.volumen;
     assert!(nuevo < antes && b.ordenes().is_empty());
     b.suena(&uri(7), LISTA, 0);

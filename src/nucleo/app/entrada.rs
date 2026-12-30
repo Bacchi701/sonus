@@ -100,7 +100,7 @@ impl App {
                 self.arrastre = Some(Arrastre::Avance(ms));
                 self.ensuciar(Sucio::BANDA);
             }
-            Some(Arrastre::Volumen) => self.volumen_en(x, &d),
+            Some(Arrastre::Volumen) => self.volumen_en(x, &d, reloj),
             Some(Arrastre::BarraPanel(agarre)) => {
                 if let Some(b) = self.barra_panel(&d) {
                     self.desplazar_panel(b.posicion_para(y - agarre), reloj);
@@ -160,7 +160,7 @@ impl App {
             }
             Accion::Volumen => {
                 self.arrastre = Some(Arrastre::Volumen);
-                self.volumen_en(x, &d);
+                self.volumen_en(x, &d, reloj);
             }
             Accion::BarraPanel => {
                 if let Some(b) = self.barra_panel(&d) {
@@ -238,7 +238,7 @@ impl App {
             let resto = self.rueda_volumen + pasos;
             self.rueda_volumen = resto.fract();
             if resto.trunc() != 0.0 {
-                self.mover_volumen(resto.trunc() as i32);
+                self.mover_volumen(resto.trunc() as i32, reloj);
             }
             return;
         }
@@ -251,10 +251,10 @@ impl App {
         }
     }
 
-    fn volumen_en(&mut self, x: i32, d: &Distribucion) {
+    fn volumen_en(&mut self, x: i32, d: &Distribucion, reloj: Reloj) {
         let r = d.volumen;
         let paso = ((x - r.x) * sonido::PASOS_VOLUMEN + r.an / 2) / r.an.max(1);
-        self.fijar_volumen(sonido::volumen_de_paso(paso));
+        self.fijar_volumen(sonido::volumen_de_paso(paso), reloj);
     }
 
     pub fn accionar(&mut self, accion: Accion, reloj: Reloj) {
@@ -262,8 +262,8 @@ impl App {
             Accion::Alternar => self.alternar(reloj),
             Accion::Siguiente => self.saltar(Orden::Siguiente, reloj),
             Accion::Anterior => self.saltar(Orden::Anterior, reloj),
-            Accion::Aleatorio => self.fijar_aleatorio(!self.rep.opciones.aleatorio),
-            Accion::Repetir => self.fijar_repetir(self.rep.opciones.repetir.siguiente()),
+            Accion::Aleatorio => self.fijar_aleatorio(!self.rep.opciones.aleatorio, reloj),
+            Accion::Repetir => self.fijar_repetir(self.rep.opciones.repetir.siguiente(), reloj),
             Accion::GuardarActual => self.guardar_actual(reloj),
             Accion::VerCola => {
                 if self.panel.destino == Destino::Cola {
@@ -277,7 +277,7 @@ impl App {
                     self.efecto(Efecto::Navegar(uri.enlace()));
                 }
             }
-            Accion::Silencio => self.silenciar(),
+            Accion::Silencio => self.silenciar(reloj),
             Accion::VerAlbum => self.abrir_referencia(Uri::leer(&self.a_la_vista().origen.uri), reloj),
             Accion::VerArtista => {
                 let artista = self.a_la_vista().autores.first().and_then(|a| Uri::leer(&a.uri));
@@ -374,8 +374,8 @@ impl App {
             Tecla::Espacio => return self.alternar(reloj),
             Tecla::Siguiente => return self.saltar(Orden::Siguiente, reloj),
             Tecla::Anterior => return self.saltar(Orden::Anterior, reloj),
-            Tecla::SubirVolumen => return self.mover_volumen(1),
-            Tecla::BajarVolumen => return self.mover_volumen(-1),
+            Tecla::SubirVolumen => return self.mover_volumen(1, reloj),
+            Tecla::BajarVolumen => return self.mover_volumen(-1, reloj),
             Tecla::Recargar => {
                 self.poner_al_dia(self.biblioteca.seccion, true, reloj);
                 if !self.en_asistente() {
@@ -684,13 +684,13 @@ impl App {
                     self.alternar(reloj);
                 }
             }
-            Comando::Detener => self.detener(),
+            Comando::Detener => self.detener(reloj),
             Comando::Siguiente => self.saltar(Orden::Siguiente, reloj),
             Comando::Anterior => self.saltar(Orden::Anterior, reloj),
             Comando::Ir(ms) => self.ir_a(ms, reloj),
-            Comando::Volumen(v) => self.fijar_volumen(v),
-            Comando::Aleatorio(si) => self.fijar_aleatorio(si),
-            Comando::Repetir(que) => self.fijar_repetir(que),
+            Comando::Volumen(v) => self.fijar_volumen(v, reloj),
+            Comando::Aleatorio(si) => self.fijar_aleatorio(si, reloj),
+            Comando::Repetir(que) => self.fijar_repetir(que, reloj),
             Comando::InicioConWindows => {
                 self.inicio_con_windows = !self.inicio_con_windows;
                 self.efecto(Efecto::InicioConWindows(self.inicio_con_windows));
@@ -726,7 +726,7 @@ impl App {
                 _ => self.abrir_referencia(Some(o.uri), reloj),
             },
             Comando::Encolar => {
-                self.ordenar(Orden::Encolar(o.uri.to_string()));
+                self.ordenar(Orden::Encolar(o.uri.to_string()), reloj);
                 self.anunciar(format!("«{}» quedó en la cola.", o.titulo), reloj);
             }
             Comando::Guardar(valor) => self.guardar(o.uri, valor, reloj),
