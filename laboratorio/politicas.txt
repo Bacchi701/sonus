@@ -1,8 +1,0 @@
-5 v132
-5 v134
-5 v134
-5 esp1500,mira,esp3000,parte30,poco0,esp3000,todo4,esp2000,mira,esp6000,parte30,poco0,esp5000,parte50,poco0,esp5000,todo4
-5 v134
-8 v134
-5 esp1500,mira,esp3000,parte30,poco0,esp3000,todo4,esp2000,mira,esp6000,parte30,poco0,esp5000,parte50,poco0,esp5000,todo4
-8 v132

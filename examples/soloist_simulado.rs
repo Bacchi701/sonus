@@ -208,11 +208,19 @@ mod ram {
     const USOS: [(usize, Range<usize>, Range<usize>); 3] =
         [(1, 0..44, 0..500), (20, 44..222, 500..1500), (80, 222..240, 1500..2100)];
 
+    /// Donde empieza un pedazo: si no, cada uno quedaría repartido entre dos.
     fn mapear(largo: usize, permisos: i32, archivo: Option<&fs::File>) -> usize {
-        let (forma, fd) = archivo.map_or((libc::MAP_ANONYMOUS, -1), |a| (0, a.as_raw_fd()));
-        let donde = unsafe { libc::mmap(ptr::null_mut(), largo, permisos, libc::MAP_PRIVATE | forma, fd, 0) };
-        assert_ne!(donde, libc::MAP_FAILED);
-        donde as usize
+        const ENTERO: usize = PEDAZO * PAGINA;
+        let (propio, anonimo) = (libc::MAP_PRIVATE, libc::MAP_PRIVATE | libc::MAP_ANONYMOUS);
+        let (forma, fd) = archivo.map_or((anonimo, -1), |a| (propio, a.as_raw_fd()));
+        unsafe {
+            let libre = libc::mmap(ptr::null_mut(), largo + ENTERO, libc::PROT_NONE, anonimo, -1, 0);
+            assert_ne!(libre, libc::MAP_FAILED);
+            let desde = (libre as usize).next_multiple_of(ENTERO);
+            let donde = libc::mmap(desde as *mut _, largo, permisos, forma | libc::MAP_FIXED, fd, 0);
+            assert_eq!(donde as usize, desde);
+            desde
+        }
     }
 
     pub fn como_con_musica() {

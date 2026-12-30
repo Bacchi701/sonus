@@ -1069,15 +1069,18 @@ def con_musica():
         print("MB por segundo:", *cifras, flush=True)
         return cifras
 
+    # Al empezar una canción se mira al motor y se le quita lo que no usa: lo primero a los 7 segundos y medio, y lo último a los
+    # 25 y medio. Si cambia antes, se parte de nuevo.
     doble(*cancion(3))
-    primera = seguir(27)
+    primera = seguir(13)
     clic(*SIGUIENTE, pausa=0)
-    siguiente = seguir(27)
+    siguiente = seguir(34)
     RESULTADOS["motor con música, por segundo"] = [primera, siguiente]
     for cual, cifras in (("primera", primera), ("siguiente", siguiente)):
-        al_partir, despues = max(cifras[:4]), max(cifras[8:])
-        que = f"con la {cual}, el motor sube a {al_partir} MB, y desde los 8 segundos no pasa de {despues}"
-        comprobar(al_partir > 30 and despues <= 20, que)
+        al_partir, despues = max(cifras[:6]), max(cifras[9:])
+        que = f"con la {cual}, el motor sube a {al_partir} MB, y desde los 9 segundos no pasa de {despues}"
+        comprobar(al_partir > 25 and despues <= 28, que)
+    comprobar(max(siguiente[28:]) <= 24, f"y cuando ya cargó, de {max(siguiente[28:])}")
     demoras = re.findall(r"en (\d+) µs", next(Path(ENTORNO["SONUS_DATOS"]).rglob("motor.log")).read_text())
     comprobar(int(demoras[-1]) < 20_000, f"sin que la canción espere al disco ({', '.join(demoras)} µs)")
     cerrar(A.app)
@@ -1120,8 +1123,8 @@ def de_verdad():
     print(Path(f"/proc/{APP.pid}/cgroup").read_text().strip(), flush=True)
     esperar(lambda: len(motores()) >= 2, 30, "el motor otra vez")
     medir("motor real, recién encendido")
-    # A los 8 segundos de abrir la ventana se mira por otros 2 qué está usando, y se devuelve lo demás.
-    time.sleep(10)
+    # A los 3 segundos de abrir la ventana se empieza a mirar qué está usando, y a los 10 y medio se devuelve lo demás.
+    time.sleep(12)
     queda = medir("motor real, después de devolver lo que no usa")["motor"]
     comprobar(queda < 4 and saluda() == "Sonus", f"el motor devuelve la memoria que no usa ({queda} MB) y sigue atendiendo")
     apartada = sum(memoria(p)["apartada"] for p in motores())

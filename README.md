@@ -30,7 +30,8 @@ suena no se pudo medir aquí.
   la ventana abierta y 62 MB en la bandeja.
 - **En Linux** un tope así cortaría la música. En Plasma y GNOME, Sonus le pide al sistema que recupere lo que el motor no
   está usando, y lo repite con cada canción: sin cuenta pasa de 28 a 1 MB. Una parte queda comprimida en la RAM, donde hay
-  zram, como en CachyOS y Fedora. Con música no hay una cifra asegurada.
+  zram, como en CachyOS y Fedora. Con música no hay una cifra asegurada: en un equipo con CachyOS, la 1.3.2 sumó con todo
+  31 MB o menos la mitad del tiempo, y hasta 50 por unos segundos al cambiar de canción.
 
 **Las dos columnas no cuentan lo mismo.** Windows deja fuera las copias de lo que está en el disco, y Linux las incluye. El
 programa del motor es sobre todo eso: recién abierto y sin cuenta, Windows muestra 6 MB y Linux 25, aunque es el mismo.

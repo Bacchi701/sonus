@@ -212,10 +212,15 @@ De lo que ocupa con la ventana abierta, cerca de 4 MB son el propio programa y 2
 medias con el escritorio. Los datos rondan 2 MB. La letra casi no pesa: se lee del archivo que ya usan los demás programas.
 
 El tope que Windows le pone al motor aquí no sirve, porque Linux detiene al programa que lo pasa mientras le busca memoria, y
-la música se cortaría. En vez de eso se recupera lo que no usa: Sonus mira por dos segundos qué tocan él y el motor, y le pide
-al núcleo que recupere el resto. Lo hace al abrir y cerrar la ventana, a los 3 y a los 20 segundos de empezar cada canción, y
-cuando el motor crece 8 MB por otra razón, a lo más cada dos minutos. Si con dos veces seguidas no baja, eso es lo que
-necesita y no se lo molesta más. Con la ventana cerrada, la app no despierta por esto cuando una canción sigue sola.
+la música se cortaría. En vez de eso se recupera lo que no usa: Sonus mira qué tocan él y el motor, y le pide al núcleo que
+recupere el resto. Lo hace al abrir y cerrar la ventana, al empezar cada canción, y cuando el motor crece 8 MB por otra razón,
+a lo más cada dos minutos. Si con dos veces seguidas no baja, eso es lo que necesita y no se lo molesta más.
+
+Cada vez son dos vueltas. La primera mira 6 segundos y termina a los 7 y medio de empezar la canción: saca lo que el motor usó
+solo para partir. La segunda mira 16, termina a los 25 y medio, y saca lo que quedaba de la canción anterior. Mirar menos sale
+caro: el motor repite parte de lo suyo cada 5 segundos, y lo que se le quita antes de tiempo vuelve enseguida, desde el disco o
+descomprimido, y ocupando el doble. Los datos se piden por partes, con pausas, porque quien elige qué soltar es el núcleo, y
+solo respeta de verdad lo que ha visto usarse dos veces: una por pedido.
 
 Lo que sobra es de dos clases:
 
@@ -227,7 +232,7 @@ Lo que sobra es de dos clases:
 - **Datos.** En un equipo real con CachyOS, el motor guardaba 26 MB mientras sonaba la música y en diez segundos usaba menos
   de 5. Los que no toca quedan comprimidos en la RAM, si el sistema tiene zram, como CachyOS y Fedora. Nunca van a un disco,
   porque lo que hiciera falta para seguir sonando tendría que esperarlo. Ahí Windows y Linux hacen lo mismo: lo comprimido
-  sigue ocupando algo, pero ya no se le cuenta al programa. Cuánto se comprimen los datos de una canción no se ha medido.
+  sigue ocupando algo, pero ya no se le cuenta al programa. En ese equipo, 18 MB del motor ocupaban 9.
 
 | El motor, con Sonus en su propio grupo de procesos | Antes | Después |
 |---|---:|---:|
@@ -236,10 +241,7 @@ Lo que sobra es de dos clases:
 | Uno simulado que usa la memoria como en ese equipo, al empezar la primera canción | 46 | 7 a 11 |
 | El simulado, al cambiar de canción | 33 | 7 a 15 |
 
-Dos cosas más se deciden al encenderlo. Parte con las páginas grandes apagadas, porque CachyOS reparte la memoria de a 2 MB
-aunque se use una parte. Y su biblioteca de C parte con un límite fijo para lo que se guarda de lo que él suelta: sin eso se
-guarda más cada vez que suelta un bloque más grande. En un programa de prueba, después de soltar dos bloques de 8 y 7 MB se
-quedaba con 15,5, y así con 0,1. En el motor con música falta medirlo.
+El motor parte además con las páginas grandes apagadas, porque CachyOS reparte la memoria de a 2 MB aunque se use una parte.
 
 Recuperar solo se puede en un grupo de procesos propio, que es como abren los programas Plasma y GNOME, y con un núcleo 6.9 o
 más nuevo. En Cinnamon, XFCE o MATE todos comparten uno, y la app no toca la memoria de los demás: el motor queda como está.

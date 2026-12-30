@@ -15,6 +15,10 @@ import time
 from pathlib import Path
 
 CADA = 5
+CAMBIOS = (10, 55)
+"""Cuándo se pide cambiar de canción. Después de la última se la deja sonar, que es lo que pasa casi siempre."""
+REPOSO = 27
+"""A los tantos segundos de empezar una canción, Sonus ya terminó de devolver lo que sobra de ella y de la anterior."""
 MONTON = 64 << 20
 """Los montones que la biblioteca de C le da a cada hilo parten en un múltiplo de esto."""
 
@@ -96,11 +100,13 @@ def guardado():
 
 
 def trabajo(procesos):
-    """Segundos de procesador que ha usado cada uno, y las veces que tuvo que ir a buscar algo que no tenía en la RAM."""
+    """De cada uno: segundos de procesador, veces que buscó algo que no tenía en la RAM, y MB que leyó del disco."""
     hecho = {}
     for nombre, proceso in procesos.items():
         partes = leer(f"/proc/{proceso}/stat").rpartition(")")[2].split() or ["0"] * 13
-        hecho[nombre] = (int(partes[11]) + int(partes[12])) / os.sysconf("SC_CLK_TCK"), int(partes[9])
+        leido = re.search(r"^read_bytes: (\d+)", leer(f"/proc/{proceso}/io"), re.M)
+        uso = (int(partes[11]) + int(partes[12])) / os.sysconf("SC_CLK_TCK")
+        hecho[nombre] = (uso, int(partes[9]), int(leido[1]) / (1 << 20) if leido else 0)
     return hecho
 
 
@@ -120,27 +126,43 @@ def en_la_ram(medidas):
 
 
 def mirar(procesos, segundos):
-    """Una medida por segundo. Muestra la más alta de cada tramo, y devuelve todos los totales."""
-    print(f"\nCambia de canción cada medio minuto. Termina solo, en {segundos} segundos.")
+    """Una medida por segundo. Muestra la más alta de cada tramo, y devuelve cada total con los segundos que lleva la canción."""
+    print(f"\nEsto te va a decir cuándo cambiar de canción. Termina solo, en {segundos} segundos.")
     print("  s  total   motor: datos programa  avisos  Sonus  aparte")
-    totales, suena, inicio = [], cancion(), time.time()
+    totales, saltos, suena, desde = [], [], cancion(), None
+    inicio, buscaba = time.time(), trabajo(procesos)["soloist"][1]
     for tramo in range(CADA, segundos + 1, CADA):
         alta, nota = None, ""
-        while time.time() - inicio < tramo:
+        if tramo - CADA in CAMBIOS:
+            print("     >>> Cambia de canción ahora." + (" Después déjala sonar." if tramo - CADA == CAMBIOS[-1] else ""), flush=True)
+        while (lleva := time.time() - inicio) < tramo:
             ahora = {n: medir(procesos[n]) if n in procesos else [0] * 4 for n in ("sonus", "soloist", "avisos")}
-            totales.append(en_la_ram(ahora))
-            if not alta or totales[-1] > en_la_ram(alta):
+            if (ultima := cancion()) != suena:
+                suena, desde, nota = ultima, lleva, "otra canción"
+            totales.append((en_la_ram(ahora), None if desde is None else lleva - desde))
+            busca = trabajo(procesos)["soloist"][1]
+            saltos.append((round(lleva), busca - buscaba))
+            buscaba = busca
+            if not alta or totales[-1][0] > en_la_ram(alta):
                 alta = ahora
-            time.sleep(1)
-        if (ultima := cancion()) != suena:
-            suena, nota = ultima, "otra canción"
+            time.sleep(max(0, inicio + round(lleva) + 1 - time.time()))
         sonus, motor, avisos = alta.values()
         print(
             f"{tramo:3}  {en_la_ram(alta):5.1f}  {motor[0]:7.1f} {motor[1]:8.1f}  {sum(avisos[:3]):6.1f}  {sum(sonus[:3]):6.1f}"
             f"  {sum(m[3] for m in alta.values()):6.1f}  {nota}",
             flush=True,
         )
-    return sorted(totales)
+    return totales, saltos
+
+
+def resumir(totales):
+    """Lo que ocupa al empezar cada canción y lo que ocupa después."""
+    parte = lambda cuales, p: sorted(cuales)[int(p * (len(cuales) - 1))]
+    al_empezar = [mb for mb, lleva in totales if lleva is not None and lleva < REPOSO]
+    despues = [mb for mb, lleva in totales if lleva is None or lleva >= REPOSO]
+    for cuando, cuales in ((f"Los primeros {REPOSO} segundos de cada canción", al_empezar), ("Después", despues)):
+        if cuales:
+            print(f"{cuando}: entre {min(cuales):.0f} y {max(cuales):.0f} MB; la mitad del tiempo, {parte(cuales, 0.5):.0f} o menos.")
 
 
 def main():
@@ -150,12 +172,13 @@ def main():
         sys.exit("Abre Sonus, pon una canción y vuelve a pegar esto.")
     equipo()
     antes = trabajo(procesos)
-    totales = mirar(procesos, segundos)
-    parte = lambda p: totales[int(p * (len(totales) - 1))]
-    print(f"\nEntre {totales[0]:.0f} y {totales[-1]:.0f} MB. La mitad del tiempo, {parte(0.5):.0f} o menos; el 90 %, {parte(0.9):.0f} o menos.")
-    for nombre, (uso, veces) in trabajo(procesos).items():
-        uso, veces = uso - antes[nombre][0], veces - antes[nombre][1]
-        print(f"  {nombre}: {uso / segundos * 100:.1f} % de un procesador, y {veces} veces buscó algo que no estaba en la RAM")
+    totales, saltos = mirar(procesos, segundos)
+    print()
+    resumir(totales)
+    for nombre, hecho in trabajo(procesos).items():
+        uso, veces, leido = (a - b for a, b in zip(hecho, antes[nombre]))
+        print(f"  {nombre}: {uso / segundos * 100:.1f} % de un procesador, {veces} veces buscó algo que no tenía en la RAM, {leido:.0f} MB del disco")
+    print("Segundos en que el motor buscó más de 100:", *(f"{s}({n})" for s, n in saltos if n > 100))
     print("Datos del motor, estén en la RAM o aparte:")
     for tipo, lista in sorted(tipos(procesos["soloist"]).items(), key=lambda z: -sum(z[1])):
         if sum(lista) >= 0.1:
