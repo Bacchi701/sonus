@@ -2,12 +2,17 @@
 
 use super::*;
 use crate::nucleo::ajustes::Ajustes;
-use crate::nucleo::app::{AvisoMotor, BotonAsistente, EstadoMotor, Opcion, Sesion};
+use crate::nucleo::api::{Asunto, Datos};
+use crate::nucleo::app::cuadro::BotonCuadro;
+use crate::nucleo::app::{AvisoMotor, BotonAsistente, Comando, Efecto, EstadoMotor, Opcion, Sesion};
+use crate::nucleo::biblioteca::Seccion;
 use crate::nucleo::consumo::Medicion;
 use crate::nucleo::distribucion::Columna;
 use crate::nucleo::escena::MedidorSimple;
+use crate::nucleo::modelo::{Ficha, Imagenes, Pagina};
 use crate::nucleo::soloist::{Ancla, Calidad, Entidad, Foto, Marcha, Suceso};
 use crate::nucleo::tema;
+use crate::nucleo::uri::Uri;
 
 const RELOJ: Reloj = Reloj { mono: 5000, epoca: 1_798_300_000_000 };
 
@@ -288,7 +293,7 @@ fn cada_control_responde_donde_se_ve() {
     assert_eq!(e.en(700, e.d.banda.y + 4), Some(Accion::Avance));
     assert_eq!(e.en(250, e.d.banda.abajo() - 4), Some(Accion::Avance));
     assert_eq!(e.en(100, 130), Some(Accion::FilaBiblioteca(0)));
-    assert_eq!(e.en(40, 75), Some(Accion::Pestana(crate::nucleo::biblioteca::Seccion::Listas)));
+    assert_eq!(e.en(40, 75), Some(Accion::Pestana(Seccion::Listas)));
 }
 
 #[test]
@@ -409,5 +414,123 @@ fn todo_boton_sin_texto_dice_su_nombre() {
         }
         app.encima = Some(Avance);
         assert_eq!(ver(&app).rotulo, None);
+    }
+}
+
+/// La app con una playlist propia en la biblioteca, y esta opción de su clic derecho ya elegida.
+fn preguntando(m: Medidas, nombre: &str, comando: Comando) -> App {
+    let mut app = preparada(m);
+    sonando(&mut app);
+    app.ajustes.usuario = "violeta".into();
+    app.ajustes.cambia_listas = true;
+    let ficha = Ficha {
+        uri: Uri::leer("spotify:playlist:3cEYpjA9oz9GiPac4AsH4n").unwrap(),
+        nombre: nombre.into(),
+        detalle: "De Violeta, 3 canciones".into(),
+        imagenes: Imagenes::default(),
+        total: 3,
+        dueno: "violeta".into(),
+        compartida: false,
+    };
+    let estante = |e: Efecto| match e {
+        Efecto::Api(a @ Asunto::Estante { seccion: Seccion::Listas, .. }, _) => Some(a),
+        _ => None,
+    };
+    let asunto = app.efectos().into_iter().find_map(estante).unwrap();
+    app.respuesta(asunto, Ok(Datos::Fichas(Pagina::de(vec![ficha], 1))), RELOJ);
+    app.menu(Some(Accion::FilaBiblioteca(1)));
+    app.comando(comando, RELOJ);
+    app
+}
+
+#[test]
+fn lo_que_se_pregunta_cabe_y_tapa_lo_de_atras() {
+    let largo = "Una playlist con un nombre larguísimo ".repeat(3);
+    for m in tamanos() {
+        for (nombre, comando) in [
+            ("Asado", Comando::Renombrar),
+            (&*largo, Comando::Renombrar),
+            ("Asado", Comando::Eliminar),
+            (&*largo, Comando::Eliminar),
+        ] {
+            let app = preguntando(m, nombre, comando);
+            let e = ver(&app);
+            revisar(&e);
+            let nombra = comando == Comando::Renombrar;
+            assert_eq!(e.campo.map(|c| c.cual), nombra.then_some(Cual::Nombre), "hay un solo campo");
+            // Solo responden los dos botones, y se ven enteros.
+            let mut hallados = std::collections::HashSet::new();
+            for y in (0..m.al).step_by(5) {
+                for x in (0..m.an).step_by(5) {
+                    let Some(Accion::Cuadro(b)) = e.en(x, y) else { panic!("({x}, {y}) en {m:?}") };
+                    hallados.insert(format!("{b:?}"));
+                }
+            }
+            assert_eq!(hallados.len(), 3, "falta un botón en {m:?}: {hallados:?}");
+            let boton = |b| e.zonas.iter().find(|z| z.accion == Accion::Cuadro(b)).unwrap().r;
+            let (cancelar, aceptar) = (boton(BotonCuadro::Cancelar), boton(BotonCuadro::Aceptar));
+            assert!(!cancelar.toca(&aceptar) && cancelar.al == m.p(36) && aceptar.al == m.p(36));
+            assert!(aceptar.abajo() < e.d.banda.y, "queda sobre la barra en {m:?}");
+            if let Some(c) = e.campo {
+                assert!(c.r.abajo() < cancelar.y && c.r.an > m.p(280), "{c:?} en {m:?}");
+            }
+            // Lo que dice cabe en su caja, sin puntos suspensivos.
+            let velo = e.trazadas.iter().position(|t| matches!(t, Trazada::Velo(..))).unwrap();
+            for t in &e.trazadas[velo..] {
+                if let Trazada::Texto { r, texto, fuente, .. } = t {
+                    let an = MedidorSimple(m.escala).ancho(texto, *fuente);
+                    assert!(an <= r.an, "«{texto}» cortado en {m:?}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn con_un_cuadro_abierto_el_buscador_sigue_diciendo_lo_mismo() {
+    let m = Medidas { an: 980, al: 700, escala: 1.0 };
+    let mut app = preguntando(m, "Asado", Comando::Renombrar);
+    assert!(escrito(&ver(&app)).contains("Buscar en Spotify"));
+    app.accionar(Accion::Cuadro(BotonCuadro::Cancelar), RELOJ);
+    app.escribio(Cual::Buscador, "violeta parra", RELOJ);
+    assert!(!escrito(&ver(&app)).contains("violeta parra"), "lo muestra el campo");
+    app.menu(Some(Accion::FilaBiblioteca(1)));
+    app.comando(Comando::Eliminar, RELOJ);
+    assert!(escrito(&ver(&app)).contains("violeta parra"));
+}
+
+#[test]
+fn sin_nombre_el_boton_se_ve_apagado() {
+    let m = Medidas { an: 980, al: 700, escala: 1.0 };
+    let mut app = preguntando(m, "Asado", Comando::Renombrar);
+    let color = |app: &App| {
+        let e = ver(app);
+        let guardar = |t: &Trazada| match t {
+            Trazada::Texto { texto, color, .. } if &**texto == "Guardar" => Some(*color),
+            _ => None,
+        };
+        e.trazadas.iter().find_map(guardar).unwrap()
+    };
+    assert_eq!(color(&app), tema::CLARO.tinta);
+    app.por_dibujar();
+    app.escribio(Cual::Nombre, "Asado ", RELOJ);
+    assert_eq!(app.por_dibujar().0, 0, "cada letra no redibuja la ventana");
+    app.escribio(Cual::Nombre, " ", RELOJ);
+    assert!(app.por_dibujar().0 != 0 && color(&app) != tema::CLARO.tinta);
+}
+
+#[test]
+fn el_nombre_de_lo_abierto_tiene_menu_y_sus_botones_siguen_ahi() {
+    for m in tamanos() {
+        let mut app = preguntando(m, "Asado", Comando::Renombrar);
+        app.accionar(Accion::Cuadro(BotonCuadro::Cancelar), RELOJ);
+        app.accionar(Accion::FilaBiblioteca(1), RELOJ);
+        let e = ver(&app);
+        let r = e.zonas.iter().find(|z| z.accion == Accion::Cabecera).unwrap().r;
+        assert_eq!(e.en(r.x + r.an / 2, r.y + 2), Some(Accion::Cabecera));
+        for a in [Accion::ReproducirTodo, Accion::TodoAleatorio, Accion::PanelEnSpotify] {
+            let boton = e.zonas.iter().find(|z| z.accion == a).unwrap().r;
+            assert_eq!(e.en(boton.x + boton.an / 2, boton.y + boton.al / 2), Some(a));
+        }
     }
 }

@@ -12,7 +12,7 @@ use crate::nucleo::uri::Clase;
 
 /// Pantallas anteriores que se conservan para volver al instante.
 const HISTORIAL_MAXIMO: usize = 6;
-const PROPIAS_MAXIMO: usize = 5;
+pub(super) const PROPIAS_MAXIMO: usize = 5;
 const TIPOS: &str = "track,artist,album,playlist";
 
 pub(super) fn encabezado_de(f: &Ficha) -> Encabezado {
@@ -56,6 +56,10 @@ impl App {
     }
 
     pub(super) fn mostrar(&mut self, mut panel: Panel, reloj: Reloj) {
+        if panel.destino == Destino::Asistente {
+            // Ocupa la ventana entera y tiene sus propios campos.
+            self.cerrar_cuadro();
+        }
         self.vuelta += 1;
         panel.vuelta = self.vuelta;
         if let Destino::Ficha(uri) = panel.destino
@@ -145,9 +149,17 @@ impl App {
         if self.sesion != Sesion::Lista {
             return;
         }
+        self.preguntar_usuario();
         if let Some(peticion) = self.biblioteca.actualizar(seccion, reloj.mono, forzar) {
             self.pedir(Asunto::Estante { seccion, desde: 0, cuenta: self.cuenta }, peticion);
             self.ensuciar(Sucio::BIBLIOTECA);
+        }
+    }
+
+    /// Sin esto no se sabe cuáles playlists son suyas.
+    pub(super) fn preguntar_usuario(&mut self) {
+        if self.ajustes.usuario.is_empty() && !std::mem::replace(&mut self.usuario_en_camino, true) {
+            self.pedir(Asunto::Usuario { cuenta: self.cuenta }, rutas::usuario());
         }
     }
 
@@ -199,10 +211,12 @@ impl App {
         for (asunto, peticion) in pedidos {
             self.pedir(asunto, peticion);
         }
+        self.preguntar_guardadas(desde, hasta);
     }
 
     /// Vuelve a pedir lo que se está mirando.
     pub(super) fn recargar_panel(&mut self, reloj: Reloj) {
+        self.gustan.clear();
         if self.panel.destino == Destino::Busqueda {
             self.panel.falla = None;
             self.buscar_en_spotify();
@@ -224,7 +238,8 @@ impl App {
 
     pub fn respuesta(&mut self, asunto: Asunto, respuesta: Respuesta, reloj: Reloj) {
         // Venía en camino cuando se borró todo: guardarla devolvería al disco lo que ya no debe estar.
-        if matches!(asunto, Asunto::Estante { cuenta, .. } if cuenta != self.cuenta) {
+        if matches!(asunto, Asunto::Estante { cuenta, .. } | Asunto::Usuario { cuenta } if cuenta != self.cuenta)
+        {
             return;
         }
         if let Err(falla) = &respuesta {
@@ -237,12 +252,27 @@ impl App {
                 return self.llego_estante(seccion, desde, respuesta, reloj);
             }
             Asunto::Guardar(uri, valor) => {
-                if let Err(falla) = respuesta {
+                if respuesta.is_ok() {
+                    self.vencer_pistas(Destino::MeGusta);
+                } else if let Err(falla) = respuesta {
+                    if self.gustan.get(&uri) == Some(&Some(valor)) {
+                        self.gustan.insert(uri, Some(!valor));
+                    }
                     // No se pudo: el botón vuelve a mostrar la verdad.
                     if self.guardada == Some((uri, valor)) {
                         self.guardada = Some((uri, !valor));
                     }
                     self.anunciar(falla.mensaje(), reloj);
+                }
+                return;
+            }
+            Asunto::Guardadas(uris) => return self.llegaron_guardadas(&uris, respuesta),
+            Asunto::Cambio(cambio) => return self.respuesta_de_cambio(*cambio, respuesta, reloj),
+            Asunto::Usuario { .. } => {
+                self.usuario_en_camino = false;
+                if let Ok(Datos::Usuario(id)) = respuesta {
+                    self.ajustes.usuario = id;
+                    self.efecto(Efecto::GuardarAjustes);
                 }
                 return;
             }
@@ -272,6 +302,15 @@ impl App {
                 Paso::Guardar => {
                     let copia = self.biblioteca.estante(seccion).a_json();
                     self.efecto(Efecto::GuardarEstante(seccion, copia));
+                    // Puede traer otra cantidad de canciones para la playlist que está abierta.
+                    if let Destino::Ficha(uri) = self.panel.destino
+                        && let Some(f) = self.ficha_conocida(&uri)
+                    {
+                        self.panel.encabezado = encabezado_de(&f);
+                        self.ensuciar(Sucio::PANEL);
+                    }
+                    // Si mientras llegaba se cambió otra playlist, esto ya quedó viejo.
+                    self.poner_al_dia(seccion, false, reloj);
                 }
                 Paso::Nada => {}
             },
@@ -370,6 +409,7 @@ impl App {
         match cual {
             Cual::IdCliente => self.texto_id = texto.into(),
             Cual::Clave => self.texto_clave = texto.into(),
+            Cual::Nombre => self.escribio_nombre(texto),
             Cual::Buscador => self.escribio_busqueda(texto.trim(), reloj),
         }
     }

@@ -12,6 +12,13 @@ const ANCHO_FILA: u32 = 60;
 /// Imagen del encabezado y de lo que suena.
 const ANCHO_GRANDE: u32 = 300;
 
+/// Uno de los artistas de una canción.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Autor {
+    pub id: Id,
+    pub nombre: Box<str>,
+}
+
 /// Una canción o un episodio dentro de una lista.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Pista {
@@ -20,7 +27,10 @@ pub struct Pista {
     pub artistas: Box<str>,
     pub album: Box<str>,
     pub album_id: Option<Id>,
+    /// El primero.
     pub artista_id: Option<Id>,
+    /// Todos, solo si son varios. En `artistas` no se pueden separar: hay nombres que llevan coma.
+    pub autores: Box<[Autor]>,
     pub duracion_ms: u32,
     pub explicita: bool,
     /// Falso si Spotify avisa que no se puede reproducir, o si es un archivo local.
@@ -43,6 +53,22 @@ pub struct Ficha {
     pub detalle: Box<str>,
     pub imagenes: Imagenes,
     pub total: u32,
+    /// Identificador de quien creó la playlist. Vacío en lo demás.
+    pub dueno: Box<str>,
+    /// La playlist la pueden cambiar varias personas.
+    pub compartida: bool,
+}
+
+impl Ficha {
+    /// Es una playlist que creó esta persona. Solo ella puede cambiarle el nombre.
+    pub fn es_de(&self, usuario: &str) -> bool {
+        self.uri.clase == Clase::Lista && !usuario.is_empty() && *self.dueno == *usuario
+    }
+
+    /// Es una playlist y esta persona puede cambiar sus canciones.
+    pub fn se_puede_cambiar(&self, usuario: &str) -> bool {
+        self.uri.clase == Clase::Lista && self.compartida || self.es_de(usuario)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -111,32 +137,31 @@ fn imagenes(l: &mut Lector) -> Resultado<Imagenes> {
     Ok(Imagenes { fila: elegir(ANCHO_FILA), grande: elegir(ANCHO_GRANDE) })
 }
 
-/// Nombres separados por coma, y el identificador del primero.
-fn artistas(l: &mut Lector) -> Resultado<(String, Option<Id>)> {
+/// Nombres separados por coma, y cada uno con su identificador.
+fn artistas(l: &mut Lector) -> Resultado<(String, Vec<Autor>)> {
     let mut nombres = String::new();
-    let mut primero = None;
+    let mut autores = Vec::new();
     l.lista(|l| {
+        let mut nombre: Box<str> = Box::default();
+        let mut id = None;
         l.objeto(|l, clave| {
             match clave {
-                "name" => {
-                    let nombre = l.texto()?;
-                    if !nombre.is_empty() {
-                        if !nombres.is_empty() {
-                            nombres.push_str(", ");
-                        }
-                        nombres.push_str(&nombre);
-                    }
-                }
-                "id" => {
-                    let id = Id::leer(&l.texto()?);
-                    primero = primero.or(id);
-                }
+                "name" => nombre = caja(l)?,
+                "id" => id = Id::leer(&l.texto()?),
                 _ => l.saltar()?,
             }
             Ok(())
-        })
+        })?;
+        if !nombre.is_empty() {
+            if !nombres.is_empty() {
+                nombres.push_str(", ");
+            }
+            nombres.push_str(&nombre);
+        }
+        autores.extend(id.map(|id| Autor { id, nombre }));
+        Ok(())
     })?;
-    Ok((nombres, primero))
+    Ok((nombres, autores))
 }
 
 /// Lee una canción o un episodio. `None` si viene nulo, como pasa con lo que Spotify retiró.
@@ -152,6 +177,7 @@ fn pista(l: &mut Lector) -> Resultado<Option<Pista>> {
         album: Box::default(),
         album_id: None,
         artista_id: None,
+        autores: Box::default(),
         duracion_ms: 0,
         explicita: false,
         disponible: true,
@@ -168,9 +194,12 @@ fn pista(l: &mut Lector) -> Resultado<Option<Pista>> {
             "is_local" => p.disponible &= !l.logico()?,
             "restrictions" => p.disponible &= l.tipo()? != Tipo::Objeto || !restringida(l)?,
             "artists" => {
-                let (nombres, id) = artistas(l)?;
+                let (nombres, autores) = artistas(l)?;
                 p.artistas = nombres.into();
-                p.artista_id = id;
+                p.artista_id = autores.first().map(|a| a.id);
+                if autores.len() > 1 {
+                    p.autores = autores.into();
+                }
             }
             "album" => l.objeto(|l, clave| {
                 match clave {
@@ -228,6 +257,8 @@ fn ficha(l: &mut Lector) -> Resultado<Option<Ficha>> {
     let mut autores = String::new();
     let mut anio = String::new();
     let mut dueno = String::new();
+    let mut dueno_id: Box<str> = Box::default();
+    let mut compartida = false;
     let mut total = None;
     l.objeto(|l, clave| {
         match clave {
@@ -247,13 +278,14 @@ fn ficha(l: &mut Lector) -> Resultado<Option<Ficha>> {
                 }
             })?,
             "owner" => l.objeto(|l, clave| {
-                if clave == "display_name" {
-                    dueno = l.texto()?.into_owned();
-                    Ok(())
-                } else {
-                    l.saltar()
+                match clave {
+                    "display_name" => dueno = l.texto()?.into_owned(),
+                    "id" => dueno_id = caja(l)?,
+                    _ => l.saltar()?,
                 }
+                Ok(())
             })?,
+            "collaborative" => compartida = l.logico()?,
             _ => l.saltar()?,
         }
         Ok(())
@@ -276,7 +308,15 @@ fn ficha(l: &mut Lector) -> Resultado<Option<Ficha>> {
         },
         _ => "Artista".into(),
     };
-    Ok(Some(Ficha { uri, nombre, detalle: detalle.into(), imagenes: fotos, total: total.unwrap_or(0) }))
+    Ok(Some(Ficha {
+        uri,
+        nombre,
+        detalle: detalle.into(),
+        imagenes: fotos,
+        total: total.unwrap_or(0),
+        dueno: dueno_id,
+        compartida,
+    }))
 }
 
 /// Lee una página. `cada` recibe un elemento de `items` y devuelve `None` para descartarlo.
@@ -346,6 +386,7 @@ fn hueco() -> Pista {
         album: Box::default(),
         album_id: None,
         artista_id: None,
+        autores: Box::default(),
         duracion_ms: 0,
         explicita: false,
         disponible: false,
@@ -361,6 +402,22 @@ pub fn fichas(datos: &[u8]) -> Resultado<Pagina<Ficha>> {
 /// `/albums/{id}`, `/artists/{id}`, `/playlists/{id}`: solo lo que va en el encabezado.
 pub fn una_ficha(datos: &[u8]) -> Resultado<Ficha> {
     completo(datos, ficha)?.ok_or(ErrorJson::FinInesperado)
+}
+
+/// `/me`: el identificador de la cuenta, el mismo que traen las playlists en su dueño.
+pub fn usuario(datos: &[u8]) -> Resultado<String> {
+    completo(datos, |l| {
+        let mut id = String::new();
+        l.objeto(|l, clave| {
+            if clave == "id" {
+                id = l.texto()?.into_owned();
+                Ok(())
+            } else {
+                l.saltar()
+            }
+        })?;
+        Ok(id)
+    })
 }
 
 /// `/me/albums`: cada álbum viene envuelto con la fecha en que se guardó.
@@ -588,6 +645,8 @@ mod pruebas {
             assert_eq!(&*c.artistas, "Violeta Parra, Otra");
             assert_eq!(&*c.album, "Las Últimas Composiciones");
             assert_eq!(c.artista_id.unwrap().como_texto(), "0TnOYISbd1XYRBk9myaseg");
+            assert_eq!(c.autores.iter().map(|a| &*a.nombre).collect::<Vec<_>>(), ["Violeta Parra", "Otra"]);
+            assert_eq!(c.autores[1].id.como_texto(), "4tZwfgrHOc3mvqYlEYSvVi");
             assert_eq!(c.duracion_ms, 272_000);
             assert!(c.disponible);
             assert_eq!(
@@ -605,6 +664,36 @@ mod pruebas {
         ] {
             assert!(pistas_envueltas(texto.as_bytes()).unwrap().elementos[0].disponible);
         }
+    }
+
+    #[test]
+    fn con_un_solo_artista_no_se_repite() {
+        let una = r#"{"items":[{"track":{"name":"A","uri":"spotify:track:2JRo0gjbX4GrCqBYdRohoo",
+            "artists":[{"id":"0TnOYISbd1XYRBk9myaseg","name":"Emerson, Lake & Palmer"}]}}],"total":1}"#;
+        let p = &pistas_envueltas(una.as_bytes()).unwrap().elementos[0];
+        assert_eq!((&*p.artistas, p.autores.len()), ("Emerson, Lake & Palmer", 0));
+        assert!(p.artista_id.is_some());
+    }
+
+    #[test]
+    fn se_sabe_que_playlists_se_pueden_cambiar() {
+        let de = |dueno: &str, compartida: bool| {
+            let texto = format!(
+                r#"{{"name":"A","uri":"spotify:playlist:37i9dQZF1DXcBWIGoYBM5M","collaborative":{compartida},
+                "owner":{{"id":"{dueno}","display_name":"Alguien"}},"items":{{"total":3}}}}"#
+            );
+            una_ficha(texto.as_bytes()).unwrap()
+        };
+        assert!(de("violeta", false).se_puede_cambiar("violeta"));
+        assert!(!de("otra", false).se_puede_cambiar("violeta"));
+        assert!(de("otra", true).se_puede_cambiar("violeta"));
+        assert!(de("violeta", false).es_de("violeta") && !de("otra", true).es_de("violeta"));
+        // Mientras no se sabe quién es, no se ofrece lo que quizás no puede.
+        assert!(!de("violeta", false).se_puede_cambiar("") && !de("", false).se_puede_cambiar(""));
+        assert!(!de("", false).es_de(""));
+        let album = r#"{"name":"A","uri":"spotify:album:4aawyAB9vmqN3uQ7FjRGTy"}"#;
+        assert!(!una_ficha(album.as_bytes()).unwrap().se_puede_cambiar(""));
+        assert_eq!(usuario(br#"{"display_name":"V","id":"violeta","images":[]}"#).unwrap(), "violeta");
     }
 
     #[test]

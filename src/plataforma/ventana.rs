@@ -319,6 +319,11 @@ pub fn soltar_campo() {
     }
 }
 
+/// El campo de un cuadro no se suelta: con él abierto no hay otra cosa donde escribir.
+fn preguntando() -> bool {
+    ventana(|_, app| app.cuadro.is_some()).unwrap_or(false)
+}
+
 fn texto_del_campo(campo: HWND) -> String {
     let mut buf = [0_u16; TEXTO_MAXIMO + 1];
     let n = unsafe { GetWindowTextW(campo, buf.as_mut_ptr(), buf.len() as i32) };
@@ -368,6 +373,8 @@ unsafe extern "system" fn procesar_campo(h: HWND, m: u32, w: WPARAM, l: LPARAM) 
                     SendMessageW(h, EM_SETSEL, 0, -1);
                     return 0;
                 }
+                // La misma pulsación que abrió un cuadro no debe aceptarlo.
+                VK_RETURN if l & 1 << 30 != 0 => return 0,
                 VK_RETURN => {
                     ventana(|v, app| {
                         if let Some(c) = v.campo_puesto {
@@ -377,11 +384,11 @@ unsafe extern "system" fn procesar_campo(h: HWND, m: u32, w: WPARAM, l: LPARAM) 
                     atender();
                     return 0;
                 }
-                VK_ESCAPE if texto_del_campo(h).is_empty() => {
+                VK_ESCAPE if texto_del_campo(h).is_empty() && !preguntando() => {
                     SetFocus(GetParent(h));
                     return 0;
                 }
-                VK_UP | VK_DOWN | VK_PRIOR | VK_NEXT | VK_TAB => {
+                VK_UP | VK_DOWN | VK_PRIOR | VK_NEXT | VK_TAB if !preguntando() => {
                     SetFocus(GetParent(h));
                     con(|a| a.app.foco = Foco::Panel);
                     return if tecla == VK_TAB { 0 } else { SendMessageW(GetParent(h), m, w, l) };
@@ -554,7 +561,9 @@ unsafe extern "system" fn procesar(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRE
         }
         WM_LBUTTONDOWN => {
             let (x, y) = punto(l);
-            SetFocus(h);
+            if !preguntando() {
+                SetFocus(h);
+            }
             SetCapture(h);
             con_raton(x, y, |app, que| app.pulsar(que, x, y, reloj()));
         }

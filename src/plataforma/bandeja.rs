@@ -108,24 +108,10 @@ fn colorear_menus(oscuro: bool) {
 pub fn menu(ventana: HWND, opciones: &[Opcion], p: POINT, oscuro: bool) -> Option<Comando> {
     colorear_menus(oscuro);
     unsafe {
-        let menu = CreatePopupMenu();
+        let mut comandos = Vec::new();
+        let menu = armar(opciones, &mut comandos);
         if menu.is_null() {
             return None;
-        }
-        for (i, o) in opciones.iter().enumerate() {
-            match o {
-                Opcion::Separador => {
-                    AppendMenuW(menu, MF_SEPARATOR, 0, null());
-                }
-                Opcion::Comando { texto, activa, marcada, .. } => {
-                    // Un «&» en el nombre de una canción no es un atajo.
-                    let texto = ancho(&texto.replace('&', "&&"));
-                    let estilo = MF_STRING
-                        | if *activa { MF_ENABLED } else { MF_GRAYED }
-                        | if *marcada { MF_CHECKED } else { MF_UNCHECKED };
-                    AppendMenuW(menu, estilo, i + 1, texto.as_ptr());
-                }
-            }
         }
         // La primera es la que hace el clic normal.
         SetMenuDefaultItem(menu, 0, 1);
@@ -134,11 +120,45 @@ pub fn menu(ventana: HWND, opciones: &[Opcion], p: POINT, oscuro: bool) -> Optio
         let estilo = TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON;
         let elegida = TrackPopupMenuEx(menu, estilo, p.x, p.y, ventana, null()) as usize;
         PostMessageW(ventana, WM_NULL, 0, 0);
+        // Se lleva también los submenús.
         DestroyMenu(menu);
-        match opciones.get(elegida.checked_sub(1)?)? {
-            Opcion::Comando { comando, .. } => Some(*comando),
-            Opcion::Separador => None,
+        comandos.get(elegida.checked_sub(1)?).copied()
+    }
+}
+
+/// Crea un menú con sus submenús. El número de cada opción es su lugar en `comandos`, contado desde uno.
+unsafe fn armar(opciones: &[Opcion], comandos: &mut Vec<Comando>) -> HMENU {
+    unsafe {
+        let menu = CreatePopupMenu();
+        if menu.is_null() {
+            return menu;
         }
+        // Un «&» en el nombre de una canción no es un atajo.
+        let rotulo = |texto: &str| ancho(&texto.replace('&', "&&"));
+        let segun = |activa: bool| if activa { MF_ENABLED } else { MF_GRAYED };
+        for o in opciones {
+            match o {
+                Opcion::Separador => {
+                    AppendMenuW(menu, MF_SEPARATOR, 0, null());
+                }
+                Opcion::Comando { comando, texto, activa, marcada } => {
+                    comandos.push(*comando);
+                    let estilo =
+                        MF_STRING | segun(*activa) | if *marcada { MF_CHECKED } else { MF_UNCHECKED };
+                    AppendMenuW(menu, estilo, comandos.len(), rotulo(texto).as_ptr());
+                }
+                Opcion::Submenu { texto, opciones, activa } => {
+                    let otro = armar(opciones, comandos);
+                    if !otro.is_null()
+                        && AppendMenuW(menu, MF_POPUP | segun(*activa), otro as usize, rotulo(texto).as_ptr())
+                            == 0
+                    {
+                        DestroyMenu(otro);
+                    }
+                }
+            }
+        }
+        menu
     }
 }
 

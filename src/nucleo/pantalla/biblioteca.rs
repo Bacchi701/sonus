@@ -31,7 +31,10 @@ impl Obra<'_> {
     }
 
     fn buscador(&mut self, r: Rect) {
-        self.caja_de_texto(r);
+        let app = self.app;
+        // Hay un solo campo de texto. Si hay un cuadro abierto es de él, y aquí queda dibujado lo que decía.
+        let detras = app.cuadro.is_some();
+        self.caja_de_texto(r, app.campo_enfocado && !detras);
         self.icono(Icono::Lupa, Rect::nuevo(r.x + self.p(4), r.y, self.p(32), r.al), 18, self.t.suave);
         let buscando = self.app.panel.destino == Destino::Busqueda;
         let cierre = if buscando { self.p(34) } else { self.p(8) };
@@ -43,12 +46,17 @@ impl Obra<'_> {
             self.nombrar(x, Accion::LimpiarBusqueda, "Borrar la búsqueda (Esc)");
         }
         let alto = self.p(20);
-        self.e.campo = Some(Campo {
-            r: Rect::nuevo(r.x + self.p(38), r.y + (r.al - alto) / 2, r.an - self.p(38) - cierre, alto),
-            cual: Cual::Buscador,
-            sugerencia: "Buscar en Spotify",
-            secreto: false,
-        });
+        let r = Rect::nuevo(r.x + self.p(38), r.y + (r.al - alto) / 2, r.an - self.p(38) - cierre, alto);
+        let sugerencia = "Buscar en Spotify";
+        if detras {
+            let (texto, color) = match app.texto_de(Cual::Buscador) {
+                "" => (sugerencia, self.t.suave),
+                escrito => (escrito, self.t.texto),
+            };
+            self.texto(r, texto, Fuente::Cuerpo, color, Lado::Izquierda);
+        } else {
+            self.e.campo = Some(Campo { r, cual: Cual::Buscador, sugerencia, secreto: false });
+        }
     }
 
     fn pestanas(&mut self) {

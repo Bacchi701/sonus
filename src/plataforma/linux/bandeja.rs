@@ -144,6 +144,10 @@ impl Bandeja {
         }
         Some(match self.opcion(id)? {
             Opcion::Separador => vec![("type", "separator".into())],
+            // El de la bandeja no tiene.
+            Opcion::Submenu { texto, .. } => {
+                vec![("label", Valor::Texto(texto.replace('_', "__"))), ("enabled", Valor::Si(false))]
+            }
             Opcion::Comando { comando, texto, activa, marcada } => {
                 // Una raya baja marcaría la letra que sigue como atajo.
                 let texto = texto.replace('_', "__");

@@ -450,6 +450,18 @@ impl<'a> Lienzo<'a> {
         }
     }
 
+    pub fn oscurecer(&mut self, r: Rect, alfa: u32) {
+        let r = r.cruce(&self.recorte);
+        if r.vacio() {
+            return;
+        }
+        for y in r.y..r.abajo() {
+            for p in self.fila(y, r.x, r.an) {
+                *p = mezclar(*p, 0, alfa);
+            }
+        }
+    }
+
     pub fn redondeado(&mut self, r: Rect, radio: i32, color: Color) {
         let radio = radio.min(r.an / 2).min(r.al / 2).max(0);
         self.rellenar(Rect::nuevo(r.x, r.y + radio, r.an, r.al - 2 * radio), color);

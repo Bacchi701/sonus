@@ -88,7 +88,7 @@ jobs:
       fail-fast: false
       matrix:
         escritorio: [wayland, x11]
-        pasos: ['recorrido', 'inicio,celular,cortes,sin_bandeja,chip,instalacion,borrar']
+        pasos: ['recorrido', 'inicio,celular,cortes,menu,sin_bandeja,chip,instalacion,borrar']
     steps:
       - uses: actions/checkout@v7
         with:
