@@ -669,6 +669,23 @@ def con_lastre():
     cerrar()
 
 
+def al_tocar():
+    """Con cada orden el motor vuelve a ocupar 24 MB, y un momento después Sonus se los pide de vuelta."""
+    abrir(SONUS_LASTRE_POR_ORDEN_MB="24")
+    esperar(lambda: control("motor")["conectado"], 30, "el motor")
+    clic(*REPRODUCIR)
+    esperar(lambda: control("motor")["estado"] == "playing", 10, "la música")
+    # También se los pide por abrir la ventana y por empezar la canción. Aquí solo interesa el volumen.
+    time.sleep(25)
+    rueda(*BARRA, 1)
+    time.sleep(1)
+    tocado = medir("motor, al cambiar el volumen", 1)["motor"]
+    time.sleep(6)
+    despues = medir("motor, un momento después", 1)["motor"]
+    comprobar(tocado >= 24 and despues < 12, f"el motor devuelve lo que usó para obedecer (de {tocado} a {despues} MB)")
+    cerrar()
+
+
 def desconectar(fotos=False):
     tamano(1180, 780)
     clic(590, 736, 2.5)
@@ -899,6 +916,7 @@ PASOS = {
     "cortes": con_cortes,
     "menu": en_menu,
     "lastre": con_lastre,
+    "tocar": al_tocar,
     "mudanza": mudanza,
     "instalacion": instalacion,
     "borrar": borrar,
@@ -917,7 +935,7 @@ def main():
     p.add_argument("--tls", nargs=2, default=[])
     p.add_argument("--pausa", action="store_true")
     p.add_argument("--rapido", action="store_true")
-    p.add_argument("--pasos", default="recorrido,inicio,celular,cortes,menu,lastre,mudanza,instalacion,borrar")
+    p.add_argument("--pasos", default="recorrido,inicio,celular,cortes,menu,lastre,tocar,mudanza,instalacion,borrar")
     A = p.parse_args()
     import ssl
 
