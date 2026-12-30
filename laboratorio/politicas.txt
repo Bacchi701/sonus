@@ -1,0 +1,8 @@
+5 v134
+5 v142
+5 esp1500,mira,esp6000,parte100,esp2000,mira,esp6000,parte30,esp5000,parte100
+5 esp1500,mira,esp3000,parte30,esp3000,parte100,esp4500,mira,esp8000,parte100
+8 v134
+8 v142
+5 v142
+5 esp1500,mira,esp6000,parte100,esp4500,mira,esp8000,parte100

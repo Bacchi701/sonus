@@ -1,0 +1,27 @@
+#!/bin/busybox sh
+/bin/busybox --install -s /bin
+export PATH=/bin
+mount -t proc proc /proc
+mount -t sysfs sys /sys
+mount -t devtmpfs dev /dev 2>/dev/null
+mount -t cgroup2 none /sys/fs/cgroup
+mount -t tmpfs tmp /tmp
+mount -t debugfs depura /sys/kernel/debug 2>/dev/null
+for m in /mod/*.ko; do insmod $m || echo "no carga $m"; done
+[ -e /sys/block/zram0 ] || echo "sin zram"
+echo zstd > /sys/block/zram0/comp_algorithm
+echo 2G > /sys/block/zram0/disksize
+mkswap /dev/zram0 > /dev/null
+swapon /dev/zram0
+# Los ajustes de CachyOS.
+echo 150 > /proc/sys/vm/swappiness
+echo 0 > /proc/sys/vm/page-cluster
+echo always > /sys/kernel/mm/transparent_hugepage/enabled
+echo defer+madvise > /sys/kernel/mm/transparent_hugepage/defrag
+echo 409 > /sys/kernel/mm/transparent_hugepage/khugepaged/max_ptes_none
+mount -t btrfs -o noatime,compress=zstd:1 /dev/vda /disco
+echo "### $(uname -r) lru_gen=$(cat /sys/kernel/mm/lru_gen/enabled) swap: $(tail -1 /proc/swaps | tr '\t' ' ')"
+cat /bin/lab /disco/relleno > /disco/motor; chmod +x /disco/motor; sync
+sh /guion.sh
+echo "### fin"
+poweroff -f
