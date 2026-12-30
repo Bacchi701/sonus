@@ -1,0 +1,10 @@
+nada
+v131
+v132
+esp300,mira,esp6000,todo,esp2000,mira,esp12000,todo
+esp300,mira,esp3000,poco,esp3000,todo,esp2000,mira,esp6000,poco,esp6000,todo
+esp300,mira,esp3000,poco,esp3000,todo4,esp2000,mira,esp6000,poco,esp6000,todo4
+esp300,mira,esp3000,poco,esp3000,todo4
+esp300,mira,esp2500,poco,esp2500,todo4,esp2000,mira,esp6000,poco,esp6000,todo4
+esp300,mira,esp2000,poco,esp2000,todo4,esp2000,mira,esp6000,poco,esp6000,todo4
+esp300,mira,esp3500,poco,esp3500,todo4,esp2000,mira,esp5000,poco,esp5000,todo4
