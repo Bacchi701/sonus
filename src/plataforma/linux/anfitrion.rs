@@ -149,7 +149,7 @@ impl Anfitrion {
                 let procesos = self.motor.procesos();
                 let motor = memoria::de_procesos(&procesos).privada;
                 // Si ya se está en eso no se parte de nuevo: puede que justo ahora esté empezando una canción.
-                if !memoria::recuperando() && self.vigia.conviene(motor, Instant::now()) {
+                if self.vigia.conviene(motor, memoria::recuperando(), Instant::now()) {
                     memoria::recuperar(procesos);
                 }
                 self.app.medida(app, motor, reloj());

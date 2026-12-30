@@ -212,24 +212,28 @@ impl Turno {
 pub struct Vigia {
     /// Lo menos que ha ocupado el motor. Si crece y no hay cómo bajarlo, se parte de nuevo desde donde quedó.
     piso: Option<u64>,
+    /// Lo que ocupaba en la medida anterior.
+    anterior: u64,
     ultima: Option<Instant>,
     /// Veces seguidas que se recuperó sin que bajara.
     intentos: u8,
 }
 
 impl Vigia {
-    /// Recibe cada medida del motor.
-    pub fn conviene(&mut self, motor: u64, ahora: Instant) -> bool {
+    /// Recibe cada medida del motor, y si ya se lo está recuperando.
+    pub fn conviene(&mut self, motor: u64, recuperando: bool, ahora: Instant) -> bool {
         if motor == 0 {
             *self = Self::default();
             return false;
         }
+        // Apenas se le quita lo que no usa baja más de la cuenta, hasta que trae de vuelta lo que sí. Vale lo que se mantiene.
+        let motor = motor.max(std::mem::replace(&mut self.anterior, motor));
         let piso = *self.piso.insert(self.piso.map_or(motor, |p| p.min(motor)));
         if motor < piso + CRECIDA {
             self.intentos = 0;
             return false;
         }
-        if self.ultima.is_some_and(|u| ahora.duration_since(u) < ENTRE_RECUPERACIONES) {
+        if recuperando || self.ultima.is_some_and(|u| ahora.duration_since(u) < ENTRE_RECUPERACIONES) {
             return false;
         }
         // La primera pudo pillarlo a medio crecer, y lo que tocaba en ese momento se quedó. Si con la segunda tampoco
@@ -559,19 +563,54 @@ Anonymous:             0 kB
         let inicio = Instant::now();
         let a_los = |s| inicio + Duration::from_secs(s);
         let mut v = Vigia::default();
-        assert!(!v.conviene(0, a_los(0)), "todavía no hay motor");
-        assert!(!v.conviene(30 * MB, a_los(5)));
-        assert!(!v.conviene(24 * MB, a_los(10)), "bajó: desde aquí se cuenta");
-        assert!(!v.conviene(31 * MB, a_los(15)));
-        assert!(v.conviene(32 * MB, a_los(20)));
-        assert!(!v.conviene(33 * MB, a_los(25)), "la recuperación recién empieza");
-        assert!(!v.conviene(23 * MB, a_los(35)));
-        assert!(!v.conviene(40 * MB, a_los(100)), "acaba de hacerlo");
-        assert!(v.conviene(40 * MB, a_los(141)));
+        let mut conviene = |mb: u64, s: u64| v.conviene(mb * MB, false, a_los(s));
+        assert!(!conviene(0, 0), "todavía no hay motor");
+        assert!(!conviene(30, 5));
+        assert!(!conviene(24, 10));
+        assert!(!conviene(24, 15), "bajó: desde aquí se cuenta");
+        assert!(!conviene(31, 20));
+        assert!(conviene(32, 25));
+        assert!(!conviene(33, 30), "la recuperación recién empieza");
+        assert!(!conviene(23, 40));
+        assert!(!conviene(40, 100), "acaba de hacerlo");
+        assert!(conviene(40, 146));
         // Otro motor empieza de nuevo.
-        assert!(!v.conviene(0, a_los(600)));
-        assert!(!v.conviene(12 * MB, a_los(605)));
-        assert!(v.conviene(20 * MB, a_los(610)));
+        assert!(!conviene(0, 600));
+        assert!(!conviene(12, 605));
+        assert!(conviene(20, 610));
+    }
+
+    #[test]
+    fn lo_que_crece_mientras_se_lo_recupera_se_recupera_al_terminar() {
+        const MB: u64 = 1024 * 1024;
+        let inicio = Instant::now();
+        let mut v = Vigia::default();
+        // Los primeros 28 segundos después de abrir la ventana ya se está en eso, y ahí crece.
+        for (mb, s) in [(28, 3), (28, 8), (1, 13), (1, 18), (38, 23)] {
+            assert!(!v.conviene(mb * MB, true, inicio + Duration::from_secs(s)), "ya se está en eso");
+        }
+        assert!(v.conviene(38 * MB, false, inicio + Duration::from_secs(28)));
+    }
+
+    #[test]
+    fn bajar_por_un_instante_no_es_bajar() {
+        const MB: u64 = 1024 * 1024;
+        let inicio = Instant::now();
+        let mut s = 0;
+        let mut veces = |v: &mut Vigia, medidas: &[u64]| {
+            let mide = |mb: &&u64| {
+                s += 5;
+                v.conviene(**mb * MB, false, inicio + Duration::from_secs(s))
+            };
+            medidas.iter().filter(mide).count()
+        };
+        // Apenas se le quita lo que no usa, no ha traído de vuelta ni lo que sí. Dura menos que lo que pasa entre dos medidas.
+        let mut v = Vigia::default();
+        assert_eq!(veces(&mut v, &[22, 22, 8, 22, 22, 9, 22]), 0, "eso es lo que ocupa");
+        // Tampoco sirve para creer que ya no hace falta insistir: con dos veces basta.
+        let mut v = Vigia::default();
+        assert_eq!(veces(&mut v, &[7, 7]), 0);
+        assert_eq!(veces(&mut v, &[30, 8, 30, 30, 30, 30].repeat(30)), 2);
     }
 
     #[test]
@@ -580,7 +619,7 @@ Anonymous:             0 kB
         let inicio = Instant::now();
         // La medida se toma cada cinco segundos.
         let veces = |v: &mut Vigia, mb: u64, desde: u64, hasta: u64| {
-            let mide = |s: &u64| v.conviene(mb * MB, inicio + Duration::from_secs(*s));
+            let mide = |s: &u64| v.conviene(mb * MB, false, inicio + Duration::from_secs(*s));
             (desde..hasta).step_by(5).filter(mide).collect::<Vec<_>>()
         };
         let mut v = Vigia::default();
