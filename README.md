@@ -28,8 +28,8 @@ suena no se pudo medir aquí.
   la ventana abierta y 62 MB en la bandeja.
 - **En Linux** un tope así cortaría la música. En Plasma y GNOME, Sonus le pide al sistema que aparte los datos que el motor
   no está usando, y lo repite con cada canción: quedan comprimidos en la RAM, donde hay zram, como en CachyOS y Fedora. Sin
-  cuenta, el motor pasa de 5 a 0,2 MB. Con música no hay una cifra asegurada: en un equipo con CachyOS estuvo entre 10 MB, un
-  rato después de empezar cada canción, y 24, en los primeros segundos.
+  cuenta, el motor pasa de 5 a 0,2 MB. Con música no hay una cifra asegurada: en un equipo con CachyOS, el motor y la app
+  sumaron entre 10 MB, un rato después de empezar cada canción, y 27, en los primeros segundos.
 
 **El Monitor del sistema de Plasma muestra más**, porque cuenta también las copias de lo que está en el disco. El programa del
 motor es sobre todo eso: recién abierto y sin cuenta, Sonus muestra 5 MB y ese monitor, 28. Son las mismas copias que el
