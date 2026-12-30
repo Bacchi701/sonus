@@ -50,6 +50,9 @@ const ESPERA_BORRAR_MS: u64 = 8000;
 const TRAS_ABRIR_MS: u64 = if cfg!(windows) { 8000 } else { 3000 };
 const TRAS_CERRAR_MS: u64 = if cfg!(windows) { 4000 } else { 0 };
 const TRAS_EMPEZAR_MS: u64 = if cfg!(windows) { 20_000 } else { 0 };
+/// Para atender lo que se toque, el motor puede volver a ocupar de golpe todo lo que había devuelto, y ahí se queda. En
+/// Windows se le pide de nuevo después de la última vez. Linux nota que creció al medirlo.
+const TRAS_TOCAR_MS: u64 = 5000;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EstadoMotor {
@@ -414,6 +417,8 @@ pub struct App {
     medir_en: Option<u64>,
     adelgazar_en: Option<u64>,
     adelgazar_motor: bool,
+    /// Cuándo pedirle al motor lo que usó para lo último que atendió.
+    soltar_en: Option<u64>,
     rotulo_en: Option<u64>,
     /// Hasta cuándo vale el primer clic en borrar todo.
     borrar_hasta: Option<u64>,
@@ -495,6 +500,7 @@ impl App {
             medir_en: None,
             adelgazar_en: None,
             adelgazar_motor: false,
+            soltar_en: None,
             rotulo_en: None,
             borrar_hasta: None,
             efectos: Vec::new(),
@@ -683,6 +689,14 @@ impl App {
         self.adelgazar_motor |= motor;
     }
 
+    /// El motor acaba de atender algo. Va aparte de lo ya programado: a una canción que empieza hay que pedirle esto pronto, y
+    /// otra vez cuando termina de cargar.
+    fn soltar_pronto(&mut self, reloj: Reloj) {
+        if cfg!(windows) {
+            self.soltar_en = Some(reloj.mono + TRAS_TOCAR_MS);
+        }
+    }
+
     // ---- Reloj ------------------------------------------------------------------------------
 
     /// Milisegundos hasta la próxima vez que la app necesite despertar.
@@ -694,6 +708,7 @@ impl App {
             self.cargar_en,
             self.medir_en,
             self.adelgazar_en,
+            self.soltar_en,
             self.despachar_en,
             self.registro_en,
             self.sin_parecida_en,
@@ -728,6 +743,9 @@ impl App {
         if vencio(&mut self.adelgazar_en) {
             let motor = std::mem::take(&mut self.adelgazar_motor);
             self.efecto(Efecto::Adelgazar { motor });
+        }
+        if vencio(&mut self.soltar_en) {
+            self.efecto(Efecto::Adelgazar { motor: true });
         }
         if vencio(&mut self.medir_en) {
             self.efecto(Efecto::Medir);

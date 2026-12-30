@@ -53,6 +53,12 @@ motor que quería usar 150 MB y no pasó de 55,9.
 Lo más que puede sumar todo sale de juntar los peores momentos de cada parte: 56 MB del motor, 3,2 MB de los dos
 procesos que lo acompañan y la app recién usada. Son 67 MB con la ventana abierta y 62 MB en la bandeja.
 
+Lo que pasa al tocar algo se midió con un motor imitado, que con cada orden vuelve a usar sus 26 MB. En siete minutos,
+con un toque o una canción nueva cada medio minuto, ocupó 9,0 MB de promedio. Hasta la 1.4.3 eran 18,7, porque solo se le
+pedía la memoria 20 segundos después de empezar una canción. En la bandeja, con una canción por minuto, fueron 13,5 en vez
+de 26,8. Si gastan más procesador, él o la app, fue tan poco que no se pudo medir. Cuánto vuelve a usar el motor de verdad,
+no se sabe.
+
 ## Caminos evaluados
 
 | Camino | Qué cuesta | Decisión |
@@ -136,7 +142,9 @@ temporal, que Windows limpia.
 4. **A los 10 minutos en pausa se cierra el motor.** Se guarda lista, canción, segundo, volumen,
    orden aleatorio y repetición. Al volver a dar a reproducir se retoma en el mismo punto.
 5. **La memoria que ya no se usa se devuelve.** Un momento después de la última acción, la app y el motor le
-   entregan a Windows lo que solo sirvió para arrancar o para dibujar.
+   entregan a Windows lo que solo sirvió para arrancar, para dibujar o para empezar una canción. Con cada cosa que se
+   toca, como el volumen o la aguja, el motor puede volver a ocupar de golpe lo que había devuelto, así que se le pide de
+   nuevo a los 5 segundos de la última.
 6. **El motor tiene un tope que Windows hace respetar.** Al llegar, Windows saca lo que lleva más tiempo sin
    usarse y la música no se entera.
 

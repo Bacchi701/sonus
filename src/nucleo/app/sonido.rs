@@ -172,10 +172,15 @@ impl App {
         }
     }
 
-    pub(super) fn ordenar(&mut self, orden: Orden) {
-        if self.motor == EstadoMotor::Listo {
-            self.efecto(Efecto::Motor(PedidoMotor::Enviar(orden)));
+    pub(super) fn ordenar(&mut self, orden: Orden, reloj: Reloj) {
+        if self.motor != EstadoMotor::Listo {
+            return;
         }
+        // Contar cómo va no le da trabajo.
+        if orden != Orden::VerEstado {
+            self.soltar_pronto(reloj);
+        }
+        self.efecto(Efecto::Motor(PedidoMotor::Enviar(orden)));
     }
 
     /// El motor tiene una canción cargada y acepta órdenes sobre ella.
@@ -188,23 +193,23 @@ impl App {
     pub(super) fn alternar(&mut self, reloj: Reloj) {
         if self.esperando() || self.rep.en_marcha() {
             // Volver a pulsar mientras carga es arrepentirse.
-            self.detener();
+            self.detener(reloj);
         } else if self.rep.en_otra_parte() {
             self.traer(reloj);
         } else if self.con_cancion() {
-            self.ordenar(Orden::Seguir);
+            self.ordenar(Orden::Seguir, reloj);
         } else {
             self.retomar(reloj);
         }
     }
 
     /// Deja de sonar aquí, o de intentarlo. Lo que suena en otro dispositivo sigue como está.
-    pub(super) fn detener(&mut self) {
+    pub(super) fn detener(&mut self, reloj: Reloj) {
         let en_camino = self.pedido.as_ref().is_some_and(|p| p.se_envio());
         let hay_que_parar = en_camino || self.rep.en_marcha();
         self.cancelar_pedido();
         if hay_que_parar {
-            self.ordenar(Orden::Pausar);
+            self.ordenar(Orden::Pausar, reloj);
         }
         self.efecto(Efecto::Bandeja);
     }
@@ -218,11 +223,11 @@ impl App {
                     self.ir_a(final_, reloj);
                 }
                 if !self.rep.en_marcha() {
-                    self.ordenar(Orden::Seguir);
+                    self.ordenar(Orden::Seguir, reloj);
                 }
                 return;
             }
-            self.ordenar(orden);
+            self.ordenar(orden, reloj);
         } else if self.esperando() {
             // Ya viene algo en camino.
         } else if self.rep.en_otra_parte() {
@@ -261,38 +266,38 @@ impl App {
         self.reproducir(continuar(&r), Some(r.pista), Some(r.opciones), reloj);
     }
 
-    pub(super) fn fijar_aleatorio(&mut self, nuevo: bool) {
+    pub(super) fn fijar_aleatorio(&mut self, nuevo: bool, reloj: Reloj) {
         if nuevo == self.rep.opciones.aleatorio {
             return;
         }
         if self.con_cancion() {
-            self.ordenar(Orden::Aleatorio(nuevo));
+            self.ordenar(Orden::Aleatorio(nuevo), reloj);
         } else {
             self.rep.opciones.aleatorio = nuevo;
         }
         self.ensuciar(Sucio::BANDA);
     }
 
-    pub(super) fn fijar_repetir(&mut self, nuevo: Repetir) {
+    pub(super) fn fijar_repetir(&mut self, nuevo: Repetir, reloj: Reloj) {
         if nuevo == self.rep.opciones.repetir {
             return;
         }
         if self.con_cancion() {
-            self.ordenar(Orden::Repetir(nuevo));
+            self.ordenar(Orden::Repetir(nuevo), reloj);
         } else {
             self.rep.opciones.repetir = nuevo;
         }
         self.ensuciar(Sucio::BANDA);
     }
 
-    pub(super) fn fijar_volumen(&mut self, volumen: u8) {
+    pub(super) fn fijar_volumen(&mut self, volumen: u8, reloj: Reloj) {
         if paso_de_volumen(volumen) == paso_de_volumen(self.rep.volumen) {
             return;
         }
         self.rep.volumen = volumen;
         self.ajustes.volumen = volumen;
         if self.rep.activo {
-            self.ordenar(Orden::Volumen(volumen));
+            self.ordenar(Orden::Volumen(volumen), reloj);
         } else if self.motor_encendido() {
             // Ahora se le cambiaría el volumen al celular.
             self.volumen_pendiente = Some(volumen);
@@ -300,22 +305,22 @@ impl App {
         self.ensuciar(Sucio::BANDA);
     }
 
-    pub(super) fn mover_volumen(&mut self, pasos: i32) {
-        self.fijar_volumen(volumen_de_paso(paso_de_volumen(self.rep.volumen) + pasos));
+    pub(super) fn mover_volumen(&mut self, pasos: i32, reloj: Reloj) {
+        self.fijar_volumen(volumen_de_paso(paso_de_volumen(self.rep.volumen) + pasos), reloj);
     }
 
-    pub(super) fn silenciar(&mut self) {
+    pub(super) fn silenciar(&mut self, reloj: Reloj) {
         if self.rep.volumen > 0 {
             self.volumen_previo = self.rep.volumen;
-            self.fijar_volumen(0);
+            self.fijar_volumen(0, reloj);
         } else {
-            self.fijar_volumen(self.volumen_previo.max(volumen_de_paso(3)));
+            self.fijar_volumen(self.volumen_previo.max(volumen_de_paso(3)), reloj);
         }
     }
 
     pub(super) fn ir_a(&mut self, ms: u32, reloj: Reloj) {
         if self.con_cancion() && self.pedido.is_none() {
-            self.ordenar(Orden::Ir(ms));
+            self.ordenar(Orden::Ir(ms), reloj);
             self.rep.adelantar_posicion(ms, reloj.mono);
         } else if !self.rep.pista.vacia() && self.pedido.is_none() && !self.rep.en_otra_parte() {
             // Con el motor apagado la aguja queda puesta para cuando se retome.
@@ -444,7 +449,7 @@ impl App {
             match pedido.accion() {
                 PorHacer::Traer => {
                     pedido.enviado(reloj.mono);
-                    self.ordenar(Orden::Activar);
+                    self.ordenar(Orden::Activar, reloj);
                     return;
                 }
                 PorHacer::WebApi(que) if self.sesion == Sesion::Lista => {
@@ -460,11 +465,11 @@ impl App {
                 PorHacer::Motor(uri) if !uri.is_empty() => {
                     if self.rep.activo || self.activando {
                         pedido.enviado(reloj.mono);
-                        self.ordenar(Orden::Abrir(uri));
+                        self.ordenar(Orden::Abrir(uri), reloj);
                     } else {
                         self.activando = true;
                         self.despachar_en = Some(reloj.mono + ACTIVAR_MS);
-                        self.ordenar(Orden::Activar);
+                        self.ordenar(Orden::Activar, reloj);
                     }
                     return;
                 }
@@ -521,18 +526,18 @@ impl App {
                 self.suelta = sola.then(|| self.rep.pista.uri.clone());
                 if pedido.via() == Via::Directa {
                     if pedido.posicion_ms > 0 {
-                        self.ordenar(Orden::Ir(pedido.posicion_ms));
+                        self.ordenar(Orden::Ir(pedido.posicion_ms), reloj);
                     }
                     for uri in pedido.sueltas.iter().skip(1).take(ENCOLAR_MAXIMO) {
-                        self.ordenar(Orden::Encolar(uri.clone()));
+                        self.ordenar(Orden::Encolar(uri.clone()), reloj);
                     }
                 }
                 if let Some(o) = self.opciones_pedidas.take() {
                     if o.aleatorio != self.rep.opciones.aleatorio {
-                        self.ordenar(Orden::Aleatorio(o.aleatorio));
+                        self.ordenar(Orden::Aleatorio(o.aleatorio), reloj);
                     }
                     if o.repetir != self.rep.opciones.repetir {
-                        self.ordenar(Orden::Repetir(o.repetir));
+                        self.ordenar(Orden::Repetir(o.repetir), reloj);
                     }
                 }
                 self.efecto(Efecto::Bandeja);
@@ -732,10 +737,12 @@ impl App {
             self.pedir_cola();
         }
         // Para empezar una canción el motor usa memoria que mientras suena ya no necesita. La que sigue sola puede partir sin
-        // que la música se detenga. En Windows, con la ventana cerrada no vale la pena despertar por cada una: ahí el motor
-        // tiene un tope.
-        let sigue_sola = cambios.tiene(Cambios::PISTA) && (!cfg!(windows) || self.medidas.is_some());
-        if (cambios.tiene(Cambios::MARCHA) || sigue_sola) && self.rep.marcha() == Marcha::Sonando {
+        // que la música se detenga.
+        if cambios.tiene(Cambios::PISTA | Cambios::MARCHA) && self.rep.marcha() == Marcha::Sonando {
+            // Con la ventana cerrada basta con la de después, para despertar una sola vez.
+            if self.medidas.is_some() {
+                self.soltar_pronto(reloj);
+            }
             self.adelgazar(TRAS_EMPEZAR_MS, true, reloj);
             self.medir_en.get_or_insert(reloj.mono + 45_000);
         }
@@ -769,14 +776,14 @@ impl App {
         if let Some(volumen) = self.volumen_pendiente.take() {
             self.rep.volumen = volumen;
             self.ajustes.volumen = volumen;
-            self.ordenar(Orden::Volumen(volumen));
+            self.ordenar(Orden::Volumen(volumen), reloj);
         }
         if !con_foto {
             // Lo último que contó el motor puede ser todavía del otro dispositivo.
-            self.ordenar(Orden::VerEstado);
+            self.ordenar(Orden::VerEstado, reloj);
         }
         match self.pedido.as_ref().map(|p| (p.via(), p.se_envio())) {
-            Some((Via::Traer, true)) if !self.rep.en_marcha() => self.ordenar(Orden::Seguir),
+            Some((Via::Traer, true)) if !self.rep.en_marcha() => self.ordenar(Orden::Seguir, reloj),
             Some((Via::Directa, false)) if self.activando => {
                 self.despachar_en = None;
                 self.despachar(reloj);
@@ -876,7 +883,7 @@ impl App {
         if !std::mem::replace(&mut self.ajustes.emparejado, true) {
             self.efecto(Efecto::GuardarAjustes);
         }
-        self.ordenar(Orden::VerEstado);
+        self.ordenar(Orden::VerEstado, reloj);
         self.despachar(reloj);
         self.terminar_asistente(reloj);
         self.ensuciar(Sucio::TODO);
@@ -917,7 +924,7 @@ impl App {
             match &self.sospecha {
                 None => {
                     self.sospecha = Some(Sospecha { desde: ahora, iba: None });
-                    self.ordenar(Orden::VerEstado);
+                    self.ordenar(Orden::VerEstado, reloj);
                     self.leer_registro(ahora);
                 }
                 Some(s) if ahora.saturating_sub(s.desde) >= SOSPECHA_MS => self.desatascar(reloj),
@@ -947,7 +954,7 @@ impl App {
     /// El equipo se va a suspender: la música queda en pausa, y así no parte sola cuando vuelva.
     pub fn suspender(&mut self, reloj: Reloj) {
         let sonaba = self.rep.en_marcha();
-        self.detener();
+        self.detener(reloj);
         if sonaba {
             // El motor puede contestar recién al volver, con la aguja ya pasada del final.
             self.suceso(Suceso::Marcha(Marcha::Pausada), reloj);
@@ -959,7 +966,7 @@ impl App {
         if let Some(intentos) = &mut self.sin_entrar {
             *intentos = (reloj.mono, 0);
         }
-        self.ordenar(Orden::VerEstado);
+        self.ordenar(Orden::VerEstado, reloj);
     }
 
     /// Apaga el motor después de una pausa larga.
@@ -981,7 +988,7 @@ impl App {
             self.pegada = String::new();
             self.sospecha = None;
             self.rep.reiniciar_cuenta(reloj.mono);
-            self.ordenar(Orden::Siguiente);
+            self.ordenar(Orden::Siguiente, reloj);
             self.anunciar(format!("Spotify no entregó «{nombre}». Sigue la próxima."), reloj);
             return;
         }

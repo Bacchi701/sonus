@@ -25,7 +25,8 @@ Spotify, que corre aparte y se apaga a los 10 minutos en pausa. Sin cuenta no pu
 suena no se pudo medir aquí.
 
 - **En Windows** el sistema le hace respetar un tope de 56 MB. Con eso, lo más que puede llegar a sumar todo son 67 MB con
-  la ventana abierta y 62 MB en la bandeja.
+  la ventana abierta y 62 MB en la bandeja. Al tocar algo, como el volumen, la cifra puede saltar: el motor vuelve a ocupar
+  lo que había soltado, y a los 5 segundos Sonus se lo pide de nuevo.
 - **En Linux** un tope así cortaría la música. En Plasma y GNOME, Sonus le pide al sistema que aparte los datos que el motor
   no está usando, y lo repite con cada canción: quedan comprimidos en la RAM, donde hay zram, como en CachyOS y Fedora. Sin
   cuenta, el motor pasa de 5 a 0,2 MB. Con música no hay una cifra asegurada: en un equipo con CachyOS, el motor y la app

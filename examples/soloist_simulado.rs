@@ -11,6 +11,9 @@ use std::{env, fs, process, thread};
 
 use sonus::nucleo::websocket::aceptacion;
 
+/// Memoria que vuelve a usar entera con cada orden, para comprobar que después la devuelve.
+static POR_ORDEN: Mutex<Vec<u8>> = Mutex::new(Vec::new());
+
 fn main() {
     let argumentos: Vec<String> = env::args().skip(1).collect();
     let valor = |nombre: &str| {
@@ -34,11 +37,13 @@ fn main() {
         eprintln!("otra copia está usando {}", datos.display());
         process::exit(2);
     };
+    let megas = |cuales: &str| env::var(cuales).ok().and_then(|n| n.parse::<usize>().ok()).unwrap_or(0) << 20;
+    *POR_ORDEN.lock().unwrap() = vec![1; megas("SONUS_LASTRE_POR_ORDEN_MB")];
     // Memoria que se usa de verdad, para comprobar que Windows respeta el límite.
-    let lastre: usize = env::var("SONUS_LASTRE_MB").ok().and_then(|n| n.parse().ok()).unwrap_or(0);
+    let lastre = megas("SONUS_LASTRE_MB");
     if lastre > 0 {
         thread::spawn(move || {
-            let mut bloque = vec![1_u8; lastre << 20];
+            let mut bloque = vec![1_u8; lastre];
             loop {
                 bloque.iter_mut().step_by(4096).for_each(|b| *b = b.wrapping_add(1));
                 thread::sleep(std::time::Duration::from_millis(50));
@@ -129,6 +134,7 @@ fn atender(mut app: TcpStream, puente: u16, presentacion: &str) -> io::Result<()
         let (tipo, datos) = leer_trama(&mut lector)?;
         match tipo {
             1 => {
+                POR_ORDEN.lock().unwrap().iter_mut().step_by(4096).for_each(|b| *b = b.wrapping_add(1));
                 simulador.write_all(&datos)?;
                 simulador.write_all(b"\n")?;
             }
