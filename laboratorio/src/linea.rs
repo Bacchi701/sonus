@@ -133,6 +133,19 @@ pub fn motor(a: &[String]) {
         let p = (datos + donde[i] * P) as *mut u8;
         ptr::write_volatile(p, ptr::read_volatile(p).wrapping_add(1));
     };
+    // Para saber qué clase de datos quedó en la RAM: usados seguido, cada tanto, de vez en cuando, nunca, y las dos canciones.
+    let mut clases = vec![b'n'; paginas];
+    for (i, d) in donde.iter().enumerate() {
+        clases[*d] = match i {
+            0..500 => b'b',
+            500..1500 => b'c',
+            1500..2100 => b'v',
+            i if i >= resto + cancion => b'y',
+            i if i >= resto => b'x',
+            _ => b'n',
+        };
+    }
+    fs::write("/tmp/clases", [format!("{datos}\n").into_bytes(), clases].concat()).unwrap();
     let mut prog = grupos(valor(a, "prog", ""));
     let mut dat = grupos(valor(a, "datos", ""));
     let mut bajando = grupos(valor(a, "bajando", ""));
@@ -216,7 +229,7 @@ pub fn correr(a: &[String]) {
     let id = hijo.id();
     sleep(Duration::from_millis(1500));
     let (leido_antes, trabajo_antes, propio_antes) = (leido_del_disco(), trabajado(), reloj(libc::CLOCK_PROCESS_CPUTIME_ID));
-    let (avisa, recibe) = mpsc::channel::<(Vec<(f64, f64, f64, f64, u64, u64)>, f64)>();
+    let (avisa, recibe) = mpsc::channel::<(Vec<(f64, f64, f64, f64, u64, u64, String)>, f64)>();
     let inicio = Instant::now();
     let _ = std::thread::Builder::new().stack_size(64 << 10).spawn(move || {
         let mut v = vec![];
@@ -229,7 +242,7 @@ pub fn correr(a: &[String]) {
             let r = fs::read_to_string(format!("/proc/{id}/smaps_rollup")).unwrap_or_default();
             let mb = |c| renglon(&r, c) as f64 / 1024.0;
             let (menor, mayor, _) = fallas(id as i32);
-            v.push((t, mb("Pss_Anon"), mb("Pss_File"), mb("Swap"), menor, mayor));
+            v.push((t, mb("Pss_Anon"), mb("Pss_File"), mb("Swap"), menor, mayor, v133::clases(id)));
             sleep(Duration::from_millis(500));
         }
     });
@@ -273,11 +286,11 @@ pub fn correr(a: &[String]) {
     while i < v.len() {
         let tramo = (v[i].0 / 5.0) as u64;
         let fila: Vec<_> = v[i..].iter().take_while(|x| (x.0 / 5.0) as u64 == tramo).collect();
-        let max = |f: &dyn Fn(&(f64, f64, f64, f64, u64, u64)) -> f64| fila.iter().map(|x| f(x)).fold(0.0, f64::max);
+        let max = |f: &dyn Fn(&(f64, f64, f64, f64, u64, u64, String)) -> f64| fila.iter().map(|x| f(x)).fold(0.0, f64::max);
         let min = fila.iter().map(|x| x.1 + x.2).fold(999.0, f64::min);
         let ult = fila.last().unwrap();
         println!(
-            "  {:>4} {}| {:>5.1} {:>5.1} {:>5.1} | {:>5.1} | {:>5.1} | {:>5} {:>5}",
+            "  {:>4} {}| {:>5.1} {:>5.1} {:>5.1} | {:>5.1} | {:>5.1} | {:>5} {:>5} |{}",
             tramo * 5,
             if cambios.iter().any(|c| c / 5 == tramo) { "*" } else { " " },
             max(&|x| x.1),
@@ -286,7 +299,8 @@ pub fn correr(a: &[String]) {
             min,
             max(&|x| x.3),
             ult.4 - antes.0,
-            ult.5 - antes.1
+            ult.5 - antes.1,
+            ult.6
         );
         antes = (ult.4, ult.5);
         i += fila.len();

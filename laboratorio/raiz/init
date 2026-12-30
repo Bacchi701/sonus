@@ -6,6 +6,7 @@ mount -t sysfs sys /sys
 mount -t devtmpfs dev /dev 2>/dev/null
 mount -t cgroup2 none /sys/fs/cgroup
 mount -t tmpfs tmp /tmp
+mount -t debugfs depura /sys/kernel/debug 2>/dev/null
 for m in /mod/*.ko; do insmod $m || echo "no carga $m"; done
 [ -e /sys/block/zram0 ] || echo "sin zram"
 echo zstd > /sys/block/zram0/comp_algorithm

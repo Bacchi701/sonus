@@ -15,7 +15,7 @@ jobs:
       fail-fast: false
       matrix:
         nucleo: [linux-cachyos, linux]
-        parte: [0, 1, 2]
+        parte: [0, 1, 2, 3]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -53,7 +53,7 @@ jobs:
       - name: Medir
         run: |
           B="$RUNNER_TEMP/b"; n=0
-          while read -r m p; do n=$((n+1)); [ $((n % 3)) = ${{ matrix.parte }} ] && echo "$n linea $p /disco/motor 3,40 76 $(cat "laboratorio/modelo-$m.txt")"; done < laboratorio/politicas.txt > "$B/lista"
+          while read -r m p; do n=$((n+1)); [ $((n % 4)) = ${{ matrix.parte }} ] && echo "$n linea $p /disco/motor 3,40 76 $(cat "laboratorio/modelo-$m.txt")"; done < laboratorio/politicas.txt > "$B/lista"
           export LAB_VER=1
           xargs -P 2 -L 1 laboratorio/correr.sh "$B" < "$B/lista"
-          cut -d' ' -f1 "$B/lista" | while read -r i; do tr '\r' '\n' < "$B/salida-$i.txt" | grep -a '^###\|^==\|^  \|^    \|panic\|no carga\|sin zram\|rror' || tail -5 "$B/salida-$i.txt"; done
+          cut -d' ' -f1 "$B/lista" | while read -r i; do tr '\r' '\n' < "$B/salida-$i.txt" | grep -a '^###\|^==\|^  \|panic\|no carga\|sin zram\|rror' || tail -5 "$B/salida-$i.txt"; done
