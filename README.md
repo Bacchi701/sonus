@@ -2,7 +2,7 @@
 
 Una app de escritorio para Windows y Linux que reproduce Spotify con tu cuenta Premium y casi no gasta memoria.
 Tiene tu biblioteca, buscador, cola, controles y música en segundo plano desde la bandeja. Está hecha
-desde cero en Rust y es un solo archivo, de 1,1 MB en Windows y 5,1 MB en Linux. Es solo para uso personal, sin fines
+desde cero en Rust y es un solo archivo, de 1,1 MB en Windows y 5,2 MB en Linux. Es solo para uso personal, sin fines
 comerciales. No es un producto de Spotify.
 
 ![Sonus con una canción sonando](docs/capturas/sonando.png)
@@ -11,16 +11,14 @@ comerciales. No es un producto de Spotify.
 
 ## Cuánta memoria usa
 
-En MB. Es la columna Memoria del Administrador de tareas de Windows y del Monitor del sistema de Plasma, medida en un
-Windows real y en un Plasma 6.8 completo.
+En MB, medida en un Windows real y en un Plasma 6.8 completo. En los dos cuenta lo mismo: los datos que cada proceso tiene en
+la RAM, sin las copias de lo que está en el disco. En Windows es la columna Memoria del Administrador de tareas.
 
 | Situación | Meta en total | De eso, la app | La app en Windows | La app en Linux |
 |---|---:|---:|---:|---:|
-| Ventana abierta, con música | 75 | 15 | **2,6** (7,3 recién usada) | **8,7** (9,9 recién usada) |
-| En la bandeja, con música | 66 | 6 | **1,8** | **1,4** (3,3 al cambiar de canción) |
-| En pausa más de 10 minutos | 6 | 6 | **0,5** | **1,4** |
-
-La primera vez que la abres, mientras llegan todas las carátulas, la de Linux sube a 12,8 por menos de un minuto.
+| Ventana abierta, con música | 75 | 15 | **2,6** (7,3 recién usada) | **5,1** (5,7 recién usada) |
+| En la bandeja, con música | 66 | 6 | **1,8** | **0,6** |
+| En pausa más de 10 minutos | 6 | 6 | **0,5** | **0,5** |
 
 El sonido lo pone [Soloist](https://developer.spotify.com/documentation/soloist), el motor oficial de
 Spotify, que corre aparte y se apaga a los 10 minutos en pausa. Sin cuenta no puede sonar, así que lo que ocupa mientras
@@ -28,13 +26,14 @@ suena no se pudo medir aquí.
 
 - **En Windows** el sistema le hace respetar un tope de 56 MB. Con eso, lo más que puede llegar a sumar todo son 67 MB con
   la ventana abierta y 62 MB en la bandeja.
-- **En Linux** un tope así cortaría la música. En Plasma y GNOME, Sonus le pide al sistema que recupere lo que el motor no
-  está usando, y lo repite con cada canción: sin cuenta pasa de 28 a 1 MB. Una parte queda comprimida en la RAM, donde hay
-  zram, como en CachyOS y Fedora. Con música no hay una cifra asegurada: en un equipo con CachyOS, la 1.3.2 sumó con todo
-  31 MB o menos la mitad del tiempo, y hasta 50 por unos segundos al cambiar de canción.
+- **En Linux** un tope así cortaría la música. En Plasma y GNOME, Sonus le pide al sistema que aparte los datos que el motor
+  no está usando, y lo repite con cada canción: quedan comprimidos en la RAM, donde hay zram, como en CachyOS y Fedora. Sin
+  cuenta, el motor pasa de 5 a 0,2 MB. Con música no hay una cifra asegurada: en un equipo con CachyOS estuvo entre 10 MB, un
+  rato después de empezar cada canción, y 24, en los primeros segundos.
 
-**Las dos columnas no cuentan lo mismo.** Windows deja fuera las copias de lo que está en el disco, y Linux las incluye. El
-programa del motor es sobre todo eso: recién abierto y sin cuenta, Windows muestra 6 MB y Linux 25, aunque es el mismo.
+**El Monitor del sistema de Plasma muestra más**, porque cuenta también las copias de lo que está en el disco. El programa del
+motor es sobre todo eso: recién abierto y sin cuenta, Sonus muestra 5 MB y ese monitor, 28. Son las mismas copias que el
+sistema suelta solo cuando le falta memoria.
 
 Cuando la uses, Sonus va anotando cada caso y lo muestra al hacer clic en la cifra de memoria, abajo a la izquierda.
 

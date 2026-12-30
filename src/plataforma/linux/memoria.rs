@@ -269,7 +269,7 @@ fn recuperar_en(grupo: &Path, procesos: &[u32], cabe: u64, esperar: &mut dyn FnM
                 continue;
             }
             // Solo datos. Las copias de lo que está en el disco se quedan: soltarlas no ahorra nada, y después habría que
-            // leerlas otra vez. Los núcleos anteriores al 6.17 no saben elegir, contestan que el pedido está mal y ahí todo
+            // leerlas otra vez. Los núcleos anteriores al 6.16 no saben elegir, contestan que el pedido está mal y ahí todo
             // queda como estaba. Si contestan otra cosa es que encontraron menos de lo pedido.
             let respuesta = (&pedido).write_all(format!("{cuanto} swappiness=max\n").as_bytes());
             if respuesta.is_err_and(|e| e.raw_os_error() == Some(libc::EINVAL)) {
@@ -724,7 +724,7 @@ Anonymous:             0 kB
     fn si_el_nucleo_no_sabe_apartar_solo_datos_no_insiste() {
         let otro = Dormido::nuevo(Path::new("sh"));
         let carpeta = grupo_de_mentira("nucleo-viejo", &[otro.id()]);
-        // Los anteriores al 6.17 contestan que el pedido está mal. Este archivo contesta lo mismo.
+        // Los anteriores al 6.16 contestan que el pedido está mal. Este archivo contesta lo mismo.
         fs::remove_file(carpeta.join("memory.reclaim")).unwrap();
         std::os::unix::fs::symlink("/proc/self/oom_score_adj", carpeta.join("memory.reclaim")).unwrap();
         let mut esperas = 0;
