@@ -187,7 +187,9 @@ jobs:
           echo always | sudo tee /sys/kernel/mm/transparent_hugepage/enabled
           sudo swapoff --all
           sudo modprobe zram
-          # Algunas de estas máquinas ya lo traen andando, y así no se puede cambiar.
+          # Recién aparecido, udev lo abre para ver qué es, y mientras lo tenga abierto no se puede cambiar.
+          sudo udevadm settle
+          # Algunas de estas máquinas ya lo traen andando, y así tampoco.
           echo 1 | sudo tee /sys/block/zram0/reset
           echo zstd | sudo tee /sys/block/zram0/comp_algorithm
           echo 4G | sudo tee /sys/block/zram0/disksize
