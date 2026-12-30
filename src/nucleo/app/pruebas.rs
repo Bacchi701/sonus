@@ -366,12 +366,17 @@ fn en_la_bandeja_casi_no_despierta() {
     assert!(b.app.panel.pista(Fila::Pista(0)).is_none(), "las listas se sueltan");
     b.avanzar(60_000);
     b.despertares = 0;
+    b.otros.clear();
     // Una hora de música: 18 canciones de 200 segundos.
     for n in 0..18 {
         b.suena(&uri(n), LISTA, 0);
         b.avanzar(200_000);
     }
     assert!(b.despertares <= 10, "despertó {} veces en una hora", b.despertares);
+    // En Linux, con cada canción el motor deja sin usar la mitad de lo que ocupa. Se pide ahí mismo, así que no cuesta despertar
+    // de nuevo. En Windows tiene un tope.
+    let pedidos = b.otros.iter().filter(|e| **e == Efecto::Adelgazar { motor: true }).count();
+    assert_eq!(pedidos, if cfg!(windows) { 0 } else { 18 });
 }
 
 #[test]
@@ -696,37 +701,37 @@ fn navegar_no_molesta_al_motor() {
 }
 
 #[test]
-fn lo_que_uso_para_empezar_una_cancion_se_devuelve_pronto() {
+fn la_memoria_del_motor_se_pide_una_vez_por_cada_cosa_que_la_deja_sin_usar() {
     let mut b = Banco::listo();
-    b.avanzar(30_000);
-    b.otros.clear();
-    // A cuántos milisegundos se le pide al motor, mirando por un minuto.
+    // A cuántos milisegundos se pide, mirando por un minuto.
     let cuando = |b: &mut Banco| {
         let mut veces = vec![];
-        for ms in (100..=60_000).step_by(100) {
-            b.avanzar(100);
+        for ms in (0..60_000_u64).step_by(100) {
             if b.otros.contains(&Efecto::Adelgazar { motor: true }) {
                 veces.push(ms);
             }
             b.otros.clear();
+            b.avanzar(100);
         }
         veces
     };
-    // En Linux también cuenta su programa, que recorre casi entero en cada canción.
-    let previsto: &[u64] = if cfg!(windows) { &[20_000] } else { &[3_000, 20_000] };
-    assert!(!b.app.va_a_recuperar());
+    // Windows la devuelve en ese momento. Linux primero mira por varios segundos qué se usa, así que parte antes.
+    let (abrir, cerrar, empezar) = if cfg!(windows) { (8_000, 4_000, 20_000) } else { (3_000, 0, 0) };
+    let desde_que_abrio = b.ms - 1000;
+    assert_eq!(cuando(&mut b), [abrir - desde_que_abrio]);
     b.suena(&uri(7), LISTA, 0);
-    assert!(b.app.va_a_recuperar());
-    assert_eq!(cuando(&mut b), previsto);
-    assert!(!b.app.va_a_recuperar());
+    assert_eq!(cuando(&mut b), [empezar]);
     // La siguiente puede partir sin que la música se detenga.
     b.suena(&uri(8), LISTA, 0);
-    assert_eq!(cuando(&mut b), previsto);
+    assert_eq!(cuando(&mut b), [empezar]);
     // Si se pasan varias seguidas, se cuenta desde la última.
     b.suena(&uri(9), LISTA, 0);
     b.avanzar(2_000);
+    b.otros.clear();
     b.suena(&uri(10), LISTA, 0);
-    assert_eq!(cuando(&mut b), previsto);
+    assert_eq!(cuando(&mut b), [empezar]);
+    b.hacer(|a, r| a.cerrar_ventana(r));
+    assert_eq!(cuando(&mut b), [cerrar]);
 }
 
 #[test]

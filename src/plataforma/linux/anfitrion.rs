@@ -27,8 +27,8 @@ use crate::nucleo::tema::{self, ModoTema, Tema};
 
 const ESTANTE_MAXIMO: u64 = 8 * 1024 * 1024;
 const AJUSTES_MAXIMO: u64 = 256 * 1024;
-/// Sin ventana, cuánto tiene que pasar sin que ocurra nada para soltar lo que se usó en lo último que ocurrió. Alcanza
-/// para que termine antes `memoria::recuperar`, que también usa memoria.
+/// Sin ventana, cuánto tiene que pasar sin que ocurra nada para soltar lo que se usó en lo último que ocurrió. Lo que usa
+/// `memoria::recuperar` lo suelta ella misma.
 const CALMA_MS: u64 = 8000;
 
 struct Anfitrion {
@@ -148,8 +148,8 @@ impl Anfitrion {
                 let app = memoria::propia().privada;
                 let procesos = self.motor.procesos();
                 let motor = memoria::de_procesos(&procesos).privada;
-                // Si ya está previsto se hace a su hora: puede que justo ahora esté empezando una canción.
-                if !self.app.va_a_recuperar() && self.vigia.conviene(motor, Instant::now()) {
+                // Si ya se está en eso no se parte de nuevo: puede que justo ahora esté empezando una canción.
+                if !memoria::recuperando() && self.vigia.conviene(motor, Instant::now()) {
                     memoria::recuperar(procesos);
                 }
                 self.app.medida(app, motor, reloj());

@@ -41,6 +41,11 @@ const ESPERA_CARGA_MS: u64 = 120;
 const ESPERA_ROTULO_MS: u64 = 600;
 /// Tiempo para confirmar que se quiere borrar todo.
 const ESPERA_BORRAR_MS: u64 = 8000;
+/// Cuándo ocuparse de la memoria que dejan sin usar abrir la ventana, cerrarla y empezar una canción. Windows la devuelve en
+/// ese momento, así que se espera a que terminen. Linux primero mira por varios segundos qué se usa, y eso parte antes.
+const TRAS_ABRIR_MS: u64 = if cfg!(windows) { 8000 } else { 3000 };
+const TRAS_CERRAR_MS: u64 = if cfg!(windows) { 4000 } else { 0 };
+const TRAS_EMPEZAR_MS: u64 = if cfg!(windows) { 20_000 } else { 0 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EstadoMotor {
@@ -363,8 +368,6 @@ pub struct App {
     medir_en: Option<u64>,
     adelgazar_en: Option<u64>,
     adelgazar_motor: bool,
-    /// La segunda vez que se le pide al motor después de empezar una canción.
-    repasar_en: Option<u64>,
     rotulo_en: Option<u64>,
     /// Hasta cuándo vale el primer clic en borrar todo.
     borrar_hasta: Option<u64>,
@@ -438,7 +441,6 @@ impl App {
             medir_en: None,
             adelgazar_en: None,
             adelgazar_motor: false,
-            repasar_en: None,
             rotulo_en: None,
             borrar_hasta: None,
             efectos: Vec::new(),
@@ -562,7 +564,7 @@ impl App {
         // El motor parte junto con la ventana para que la primera canción no tarde.
         self.encender(reloj);
         self.medir_en = Some(reloj.mono + 3000);
-        self.adelgazar(8000, true, reloj);
+        self.adelgazar(TRAS_ABRIR_MS, true, reloj);
         self.ensuciar(Sucio::TODO);
     }
 
@@ -606,30 +608,19 @@ impl App {
         self.dejar_de_insistir();
         self.anotar_retorno(reloj);
         self.efecto(Efecto::GuardarAjustes);
-        self.adelgazar(4000, true, reloj);
+        self.adelgazar(TRAS_CERRAR_MS, true, reloj);
         self.medir_en = Some(reloj.mono + 45_000);
     }
 
     /// Programa la próxima devolución de memoria. El motor solo entra cuando dejó algo atrás: al
     /// navegar no cambia, y no hay por qué molestarlo mientras suena.
     fn adelgazar(&mut self, espera: u64, motor: bool, reloj: Reloj) {
+        if espera == 0 {
+            // Sin programar nada, que en la bandeja sería despertar otra vez.
+            return self.efecto(Efecto::Adelgazar { motor });
+        }
         self.adelgazar_en = Some(reloj.mono + espera);
         self.adelgazar_motor |= motor;
-    }
-
-    /// Empieza una canción, y para eso el motor usa memoria que mientras suena ya no necesita. En Linux cuenta también su
-    /// programa, que recorre casi entero: se lo devuelve apenas suena, y de nuevo cuando terminó de cargar la canción.
-    fn adelgazar_tras_empezar(&mut self, reloj: Reloj) {
-        const CARGADA: u64 = 20_000;
-        const SUENA: u64 = 3000;
-        let (primera, segunda) = if cfg!(windows) { (CARGADA, None) } else { (SUENA, Some(CARGADA)) };
-        self.adelgazar(primera, true, reloj);
-        self.repasar_en = segunda.map(|ms| reloj.mono + ms);
-    }
-
-    /// Si ya está previsto devolver lo que le sobra al motor.
-    pub fn va_a_recuperar(&self) -> bool {
-        self.repasar_en.is_some() || (self.adelgazar_en.is_some() && self.adelgazar_motor)
     }
 
     // ---- Reloj ------------------------------------------------------------------------------
@@ -643,7 +634,6 @@ impl App {
             self.cargar_en,
             self.medir_en,
             self.adelgazar_en,
-            self.repasar_en,
             self.despachar_en,
             self.registro_en,
             self.reintentar_en,
@@ -677,9 +667,6 @@ impl App {
         if vencio(&mut self.adelgazar_en) {
             let motor = std::mem::take(&mut self.adelgazar_motor);
             self.efecto(Efecto::Adelgazar { motor });
-        }
-        if vencio(&mut self.repasar_en) {
-            self.efecto(Efecto::Adelgazar { motor: true });
         }
         if vencio(&mut self.medir_en) {
             self.efecto(Efecto::Medir);
