@@ -112,14 +112,20 @@ pub enum Asunto {
     Cola {
         vuelta: u32,
     },
-    Guardada(Uri),
+    Guardada {
+        uri: Uri,
+        cuenta: u32,
+    },
     Guardar {
         uri: Uri,
         valor: bool,
         cuenta: u32,
     },
     /// Si están en «Canciones que te gustan» las que se ven.
-    Guardadas(Vec<Uri>),
+    Guardadas {
+        uris: Vec<Uri>,
+        cuenta: u32,
+    },
     Usuario {
         cuenta: u32,
     },
@@ -218,8 +224,8 @@ fn leer(asunto: &Asunto, cuerpo: &[u8]) -> Resultado<Datos> {
         Asunto::Busqueda { .. } => Datos::Resultados(Box::new(modelo::resultados(cuerpo)?)),
         Asunto::Cola { .. } => Datos::Cola(modelo::cola(cuerpo)?),
         Asunto::Dispositivos => Datos::Dispositivos(modelo::dispositivos(cuerpo)?),
-        Asunto::Guardada(_) => Datos::Guardada(modelo::guardadas(cuerpo)?.first() == Some(&true)),
-        Asunto::Guardadas(_) => Datos::Guardadas(modelo::guardadas(cuerpo)?),
+        Asunto::Guardada { .. } => Datos::Guardada(modelo::guardadas(cuerpo)?.first() == Some(&true)),
+        Asunto::Guardadas { .. } => Datos::Guardadas(modelo::guardadas(cuerpo)?),
         Asunto::Usuario { .. } => Datos::Usuario(modelo::usuario(cuerpo)?),
         Asunto::Cambio { cambio, .. } if matches!(cambio.que, EnLista::Crear { .. }) => {
             Datos::Ficha(Box::new(modelo::una_ficha(cuerpo)?))

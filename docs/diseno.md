@@ -310,7 +310,7 @@ elegirlo en los ajustes.
 | Que un programa cuele una biblioteca falsa | Solo se cargan bibliotecas de la carpeta del sistema y firmadas por Microsoft. En Linux la app no carga ninguna |
 | Que el motor quede suelto | Corre dentro de un objeto de trabajo: si la app muere, Windows lo cierra. En Linux lo cierra el núcleo |
 | Que borrar no borre | «Desconectar y borrar mis datos» espera a que el motor suelte sus archivos, borra y comprueba, también en la carpeta del otro nombre si quedó de antes. Si algo queda, lo dice. Lo que Spotify responda después a un pedido anterior se descarta |
-| Que no se mezclen dos cuentas | Cada cambio pendiente recuerda con qué permiso se pidió. Si se entra de nuevo antes de que salga, no se envía. Lo que llegue tarde de la cuenta anterior no se guarda ni se muestra |
+| Que no se mezclen dos cuentas | Cada cambio pendiente recuerda con qué permiso se pidió. Si se entra de nuevo antes de que salga, no se envía. Lo que llegue tarde de la cuenta anterior no se guarda ni se muestra. Tras «Cambiar», hasta que se entre de nuevo no se guarda ninguna canción, tampoco si se sigue sin biblioteca |
 
 Sin telemetría, sin permisos de administrador y, en Windows, con una sola dependencia externa en tiempo de ejecución
 además de las definiciones del sistema: el lector de JPEG. En Linux se suman las que hacen lo que Windows ya trae: la conexión

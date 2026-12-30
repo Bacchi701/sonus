@@ -255,7 +255,7 @@ impl App {
         if a_la_vista {
             self.gustan.extend(faltan.iter().map(|u| (*u, None)));
             let peticion = rutas::estan_guardadas(&faltan);
-            self.pedir(Asunto::Guardadas(faltan), peticion);
+            self.pedir(Asunto::Guardadas { uris: faltan, cuenta: self.cuenta }, peticion);
         }
     }
 

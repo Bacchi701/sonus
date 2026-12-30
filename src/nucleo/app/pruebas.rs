@@ -727,7 +727,7 @@ fn el_boton_de_guardar_dice_la_verdad() {
     let mut b = Banco::listo();
     b.suena(&uri(7), LISTA, 0);
     let actual = Uri::leer(&uri(7)).unwrap();
-    b.responder(|a| *a == Asunto::Guardada(actual), Ok(Datos::Guardada(false)));
+    b.responder(|a| matches!(a, Asunto::Guardada { uri, .. } if *uri == actual), Ok(Datos::Guardada(false)));
     b.hacer(|a, r| a.accionar(Accion::GuardarActual, r));
     assert_eq!(b.app.guardada, Some((actual, true)), "responde de inmediato");
     b.responder(
@@ -1038,11 +1038,11 @@ fn el_menu_sabe_si_la_cancion_esta_guardada() {
         let opciones = en_menu(b, Accion::Fila(fila));
         rotulos(&opciones).iter().find(|t| t.contains("que te gustan")).unwrap().to_string()
     };
-    let i = b.api.iter().position(|(a, _)| matches!(a, Asunto::Guardadas(_))).expect("pregunta sola");
-    let Asunto::Guardadas(uris) = &b.api[i].0 else { panic!() };
+    let i = b.api.iter().position(|(a, _)| matches!(a, Asunto::Guardadas { .. })).expect("pregunta sola");
+    let Asunto::Guardadas { uris, .. } = &b.api[i].0 else { panic!() };
     assert_eq!(uris.len(), 6, "las que se ven del grupo");
     let valores = (0..6).map(|n| n == 1).collect();
-    b.responder(|a| matches!(a, Asunto::Guardadas(_)), Ok(Datos::Guardadas(valores)));
+    b.responder(|a| matches!(a, Asunto::Guardadas { .. }), Ok(Datos::Guardadas(valores)));
     assert_eq!(dice(&mut b, 1), "Guardar en Canciones que te gustan");
     assert_eq!(dice(&mut b, 2), "Quitar de Canciones que te gustan");
     b.hacer(|a, r| a.comando(Comando::Guardar(false), r));
@@ -1053,12 +1053,12 @@ fn el_menu_sabe_si_la_cancion_esta_guardada() {
     b.api.clear();
     b.hacer(|a, r| a.rueda(600, 300, -1.0, r));
     b.avanzar(500);
-    assert!(!b.api.iter().any(|(a, _)| matches!(a, Asunto::Guardadas(_))), "{:?}", b.api);
+    assert!(!b.api.iter().any(|(a, _)| matches!(a, Asunto::Guardadas { .. })), "{:?}", b.api);
     // Lo que se guardó mientras llegaba la respuesta no se pierde.
     let mut b = buscando();
     en_menu(&mut b, Accion::Fila(1));
     b.hacer(|a, r| a.comando(Comando::Guardar(true), r));
-    b.responder(|a| matches!(a, Asunto::Guardadas(_)), Ok(Datos::Guardadas(vec![false; 6])));
+    b.responder(|a| matches!(a, Asunto::Guardadas { .. }), Ok(Datos::Guardadas(vec![false; 6])));
     assert_eq!(dice(&mut b, 1), "Quitar de Canciones que te gustan");
 }
 
@@ -1741,6 +1741,68 @@ fn al_entrar_con_otra_cuenta_se_lee_todo_de_nuevo() {
     // Las otras secciones se leen al abrirlas, aunque se hayan revisado recién.
     b.hacer(|a, r| a.poner_al_dia(Seccion::Albumes, false, r));
     assert!(b.api.iter().any(|(a, _)| de(Seccion::Albumes)(a)));
+}
+
+/// Pulsa «Cambiar» en la cuenta y después elige seguir sin biblioteca.
+fn sin_biblioteca(b: &mut Banco) {
+    b.hacer(|a, r| a.ajustar(Ajuste::Cuenta, r));
+    b.hacer(|a, r| a.accionar(Accion::Asistente(BotonAsistente::SinBiblioteca), r));
+    assert!(b.app.sesion == Sesion::SinEntrar && !b.app.en_asistente());
+}
+
+#[test]
+fn sin_cuenta_el_corazon_no_guarda_en_la_anterior() {
+    let es_pregunta = |a: &Asunto| matches!(a, Asunto::Guardada { .. } | Asunto::Guardadas { .. });
+    let sin_corazon = |b: &mut Banco| {
+        assert_eq!(b.app.guardada, None, "sin corazón no hay nada que pulsar");
+        b.hacer(|a, r| a.accionar(Accion::GuardarActual, r));
+        b.hacer(|a, r| a.guardar(Uri::leer(&uri(2)).unwrap(), true, r));
+        assert!(!b.api.iter().any(|(a, _)| es_guardar(a)), "{:?}", b.api);
+    };
+    // Lo que ya se sabía de la canción que suena.
+    let mut b = en_una_propia();
+    b.suena(&uri(2), LISTA, 0);
+    b.responder(|a| matches!(a, Asunto::Guardada { .. }), Ok(Datos::Guardada(false)));
+    assert!(b.app.guardada.is_some());
+    sin_biblioteca(&mut b);
+    sin_corazon(&mut b);
+
+    // Lo que Spotify contesta después, de la que suena y de las que estaban a la vista.
+    let mut b = en_una_propia();
+    b.app.gustan.clear();
+    b.hacer(|a, _| a.preguntar_guardadas(0, 8));
+    b.suena(&uri(2), LISTA, 0);
+    sin_biblioteca(&mut b);
+    b.responder(|a| matches!(a, Asunto::Guardadas { .. }), Ok(Datos::Guardadas(vec![false; 50])));
+    b.responder(|a| matches!(a, Asunto::Guardada { .. }), Ok(Datos::Guardada(false)));
+    sin_corazon(&mut b);
+
+    // Y la canción siguiente, que tampoco se pregunta.
+    b.api.clear();
+    b.suena(&uri(3), LISTA, 0);
+    sin_corazon(&mut b);
+    assert!(!b.api.iter().any(|(a, _)| es_pregunta(a)), "{:?}", b.api);
+
+    // Al entrar de nuevo vuelve, con lo que diga la cuenta que entró.
+    b.hacer(|a, r| a.ajustar(Ajuste::Cuenta, r));
+    b.hacer(|a, r| a.accionar(Accion::Asistente(BotonAsistente::Entrar), r));
+    b.hacer(|a, r| a.sesion(AvisoSesion::Lista, r));
+    b.responder(|a| matches!(a, Asunto::Guardada { .. }), Ok(Datos::Guardada(true)));
+    assert_eq!(b.app.guardada, Some((Uri::leer(&uri(3)).unwrap(), true)));
+    b.hacer(|a, r| a.accionar(Accion::GuardarActual, r));
+    assert!(b.api.iter().any(|(a, _)| es_guardar(a)));
+}
+
+#[test]
+fn seguir_sin_biblioteca_vale_tambien_al_abrir_de_nuevo() {
+    let mut b = Banco::listo();
+    sin_biblioteca(&mut b);
+    assert!(b.otros.contains(&Efecto::GuardarAjustes));
+    // El permiso anterior sigue en el disco.
+    let mut b = Banco::con(b.app.ajustes.clone(), true, true);
+    b.hacer(|a, r| a.abrir_ventana(MEDIDAS, r));
+    assert!(b.app.sesion == Sesion::SinEntrar && !b.app.en_asistente());
+    assert!(b.api.is_empty(), "{:?}", b.api);
 }
 
 #[test]

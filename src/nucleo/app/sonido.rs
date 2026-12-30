@@ -1025,7 +1025,8 @@ impl App {
             return;
         }
         if let Some(uri) = uri.filter(|_| self.medidas.is_some() && self.sesion == Sesion::Lista) {
-            self.pedir(Asunto::Guardada(uri), rutas::estan_guardadas(&[uri]));
+            let asunto = Asunto::Guardada { uri, cuenta: self.cuenta };
+            self.pedir(asunto, rutas::estan_guardadas(&[uri]));
         }
     }
 
@@ -1036,6 +1037,10 @@ impl App {
     }
 
     pub(super) fn guardar(&mut self, uri: Uri, guardar: bool, reloj: Reloj) {
+        // El permiso anterior puede seguir sirviendo, pero la persona dejó esa cuenta.
+        if matches!(self.sesion, Sesion::SinEntrar | Sesion::Entrando) {
+            return;
+        }
         if let Some((actual, estado)) = &mut self.guardada
             && *actual == uri
         {

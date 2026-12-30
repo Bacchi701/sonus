@@ -504,7 +504,7 @@ mod pruebas {
         let uri = Uri::leer("spotify:track:0000000000000000000001").unwrap();
         [
             pedido(Asunto::Guardar { uri, valor: true, cuenta: 0 }, rutas::guardar(&uri, true), vuelta),
-            pedido(Asunto::Guardada(uri), rutas::estan_guardadas(&[uri]), vuelta),
+            pedido(Asunto::Guardada { uri, cuenta: 0 }, rutas::estan_guardadas(&[uri]), vuelta),
         ]
     }
 
