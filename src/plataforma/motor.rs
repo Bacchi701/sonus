@@ -270,7 +270,7 @@ fn funcionar(c: &Control, volumen: u8, igualar: bool, avisar: Avisar) -> AvisoMo
         banderas: SIN_CONSOLA,
     };
     #[cfg(target_os = "linux")]
-    super::memoria::leer_de_nuevo(orden.exe);
+    super::memoria::traer_copia(orden.exe);
     let proceso = match c.lanzar(orden) {
         Ok(p) => p,
         Err(e) => return AvisoMotor::Fallo(format!("No se pudo abrir el motor: {e}.")),

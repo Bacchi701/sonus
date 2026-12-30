@@ -316,27 +316,29 @@ def comprobar(bien, que):
 
 
 def memoria(pid):
+    """Lo que cuenta la app, que son los datos; lo que muestra el Monitor del sistema de Plasma, que suma además las copias de lo
+    que está en el disco; y lo que quedó comprimido. En MB."""
     try:
         texto = Path(f"/proc/{pid}/smaps_rollup").read_text()
     except OSError:
         return None
     valor = lambda clave: int(re.search(rf"^{clave}:\s+(\d+) kB", texto, re.M)[1]) / 1024
-    return {"pss": valor("Pss"), "residente": valor("Rss"), "propia": valor("Pss_Anon"), "apartada": valor("SwapPss")}
+    return {"datos": valor("Pss") - valor("Pss_File"), "monitor": valor("Pss"), "apartada": valor("SwapPss")}
 
 
 def medir(etiqueta, segundos=6, app=None, total=None):
-    """Lo que muestra el Monitor del sistema de Plasma, en muestras de un segundo. Se queda con la mayor."""
+    """Lo que ocupan la app y el motor, en muestras de un segundo. Se queda con la mayor."""
     muestras = []
     for _ in range(1 if A.rapido else segundos):
         partes = {"app": [memoria(APP.pid)], "motor": [memoria(p) for p in motores()]}
-        muestras.append({c: sum(m["pss"] for m in p if m) for c, p in partes.items()})
+        muestras.append({(c, que): sum(m[que] for m in p if m) for c, p in partes.items() for que in ("datos", "monitor")})
         time.sleep(1)
-    r = {c: round(max(m[c] for m in muestras), 2) for c in ("app", "motor")}
-    propia = memoria(APP.pid)
+    mayor = {c: round(max(m[c] for m in muestras), 2) for c in muestras[0]}
+    r = {c: mayor[c, "datos"] for c in ("app", "motor")}
     RESULTADOS[etiqueta] = r
     print(
         f"{etiqueta}: app {r['app']} MB, motor {r['motor']} MB. "
-        f"La app sin repartir lo compartido: {propia['residente']:.1f} MB; de datos propios: {propia['propia']:.1f} MB",
+        f"En el Monitor de Plasma: app {mayor['app', 'monitor']} MB, motor {mayor['motor', 'monitor']} MB",
         flush=True,
     )
     if app and not A.rapido:
@@ -526,15 +528,18 @@ def recorrido():
 
 
 def en_calma():
-    """En la bandeja, atender algo trae a la RAM partes del programa. Cuando ya no pasa nada más, la app las suelta."""
+    """En la bandeja, atender algo trae a la RAM partes del programa. Cuando ya no pasa nada más, la app las suelta.
+
+    No se cuentan en lo que ella muestra, pero sí en el Monitor de Plasma.
+    """
     for _ in range(2):
         tecla_multimedia()
         time.sleep(1.5)
-    ocupada = ahora = memoria(APP.pid)["pss"]
+    ocupada = ahora = memoria(APP.pid)["monitor"]
     inicio = time.time()
     while ahora > 2 and time.time() - inicio < 15:
         time.sleep(0.5)
-        ahora = memoria(APP.pid)["pss"]
+        ahora = memoria(APP.pid)["monitor"]
     demora = f"a los {time.time() - inicio:.0f} s de usar el teclado"
     comprobar(ahora <= 2, f"en la bandeja, {demora} baja de {ocupada:.1f} a {ahora:.1f} MB")
 
@@ -1098,33 +1103,34 @@ def por_generaciones():
 
 
 def crecer_y_volver(reposo):
-    """El motor vuelve a cargar su programa entero, como al cambiar de canción, con la ventana abierta."""
+    """El motor empieza a guardar más datos con la ventana abierta y sin que haya empezado una canción."""
     por_generaciones()
     grupo = Path("/sys/fs/cgroup" + Path(f"/proc/{APP.pid}/cgroup").read_text().strip().removeprefix("0::"))
-    # Leer la memoria de un programa desde fuera se la trae a la RAM. Quien la lee entra un momento al grupo de la app:
-    # lo que se trae del disco se le cuenta al grupo de quien lo pidió, y el motor lo habría pedido él mismo.
-    traer = (
-        "import sys\n"
+    # Se escribe desde fuera en el final de un montón, que el motor tiene reservado y todavía no usa. Son ceros, que es lo que él
+    # espera encontrar ahí si algún día lo ocupa. Quien escribe entra al grupo de la app, para que se le cuente a ella.
+    llenar = (
+        "import re, sys\n"
         "open(sys.argv[1] + '/cgroup.procs', 'w').write('0')\n"
         "for p in sys.argv[2:]:\n"
-        "    m = open(f'/proc/{p}/mem', 'rb', 0)\n"
         "    for l in open(f'/proc/{p}/maps'):\n"
-        "        if l.rstrip().endswith('/soloist'):\n"
-        "            a, b = (int(n, 16) for n in l.split()[0].split('-'))\n"
-        "            for d in range(a, b, 4096):\n"
-        "                try: m.seek(d); m.read(1)\n"
-        "                except OSError: pass\n"
+        "        zona = re.match(r'(\\w+)-(\\w+) ---p \\S+ \\S+ 0 *$', l)\n"
+        "        if zona and int(zona[2], 16) - int(zona[1], 16) > 40 << 20:\n"
+        "            m = open(f'/proc/{p}/mem', 'r+b', 0)\n"
+        "            for d in range(1, (20 << 20) // 4096 + 1):\n"
+        "                m.seek(int(zona[2], 16) - d * 4096); m.write(b'\\0' * 4096)\n"
+        "            sys.exit()\n"
+        "sys.exit('no tiene dónde')\n"
     )
-    fallo = sudo("python3", "-c", traer, grupo, *motores())
+    fallo = sudo("python3", "-c", llenar, grupo, *motores())
     crecido = medir("motor real, crecido", 2)["motor"]
     comprobar(crecido > reposo + 10, f"el motor creció de {reposo} a {crecido} MB {fallo}")
-    motor = lambda: sum(memoria(p)["pss"] for p in motores())
+    motor = lambda: sum(memoria(p)["datos"] for p in motores())
     inicio = time.time()
     while motor() > reposo + 6 and time.time() - inicio < 150:
         time.sleep(1)
     quedo, demora = medir("motor real, tras crecer con la ventana abierta", 2)["motor"], time.time() - inicio
     comprobar(quedo <= reposo + 6, f"lo recupera sin cerrar la ventana: {quedo} MB a los {demora:.0f} s")
-    # Lo que se le quitó tiene que seguir a mano: si no, lo que se le pida después espera al disco.
+    # Su programa tiene que seguir a mano: si no, lo que se le pida después espera al disco.
     lecturas, dicho = volver_a_usar(grupo)
     print(f"tras recuperar, {dicho}; la segunda vez, {volver_a_usar(grupo)[1]}", flush=True)
     comprobar(lecturas <= 40 and saluda() == "Sonus", f"y lo próximo que hace no espera al disco ({lecturas} lecturas)")
@@ -1164,7 +1170,7 @@ def con_musica():
     motor.parent.mkdir()
     with motor.open("wb") as f:
         f.write(propio + os.urandom((35 << 20) - len(propio)))
-        # Mientras no llegue al disco, la app no puede leerlo de nuevo, y lo que ocupa se le seguiría contando a esta prueba.
+        # Si no llega al disco antes de partir, el sistema lo escribe mientras se mide.
         os.fsync(f.fileno())
     motor.chmod(0o755)
     ENTORNO = antes | {"SONUS_MOTOR": str(motor), "SONUS_RAM_CON_MUSICA": "1"}
@@ -1174,13 +1180,13 @@ def con_musica():
 
     def seguir(segundos):
         """Lo que ocupa en cada segundo."""
-        inicio, cifras, datos = time.time(), [], []
+        inicio, cifras, monitor = time.time(), [], []
         for s in range(segundos):
             ahora = [memoria(p) for p in motores()]
-            cifras.append(round(sum(m["pss"] for m in ahora)))
-            datos.append(round(sum(m["propia"] for m in ahora)))
+            cifras.append(round(sum(m["datos"] for m in ahora)))
+            monitor.append(round(sum(m["monitor"] for m in ahora)))
             time.sleep(max(0, inicio + s + 1 - time.time()))
-        print("MB por segundo:", *cifras, "\n  de eso, datos:", *datos, flush=True)
+        print("MB por segundo:", *cifras, "\n  en el Monitor de Plasma:", *monitor, flush=True)
         return cifras
 
     # Al empezar una canción se mira al motor y se le quita lo que no usa: lo primero a los 7 segundos y medio, y lo último a los
@@ -1193,10 +1199,9 @@ def con_musica():
     for cual, cifras in (("primera", primera), ("siguiente", siguiente)):
         al_partir, despues = max(cifras[:6]), max(cifras[9:])
         que = f"con la {cual}, el motor sube a {al_partir} MB, y desde los 9 segundos no pasa de {despues}"
-        comprobar(al_partir > 25 and despues <= 28, que)
-    # Con un núcleo 7.3 o más nuevo son unos 5 menos. Los anteriores no protegen lo que vieron usarse una sola vez de un
-    # programa: lo botan, y vuelve ocupando el doble.
-    comprobar(max(siguiente[28:]) <= 26, f"y cuando ya cargó, de {max(siguiente[28:])}")
+        # Antes de la primera nunca se le ha quitado nada.
+        comprobar(al_partir > (20 if cifras is primera else 0) and despues <= 14, que)
+    comprobar(max(siguiente[28:]) <= 10, f"y cuando ya cargó, de {max(siguiente[28:])}")
     demoras = re.findall(r"en (\d+) µs", next(Path(ENTORNO["SONUS_DATOS"]).rglob("motor.log")).read_text())
     comprobar(int(demoras[-1]) < 20_000, f"sin que la canción espere al disco ({', '.join(demoras)} µs)")
     cerrar(A.app)
@@ -1239,7 +1244,7 @@ def de_verdad():
     print(Path(f"/proc/{APP.pid}/cgroup").read_text().strip(), flush=True)
     esperar(lambda: len(motores()) >= 2, 30, "el motor otra vez")
     medir("motor real, recién encendido")
-    # A los 3 segundos de abrir la ventana se empieza a mirar qué está usando, y a los 10 y medio se devuelve lo demás.
+    # A los 3 segundos de abrir la ventana se empieza a mirar qué está usando, y a los 10 y medio se aparta lo demás.
     time.sleep(12)
     queda = medir("motor real, después de devolver lo que no usa")["motor"]
     comprobar(queda < 4 and saluda() == "Sonus", f"el motor devuelve la memoria que no usa ({queda} MB) y sigue atendiendo")

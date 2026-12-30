@@ -1,10 +1,11 @@
 //! Cuánta memoria ocupa cada proceso y cómo devolver la que ya no se usa.
 //!
-//! La cifra que cuenta es la columna Memoria del Monitor del sistema de Plasma, que los demás monitores llaman
-//! PSS: lo que ocupa el proceso, con cada página compartida repartida entre los programas que la usan.
+//! La cifra cuenta lo mismo que en Windows: los datos de cada proceso que están en la RAM. Quedan fuera las copias de lo que
+//! está en el disco, como el propio programa, porque el sistema las suelta solo cuando le falta memoria. El Monitor del sistema
+//! de Plasma sí las cuenta, y por eso muestra más.
 
 use std::fs::{self, File};
-use std::io::{self, BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Write};
 use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::sync::{Condvar, Mutex};
@@ -14,8 +15,8 @@ use std::time::{Duration, Instant};
 /// Cómo se le quita al motor lo que no usa, en dos vueltas. De cada una: cuánto se espera antes de empezar a mirarlo y, desde ahí,
 /// cada cuánto se pide y qué parte de lo que no ha tocado, en tanto por ciento.
 ///
-/// El motor repite lo suyo cada unos 5 segundos. Si se mira menos que eso, parece que le sobra lo que todavía usa: se le quita,
-/// vuelve enseguida, y vuelve ocupando más, porque el sistema trae cada página de su programa con las vecinas.
+/// El motor repite lo suyo cada unos 5 segundos. Si se mira menos que eso, parece que le sobra lo que todavía usa: se le quita, y
+/// vuelve enseguida.
 ///
 /// La primera vuelta le saca pronto lo que usó para empezar la canción, y la segunda, lo de la canción anterior. Se pide por partes
 /// porque quien elige qué soltar es el núcleo, y solo respeta de verdad lo que ha visto usarse dos veces: una por pedido.
@@ -26,12 +27,10 @@ const VUELTAS: [(Duration, &[(Duration, u64)]); 2] = [
         &[(Duration::from_secs(6), 30), (Duration::from_secs(5), 50), (Duration::from_secs(5), 100)],
     ),
 ];
-/// Un pedido tan chico no suelta nada que importe, pero hace que el núcleo anote qué se ha usado hasta ahí.
+/// Un pedido tan chico no aparta nada que importe, pero hace que el núcleo anote qué se ha usado hasta ahí.
 const POCO: u64 = 4096;
 /// Por menos datos que estos no vale la pena molestar.
 const DATOS_MINIMO: u64 = 1024 * 1024;
-/// Ni por menos copias que estas: para que sigan a mano hay que leer de nuevo el programa entero.
-const COPIAS_MINIMO: u64 = 4 * 1024 * 1024;
 /// Cuánto tiene que crecer el motor para volver a recuperar lo que no usa.
 const CRECIDA: u64 = 8 * 1024 * 1024;
 /// Lo menos que pasa entre una vez y la siguiente.
@@ -39,7 +38,7 @@ const ENTRE_RECUPERACIONES: Duration = Duration::from_secs(120);
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Medida {
-    /// Lo que muestra el Monitor del sistema.
+    /// Sus datos. Lo que comparte con otro programa, como la imagen de la ventana con el escritorio, va repartido entre los dos.
     pub privada: u64,
     /// Contando enteras las páginas que se comparten con otros programas.
     pub total: u64,
@@ -64,7 +63,8 @@ fn renglon(texto: &str, clave: &str) -> Option<u64> {
 /// Entiende `/proc/<id>/smaps_rollup`.
 fn leer(texto: &str) -> Option<Medida> {
     Some(Medida {
-        privada: renglon(texto, "Pss")?,
+        // Los núcleos anteriores al 5.3 no dicen cuánto es de archivos.
+        privada: renglon(texto, "Pss")?.saturating_sub(renglon(texto, "Pss_File").unwrap_or(0)),
         total: renglon(texto, "Rss")?,
         reservada: renglon(texto, "Anonymous")? + renglon(texto, "Swap").unwrap_or(0),
     })
@@ -135,8 +135,8 @@ fn iguales_al_disco(lineas: impl Iterator<Item = String>) -> Vec<(usize, usize)>
 // Un programa no puede soltar memoria de otro. Pero el escritorio pone cada programa que abre en un grupo (un cgroup),
 // con todo lo que ese programa lance, y a la persona dueña del grupo el núcleo le acepta que recupere su memoria.
 
-/// Hace que el sistema recupere lo que el motor y la app tienen en la RAM sin usarlo. Son copias de lo que está en el disco,
-/// como el programa del motor, que se carga casi entero al partir. Y son datos, como la canción que todavía no suena.
+/// Hace que el sistema aparte, comprimidos, los datos que el motor y la app tienen en la RAM sin usarlos. Por ejemplo, la canción
+/// que todavía no suena.
 ///
 /// Toma unos 25 segundos. Si se pide de nuevo mientras tanto, porque empezó otra canción, se parte otra vez.
 pub fn recuperar(motor: Vec<u32>) {
@@ -249,10 +249,10 @@ impl Vigia {
 
 /// `cabe` es cuántos datos se pueden apartar. `esperar` contesta si hay que seguir.
 fn recuperar_en(grupo: &Path, procesos: &[u32], cabe: u64, esperar: &mut dyn FnMut(Duration) -> bool) {
+    if cabe < DATOS_MINIMO {
+        return;
+    }
     let Ok(pedido) = File::options().write(true).open(grupo.join("memory.reclaim")) else { return };
-    // Los núcleos anteriores al 6.9 no entienden el pedido, y ahí todo queda como estaba.
-    let pedir =
-        |cuanto: u64, de_que: &str| (&pedido).write_all(format!("{cuanto} swappiness={de_que}\n").as_bytes());
     for (antes, partes) in VUELTAS {
         if !esta_solo(grupo, procesos) || !esperar(antes) {
             return;
@@ -262,44 +262,22 @@ fn recuperar_en(grupo: &Path, procesos: &[u32], cabe: u64, esperar: &mut dyn FnM
             if !esperar(*vistazo) || !esta_solo(grupo, procesos) {
                 return;
             }
-            let mut visto = Visto::default();
-            for uno in procesos.iter().filter_map(|id| mirar(*id)) {
-                visto.copias_usadas += uno.copias_usadas;
-                visto.datos_sin_usar += uno.datos_sin_usar;
+            let sobran = procesos.iter().filter_map(|id| datos_sin_tocar(*id)).sum::<u64>().min(cabe);
+            let cuanto = if sobran >= DATOS_MINIMO { sobran * parte / 100 } else { POCO };
+            // Después del último pedido de la vuelta ya no hay para qué anotar.
+            if cuanto == POCO && *parte == 100 {
+                continue;
             }
-            let datos = visto.datos_sin_usar.min(cabe);
-            if datos >= DATOS_MINIMO {
-                pedir_datos(datos * parte / 100, pedir);
-            } else if *parte < 100 {
-                let _ = pedir(POCO, "0");
-            }
-            if *parte == 100 {
-                devolver_copias(grupo, procesos, visto.copias_usadas, pedir);
+            // Solo datos. Las copias de lo que está en el disco se quedan: soltarlas no ahorra nada, y después habría que
+            // leerlas otra vez. Los núcleos anteriores al 6.17 no saben elegir, contestan que el pedido está mal y ahí todo
+            // queda como estaba. Si contestan otra cosa es que encontraron menos de lo pedido.
+            let respuesta = (&pedido).write_all(format!("{cuanto} swappiness=max\n").as_bytes());
+            if respuesta.is_err_and(|e| e.raw_os_error() == Some(libc::EINVAL)) {
+                return;
             }
         }
         // Para hacer esto volvieron a la RAM algunas partes de este programa.
         adelgazar();
-    }
-}
-
-/// Pide las copias de lo que está en el disco que nadie tocó mientras se miraba.
-fn devolver_copias(grupo: &Path, procesos: &[u32], usadas: u64, pedir: impl Fn(u64, &str) -> io::Result<()>) {
-    let estado = fs::read_to_string(grupo.join("memory.stat")).unwrap_or_default();
-    let Some(copias) = sobrante(&estado, usadas) else { return };
-    if pedir(copias, "0").is_err_and(|e| e.raw_os_error() == Some(libc::EINVAL)) {
-        return;
-    }
-    // Windows deja a mano lo que le quita a un programa. Linux bota las copias, y lo primero que hiciera el motor después
-    // tendría que esperar al disco: la próxima canción, por ejemplo. La que se trae no se le cuenta a nadie, y el sistema la
-    // suelta si le falta RAM.
-    procesos.iter().for_each(|id| traer_copia(Path::new(&format!("/proc/{id}/exe"))));
-}
-
-/// Los núcleos que no entienden «max» contestan que el pedido está mal. Con 200, lo más que aceptan, parten por los datos solo si
-/// no quedan copias del disco que soltar.
-fn pedir_datos(cuanto: u64, pedir: impl Fn(u64, &str) -> io::Result<()>) {
-    if pedir(cuanto, "max").is_err_and(|e| e.raw_os_error() == Some(libc::EINVAL)) {
-        let _ = pedir(cuanto, "200");
     }
 }
 
@@ -338,84 +316,32 @@ fn empezar_a_mirar(id: u32) {
     let _ = fs::write(format!("/proc/{id}/clear_refs"), "1");
 }
 
-/// Lo que se vio de la memoria de un proceso desde que se lo empezó a mirar.
-#[derive(Debug, Default, PartialEq, Eq)]
-struct Visto {
-    /// De lo que leyó del disco, lo que tocó.
-    copias_usadas: u64,
-    /// De sus datos, lo que no tocó.
-    datos_sin_usar: u64,
-}
-
-fn mirar(id: u32) -> Option<Visto> {
+/// De los datos que un proceso tiene en la RAM, los que no tocó desde que se lo empezó a mirar.
+fn datos_sin_tocar(id: u32) -> Option<u64> {
     let mapas = File::open(format!("/proc/{id}/smaps")).ok()?;
-    Some(entender(BufReader::new(mapas).lines().map_while(Result::ok)))
+    Some(sin_tocar(BufReader::new(mapas).lines().map_while(Result::ok)))
 }
 
 /// Entiende `/proc/<id>/smaps`.
-fn entender(lineas: impl Iterator<Item = String>) -> Visto {
-    let (mut visto, mut del_disco, mut residente, mut tocada) = (Visto::default(), false, 0, 0);
+fn sin_tocar(lineas: impl Iterator<Item = String>) -> u64 {
+    let (mut suma, mut tocada) = (0, 0);
     for l in lineas {
         let mut partes = l.split_ascii_whitespace();
-        let Some(primera) = partes.next() else { continue };
-        let Some(clave) = primera.strip_suffix(':') else {
-            let archivo = partes.nth(4).unwrap_or_default();
-            del_disco =
-                archivo.starts_with('/') && !["/memfd:", "/dev/"].iter().any(|a| archivo.starts_with(a));
-            continue;
-        };
+        let clave = partes.next().unwrap_or_default();
         let valor = partes.next().and_then(|n| n.parse::<u64>().ok()).unwrap_or(0) * 1024;
         match clave {
-            "Rss" => residente = valor,
-            "Referenced" => tocada = valor,
-            // Lo que el programa cambió de un archivo ya no es una copia, es un dato. No se sabe cuál de los dos tocó, así que
-            // en ambos se supone que fue ese.
-            "Anonymous" => {
-                visto.datos_sin_usar += valor.saturating_sub(tocada);
-                if del_disco {
-                    visto.copias_usadas += tocada.min(residente.saturating_sub(valor));
-                }
-            }
+            "Referenced:" => tocada = valor,
+            // En una zona puede haber datos y copias de un archivo. No se sabe cuáles tocó, así que se supone que fueron los datos.
+            "Anonymous:" => suma += valor.saturating_sub(tocada),
             _ => {}
         }
     }
-    visto
+    suma
 }
 
-/// Cuánto pedirle al núcleo según `memory.stat`: lo leído del disco, menos todo lo que se está usando.
-fn sobrante(estado: &str, usado: u64) -> Option<u64> {
-    let valor = |clave: &str| {
-        estado.lines().find_map(|l| l.strip_prefix(clave)?.strip_prefix(' ')?.trim().parse::<u64>().ok())
-    };
-    // Las imágenes que se comparten con el escritorio cuentan como archivos, pero no están en el disco.
-    let imagenes = valor("shmem")?;
-    let sin_usar = |clave| Some(valor(clave)?.saturating_sub(imagenes).saturating_sub(usado));
-    // Lo que ningún programa tiene abierto no se le cuenta a ninguno, así que por eso solo no vale la pena.
-    if sin_usar("file_mapped")? < COPIAS_MINIMO {
-        return None;
-    }
-    sin_usar("file")
-}
-
-/// Trae a la RAM el programa del motor, para que no parta leyéndolo a saltos. Si el sistema ya guardaba una copia la suelta
-/// antes: al leerse de nuevo se le cuenta a este grupo, que es la única manera de poder recuperarla después. Lo que se leyó
-/// antes de abrir la app se le cuenta a otro.
-pub fn leer_de_nuevo(programa: &Path) {
-    if grupo().is_some_and(|g| esta_solo(&g, &[std::process::id()])) {
-        soltar_copia(programa);
-    }
-    traer_copia(programa);
-}
-
-fn soltar_copia(ruta: &Path) {
-    if let Ok(f) = File::open(ruta) {
-        unsafe { libc::posix_fadvise(f.as_raw_fd(), 0, 0, libc::POSIX_FADV_DONTNEED) };
-    }
-}
-
-/// Le pide al sistema una copia en la RAM de un archivo entero. No espera a que la termine, y lo que ya tenía no lo lee otra
-/// vez.
-fn traer_copia(ruta: &Path) {
+/// Le pide al sistema una copia en la RAM de un archivo entero, como el programa del motor, para que no parta leyéndolo a saltos.
+/// No espera a que la termine, y lo que ya tenía no lo lee otra vez.
+pub fn traer_copia(ruta: &Path) {
     /// De un pedido más grande el núcleo puede leer solo el comienzo.
     const TROZO: i64 = 128 * 1024;
     let Ok(f) = File::open(ruta) else { return };
@@ -436,9 +362,11 @@ mod pruebas {
     fn entiende_lo_que_dice_el_sistema() {
         let texto = "559c5a0f0000-7ffd3b5f1000 ---p 00000000 00:00 0    [rollup]\n\
                      Rss:                2464 kB\nPss:                 321 kB\nPss_Dirty:            90 kB\n\
+                     Pss_Anon:            100 kB\nPss_File:            200 kB\nPss_Shmem:            21 kB\n\
                      Anonymous:           100 kB\nSwap:                  8 kB\nSwapPss:               8 kB\n";
         let kb = 1024;
-        assert_eq!(leer(texto), Some(Medida { privada: 321 * kb, total: 2464 * kb, reservada: 108 * kb }));
+        // Como en Windows, las copias de archivos del disco no cuentan. La imagen que comparte con el escritorio va a medias.
+        assert_eq!(leer(texto), Some(Medida { privada: 121 * kb, total: 2464 * kb, reservada: 108 * kb }));
         assert_eq!(leer(""), None);
     }
 
@@ -480,31 +408,7 @@ mod pruebas {
     }
 
     #[test]
-    fn solo_sobra_lo_que_esta_tambien_en_el_disco_y_nadie_toca() {
-        let mb = 1024 * 1024;
-        // Además de sus datos, el grupo tiene 3 MB en imágenes que comparte con el escritorio.
-        let sobra = |leido: u64, abierto: u64, usado: u64| {
-            let (leido, abierto) = ((leido + 3) * mb, (abierto + 3) * mb);
-            let estado = format!("anon {}\nfile {leido}\nshmem {}\nfile_mapped {abierto}\n", 9 * mb, 3 * mb);
-            sobrante(&estado, usado)
-        };
-        assert_eq!(sobra(21, 21, 2 * mb), Some(19 * mb));
-        assert_eq!(sobra(21, 21, 17 * mb), Some(4 * mb));
-        assert_eq!(
-            sobra(21, 21, 17 * mb + 1),
-            None,
-            "por tan poco no vale la pena leer de nuevo el programa entero"
-        );
-        assert_eq!(sobra(21, 21, 30 * mb), None);
-        assert_eq!(sobrante("", 0), None);
-        // Las copias que quedaron a mano no se le cuentan a ningún programa: por ellas no se vuelve a empezar. Pero si hay
-        // algo más que soltar se piden también, porque el núcleo parte por lo que nadie tiene abierto.
-        assert_eq!(sobra(40, 2, 2 * mb), None);
-        assert_eq!(sobra(40, 24, 2 * mb), Some(38 * mb));
-    }
-
-    #[test]
-    fn distingue_las_copias_del_disco_de_los_datos_y_lo_que_se_usa_de_cada_uno() {
+    fn solo_sobran_los_datos_que_no_toco() {
         // El programa del motor, con una parte corregida al partir; sus datos; y una imagen que comparte.
         let mapas = "\
 55e0a0000000-55e0a2000000 r-xp 00000000 00:1f 42                         /home/x/mi música/soloist
@@ -528,11 +432,7 @@ Rss:                4096 kB
 Referenced:         4096 kB
 Anonymous:             0 kB
 ";
-        let visto = entender(mapas.lines().map(String::from));
-        assert_eq!(
-            visto,
-            Visto { copias_usadas: (3072 + 256) * 1024, datos_sin_usar: (14336 + 2048) * 1024 }
-        );
+        assert_eq!(sin_tocar(mapas.lines().map(String::from)), (14336 + 2048) * 1024);
     }
 
     #[test]
@@ -665,17 +565,12 @@ Anonymous:             0 kB
         }
     }
 
-    /// Lo que el grupo de mentira dice que leyó del disco.
-    const LEIDO: u64 = 1 << 32;
-
     /// Un grupo de mentira, con los archivos que pone el sistema en uno de verdad.
     fn grupo_de_mentira(nombre: &str, procesos: &[u32]) -> PathBuf {
         let carpeta = std::env::temp_dir().join(format!("sonus-grupo-{nombre}-{}", std::process::id()));
         fs::create_dir_all(&carpeta).unwrap();
         let lista: String = procesos.iter().map(|id| format!("{id}\n")).collect();
         fs::write(carpeta.join("cgroup.procs"), lista).unwrap();
-        let estado = format!("file {LEIDO}\nshmem 0\nfile_mapped {LEIDO}\n");
-        fs::write(carpeta.join("memory.stat"), estado).unwrap();
         fs::write(carpeta.join("memory.reclaim"), "").unwrap();
         carpeta
     }
@@ -693,14 +588,9 @@ Anonymous:             0 kB
         assert!(antes > 4 << 20 && tocado() < antes / 2, "se empezó a mirar de nuevo: {antes}");
         // De los datos se pide de a poco: una parte, la mitad de lo que quede y al final todo. Aquí no se le quita nada de verdad,
         // así que siempre quedan los mismos.
-        let todo = pedidos[1].0;
+        let todo = pedidos[1];
         assert!((4 << 20..6 << 20).contains(&todo), "{todo}");
-        let datos = |tanto: u64| (todo * tanto / 100, "max".to_string());
-        // Las copias de `sh` las pueden estar usando también las demás pruebas.
-        let copias = |p: &(u64, String)| LEIDO - p.0 < 4 << 20 && p.1 == "0";
-        assert_eq!(pedidos[..2], [datos(30), datos(100)]);
-        assert_eq!(pedidos[3..6], [datos(30), datos(50), datos(100)]);
-        assert!(pedidos.len() == 7 && copias(&pedidos[2]) && copias(&pedidos[6]), "{pedidos:?}");
+        assert_eq!(pedidos, [30, 100, 30, 50, 100].map(|tanto| todo * tanto / 100));
         fs::remove_dir_all(carpeta).unwrap();
     }
 
@@ -708,40 +598,41 @@ Anonymous:             0 kB
     fn no_aparta_mas_datos_de_los_que_caben() {
         let otro = Dormido::nuevo(Path::new("sh"));
         let carpeta = grupo_de_mentira("estrecho", &[otro.id()]);
-        let datos = |cabe: u64| -> Vec<u64> {
-            let pedidos = pedidos(&carpeta, &otro, cabe).into_iter();
-            pedidos.filter_map(|(cuanto, de_que)| (de_que == "max").then_some(cuanto)).collect()
-        };
-        assert_eq!(datos(3 << 20).iter().max(), Some(&(3 << 20)));
-        assert!(datos(1 << 10).is_empty(), "por tan poco no vale la pena");
-        assert!(datos(0).is_empty(), "aquí los datos irían a dar al disco");
-        // Las copias se devuelven igual. A mitad de camino se pide apenas un poco, para que el núcleo anote lo que se usó.
-        let pedidas = pedidos(&carpeta, &otro, 0);
-        let poco = |p: &(u64, String)| *p == (POCO, "0".to_string());
-        assert_eq!(
-            pedidas.iter().map(poco).collect::<Vec<_>>(),
-            [true, false, true, true, false],
-            "{pedidas:?}"
-        );
-        // Y los datos, aunque no sobren copias del disco.
-        fs::write(carpeta.join("memory.stat"), "file 0\nshmem 0\nfile_mapped 0\n").unwrap();
-        assert_eq!(datos(3 << 20).iter().max(), Some(&(3 << 20)));
+        assert_eq!(pedidos(&carpeta, &otro, 3 << 20).iter().max(), Some(&(3 << 20)));
+        // Por tan poco no vale la pena ni mirar. Y donde no hay zram, los datos irían a dar al disco.
+        for cabe in [1 << 10, 0] {
+            let mut esperas = 0;
+            recuperar_en(&carpeta, &[otro.id()], cabe, &mut |_| {
+                esperas += 1;
+                true
+            });
+            assert_eq!(esperas, 0);
+        }
         fs::remove_dir_all(carpeta).unwrap();
     }
 
-    fn pedidos(carpeta: &Path, otro: &Dormido, cabe: u64) -> Vec<(u64, String)> {
+    #[test]
+    fn si_casi_no_sobra_nada_solo_hace_que_el_nucleo_anote_lo_que_se_uso() {
+        let yo = std::process::id();
+        let carpeta = grupo_de_mentira("justo", &[yo]);
+        // Los procesos que ya terminaron no tienen nada.
+        fs::write(carpeta.join("cgroup.procs"), "").unwrap();
+        recuperar_en(&carpeta, &[u32::MAX], u64::MAX, &mut |_| true);
+        assert_eq!(todo_lo_pedido(&carpeta), [POCO; 3], "uno por cada pedido a medio camino");
+        fs::remove_dir_all(carpeta).unwrap();
+    }
+
+    fn pedidos(carpeta: &Path, otro: &Dormido, cabe: u64) -> Vec<u64> {
         fs::write(carpeta.join("memory.reclaim"), "").unwrap();
         recuperar_en(carpeta, &[otro.id()], cabe, &mut |_| true);
         todo_lo_pedido(carpeta)
     }
 
-    /// Lo que se le pidió al núcleo: cuánto, y si son copias del disco (0) o datos (max).
-    fn todo_lo_pedido(carpeta: &Path) -> Vec<(u64, String)> {
+    /// Cuánto se le pidió al núcleo cada vez. Siempre tienen que ser solo datos: soltar las copias de lo que está en el disco no
+    /// ahorra nada, y después habría que leerlas de nuevo.
+    fn todo_lo_pedido(carpeta: &Path) -> Vec<u64> {
         let pedido = fs::read_to_string(carpeta.join("memory.reclaim")).unwrap();
-        let entender = |l: &str| {
-            let (cuanto, de_que) = l.split_once(" swappiness=")?;
-            Some((cuanto.parse().ok()?, de_que.to_string()))
-        };
+        let entender = |l: &str| l.strip_suffix(" swappiness=max")?.parse().ok();
         pedido.lines().map(|l| entender(l).unwrap_or_else(|| panic!("{pedido:?}"))).collect()
     }
 
@@ -752,13 +643,13 @@ Anonymous:             0 kB
     fn mira_el_tiempo_que_el_motor_tarda_en_repetir_lo_suyo() {
         let otro = Dormido::nuevo(Path::new("sh"));
         let carpeta = grupo_de_mentira("rato", &[otro.id()]);
-        // Cada cosa que hace, en orden: esperar tantos segundos, o pedir tantos bytes de algo.
+        // Cada cosa que hace, en orden: esperar tantos segundos, o pedir tantos bytes.
         let (mut hechos, mut leidos) = (vec![], 0);
         let mut anotar = |espera: Option<Duration>| {
             let pedidos = todo_lo_pedido(&carpeta);
-            hechos.extend(pedidos[leidos..].iter().map(|(cuanto, de_que)| (0.0, *cuanto, de_que.clone())));
+            hechos.extend(pedidos[leidos..].iter().map(|cuanto| (0.0, *cuanto)));
             leidos = pedidos.len();
-            hechos.extend(espera.map(|e| (e.as_secs_f32(), 0, String::new())));
+            hechos.extend(espera.map(|e| (e.as_secs_f32(), 0)));
         };
         recuperar_en(&carpeta, &[otro.id()], u64::MAX, &mut |cuanto| {
             anotar(Some(cuanto));
@@ -766,14 +657,15 @@ Anonymous:             0 kB
         });
         anotar(None);
         assert!(hechos.iter().map(|h| h.0).sum::<f32>() < 30.0, "{hechos:?}");
-        // La primera espera de cada vuelta es antes de empezar a mirar. Las vueltas terminan pidiendo copias.
-        let vueltas: Vec<_> = hechos.split_inclusive(|(_, cuanto, _)| *cuanto > 1 << 30).collect();
+        // La primera espera de cada vuelta es antes de empezar a mirar. Las vueltas terminan pidiendo todo lo que sobra.
+        let todo = hechos.iter().map(|h| h.1).max().unwrap();
+        let vueltas: Vec<_> = hechos.split_inclusive(|(_, cuanto)| *cuanto == todo).collect();
         assert_eq!(vueltas.len(), 2);
         for vuelta in &vueltas {
             assert!(vuelta[1..].iter().map(|h| h.0).sum::<f32>() > CADA, "{vuelta:?}");
             // Lo primero se pide antes de tiempo, y por eso es poco.
-            let partes: Vec<_> = vuelta.iter().filter(|h| h.2 == "max").collect();
-            assert!(partes[0].1 < partes.last().unwrap().1 / 3, "{vuelta:?}");
+            let primero = vuelta.iter().find(|h| h.1 > 0).unwrap();
+            assert!(primero.1 < todo / 3, "{vuelta:?}");
         }
         // Lo último de la canción se pide con calma: entre un pedido y otro el motor alcanza a usar todo lo suyo.
         assert!(vueltas[1][1..].iter().all(|h| h.0 == 0.0 || h.0 >= CADA), "{:?}", vueltas[1]);
@@ -829,19 +721,19 @@ Anonymous:             0 kB
     }
 
     #[test]
-    fn a_los_nucleos_que_no_entienden_solo_datos_se_les_pide_como_antes() {
-        let pedidos = |contesta: i32| {
-            let hechos = std::cell::RefCell::new(vec![]);
-            pedir_datos(4096, |cuanto, de_que| {
-                hechos.borrow_mut().push((cuanto, de_que.to_string()));
-                if de_que == "max" { Err(io::Error::from_raw_os_error(contesta)) } else { Ok(()) }
-            });
-            hechos.into_inner()
-        };
-        let (max, de_antes) = ((4096, "max".to_string()), (4096, "200".to_string()));
-        assert_eq!(pedidos(libc::EINVAL), [max.clone(), de_antes]);
-        // Así contesta cuando encontró menos de lo que se le pidió. Eso ya está hecho.
-        assert_eq!(pedidos(libc::EAGAIN), [max]);
+    fn si_el_nucleo_no_sabe_apartar_solo_datos_no_insiste() {
+        let otro = Dormido::nuevo(Path::new("sh"));
+        let carpeta = grupo_de_mentira("nucleo-viejo", &[otro.id()]);
+        // Los anteriores al 6.17 contestan que el pedido está mal. Este archivo contesta lo mismo.
+        fs::remove_file(carpeta.join("memory.reclaim")).unwrap();
+        std::os::unix::fs::symlink("/proc/self/oom_score_adj", carpeta.join("memory.reclaim")).unwrap();
+        let mut esperas = 0;
+        recuperar_en(&carpeta, &[otro.id()], u64::MAX, &mut |_| {
+            esperas += 1;
+            true
+        });
+        assert_eq!(esperas, 2, "la de antes de mirar y la del primer vistazo");
+        fs::remove_dir_all(carpeta).unwrap();
     }
 
     #[test]
@@ -897,32 +789,14 @@ Anonymous:             0 kB
     }
 
     #[test]
-    fn suelta_la_copia_que_el_sistema_guarda_de_un_archivo() {
-        let programa = Programa::nuevo("copia");
-        assert_eq!(en_la_ram(&programa.0), programa.paginas());
-        soltar_copia(&programa.0);
-        assert_eq!(en_la_ram(&programa.0), 0);
-    }
-
-    #[test]
     fn el_motor_se_lee_entero_antes_de_partir() {
         let programa = Programa::nuevo("por-partir");
-        soltar_copia(&programa.0);
-        leer_de_nuevo(&programa.0);
+        assert_eq!(en_la_ram(&programa.0), programa.paginas());
+        let archivo = File::open(&programa.0).unwrap();
+        unsafe { libc::posix_fadvise(archivo.as_raw_fd(), 0, 0, libc::POSIX_FADV_DONTNEED) };
+        assert_eq!(en_la_ram(&programa.0), 0);
+        traer_copia(&programa.0);
         assert!(programa.llega_a_la_ram(), "{} de {}", en_la_ram(&programa.0), programa.paginas());
-    }
-
-    #[test]
-    fn lo_que_recupera_queda_a_mano_sin_ir_al_disco() {
-        let programa = Programa::nuevo("recuperado");
-        let otro = Dormido::nuevo(&programa.0);
-        // Es lo que hace el núcleo cuando se le pide la memoria del grupo.
-        soltar_copia(&programa.0);
-        assert!(en_la_ram(&programa.0) < programa.paginas() / 2);
-        let carpeta = grupo_de_mentira("a-mano", &[otro.id()]);
-        recuperar_en(&carpeta, &[otro.id()], 0, &mut |_| true);
-        assert!(programa.llega_a_la_ram(), "{} de {}", en_la_ram(&programa.0), programa.paginas());
-        fs::remove_dir_all(carpeta).unwrap();
     }
 
     /// Páginas de un archivo que están en la RAM, las use quien las use.

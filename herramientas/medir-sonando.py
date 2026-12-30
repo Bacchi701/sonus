@@ -1,4 +1,4 @@
-"""Mide qué ocupa Sonus en Linux mientras suena la música, y cuánto de eso quedó comprimido.
+"""Mide qué ocupa Sonus en Linux mientras suena la música, cuánto quedó comprimido y cuánto trabaja.
 
     python3 herramientas/medir-sonando.py [segundos]
 
@@ -18,7 +18,7 @@ CADA = 5
 CAMBIOS = (10, 55)
 """Cuándo se pide cambiar de canción. Después de la última se la deja sonar, que es lo que pasa casi siempre."""
 REPOSO = 27
-"""A los tantos segundos de empezar una canción, Sonus ya terminó de devolver lo que sobra de ella y de la anterior."""
+"""A los tantos segundos de empezar una canción, Sonus ya terminó de apartar lo que sobra de ella y de la anterior."""
 MONTON = 64 << 20
 """Los montones que la biblioteca de C le da a cada hilo parten en un múltiplo de esto."""
 
@@ -45,9 +45,11 @@ def buscar():
 
 
 def medir(proceso):
-    """Datos, programa, imágenes y lo que quedó aparte, en MB."""
+    """En MB: sus datos con sus imágenes, que es lo que cuenta Sonus; las copias de lo que está en el disco, que solo cuenta el
+    Monitor del sistema; y los datos que quedaron aparte."""
     valores = dict(re.findall(r"^(\w+): +(\d+) kB", leer(f"/proc/{proceso}/smaps_rollup"), re.M))
-    return [int(valores.get(c, 0)) / 1024 for c in ("Pss_Anon", "Pss_File", "Pss_Shmem", "SwapPss")]
+    datos, imagenes, copias, aparte = (int(valores.get(c, 0)) / 1024 for c in ("Pss_Anon", "Pss_Shmem", "Pss_File", "SwapPss"))
+    return datos + imagenes, copias, aparte
 
 
 def tipos(proceso):
@@ -110,6 +112,15 @@ def trabajo(procesos):
     return hecho
 
 
+def hilos(proceso):
+    """De cada hilo de la app: cómo se llama y los segundos de procesador que lleva."""
+    hallados = {}
+    for hilo in Path(f"/proc/{proceso}/task").glob("*"):
+        if uso := leer(hilo / "schedstat").split():
+            hallados[hilo.name] = (leer(hilo / "comm").strip(), int(uso[0]) / 1e9)
+    return hallados
+
+
 def equipo():
     ram = int(re.search(r"\d+", leer("/proc/meminfo") or "0")[0]) / (1 << 20)
     cambios = " ".join(leer(f"/sys/kernel/mm/{c}").strip() for c in ("lru_gen/enabled", "transparent_hugepage/enabled"))
@@ -121,48 +132,54 @@ def equipo():
         print("sin zram:", leer("/proc/swaps").replace("\n", " | "))
 
 
-def en_la_ram(medidas):
-    return sum(sum(m[:3]) for m in medidas.values())
-
-
 def mirar(procesos, segundos):
-    """Una medida por segundo. Muestra la más alta de cada tramo, y devuelve cada total con los segundos que lleva la canción."""
+    """Una medida por segundo. Muestra la más alta de cada tramo, y devuelve lo que se vio."""
     print(f"\nEsto te va a decir cuándo cambiar de canción. Termina solo, en {segundos} segundos.")
-    print("  s  total   motor: datos programa  avisos  Sonus  aparte")
+    print("  s  Sonus marca:  motor  la app   aparte   Monitor del sistema")
     totales, saltos, suena, desde = [], [], cancion(), None
-    inicio, buscaba = time.time(), trabajo(procesos)["soloist"][1]
+    inicio, buscaba, vistos = time.time(), trabajo(procesos)["soloist"][1], hilos(procesos["sonus"])
+    al_partir = dict(vistos)
     for tramo in range(CADA, segundos + 1, CADA):
         alta, nota = None, ""
         if tramo - CADA in CAMBIOS:
             print("     >>> Cambia de canción ahora." + (" Después déjala sonar." if tramo - CADA == CAMBIOS[-1] else ""), flush=True)
         while (lleva := time.time() - inicio) < tramo:
-            ahora = {n: medir(procesos[n]) if n in procesos else [0] * 4 for n in ("sonus", "soloist", "avisos")}
+            ahora = {n: medir(procesos[n]) if n in procesos else (0, 0, 0) for n in ("sonus", "soloist", "avisos")}
             if (ultima := cancion()) != suena:
                 suena, desde, nota = ultima, lleva, "otra canción"
-            totales.append((en_la_ram(ahora), None if desde is None else lleva - desde))
-            busca = trabajo(procesos)["soloist"][1]
-            saltos.append((round(lleva), busca - buscaba))
-            buscaba = busca
-            if not alta or totales[-1][0] > en_la_ram(alta):
-                alta = ahora
+            marca = sum(m[0] for m in ahora.values())
+            hecho = trabajo(procesos)
+            totales.append((marca, None if desde is None else lleva - desde, hecho["sonus"][0]))
+            saltos.append((round(lleva), hecho["soloist"][1] - buscaba))
+            buscaba = hecho["soloist"][1]
+            # Los hilos que terminan se pierden de vista: vale lo último que se les vio.
+            vistos |= hilos(procesos["sonus"])
+            if not alta or marca > alta[0]:
+                alta = (marca, ahora)
             time.sleep(max(0, inicio + round(lleva) + 1 - time.time()))
-        sonus, motor, avisos = alta.values()
+        marca, partes = alta
+        copias, aparte = (sum(m[i] for m in partes.values()) for i in (1, 2))
         print(
-            f"{tramo:3}  {en_la_ram(alta):5.1f}  {motor[0]:7.1f} {motor[1]:8.1f}  {sum(avisos[:3]):6.1f}  {sum(sonus[:3]):6.1f}"
-            f"  {sum(m[3] for m in alta.values()):6.1f}  {nota}",
+            f"{tramo:3}  {marca:11.1f}   {marca - partes['sonus'][0]:5.1f}  {partes['sonus'][0]:6.1f}   {aparte:6.1f}   {marca + copias:7.1f}  {nota}",
             flush=True,
         )
-    return totales, saltos
+    por_hilo = {}
+    for hilo, (nombre, uso) in vistos.items():
+        por_hilo[nombre] = por_hilo.get(nombre, 0) + uso - al_partir.get(hilo, ("", 0))[1]
+    return totales, saltos, por_hilo
 
 
 def resumir(totales):
-    """Lo que ocupa al empezar cada canción y lo que ocupa después."""
+    """Lo que marca Sonus al empezar cada canción y después, y lo que trabaja en cada caso."""
     parte = lambda cuales, p: sorted(cuales)[int(p * (len(cuales) - 1))]
-    al_empezar = [mb for mb, lleva in totales if lleva is not None and lleva < REPOSO]
-    despues = [mb for mb, lleva in totales if lleva is None or lleva >= REPOSO]
-    for cuando, cuales in ((f"Los primeros {REPOSO} segundos de cada canción", al_empezar), ("Después", despues)):
-        if cuales:
-            print(f"{cuando}: entre {min(cuales):.0f} y {max(cuales):.0f} MB; la mitad del tiempo, {parte(cuales, 0.5):.0f} o menos.")
+    empezando = lambda lleva: lleva is not None and lleva < REPOSO
+    for cuando, cual in ((f"Los primeros {REPOSO} segundos de cada canción", True), ("Después", False)):
+        if cuales := [mb for mb, lleva, _ in totales if empezando(lleva) == cual]:
+            trabaja = [b[2] - a[2] for a, b in zip(totales, totales[1:]) if empezando(b[1]) == cual] or [0]
+            print(
+                f"{cuando}: entre {min(cuales):.0f} y {max(cuales):.0f} MB; la mitad del tiempo, {parte(cuales, 0.5):.0f} o menos. "
+                f"Sonus trabaja {sum(trabaja) / len(trabaja) * 1000:.0f} ms por segundo."
+            )
 
 
 def main():
@@ -172,12 +189,14 @@ def main():
         sys.exit("Abre Sonus, pon una canción y vuelve a pegar esto.")
     equipo()
     antes = trabajo(procesos)
-    totales, saltos = mirar(procesos, segundos)
+    totales, saltos, por_hilo = mirar(procesos, segundos)
     print()
     resumir(totales)
     for nombre, hecho in trabajo(procesos).items():
         uso, veces, leido = (a - b for a, b in zip(hecho, antes[nombre]))
         print(f"  {nombre}: {uso / segundos * 100:.1f} % de un procesador, {veces} veces buscó algo que no tenía en la RAM, {leido:.0f} MB del disco")
+    mayores = sorted(por_hilo.items(), key=lambda h: -h[1])
+    print("  segundos de cada hilo de Sonus:", ", ".join(f"{nombre} {uso:.2f}" for nombre, uso in mayores if uso >= 0.01))
     print("Segundos en que el motor buscó más de 100:", *(f"{s}({n})" for s, n in saltos if n > 100))
     print("Datos del motor, estén en la RAM o aparte:")
     for tipo, lista in sorted(tipos(procesos["soloist"]).items(), key=lambda z: -sum(z[1])):
