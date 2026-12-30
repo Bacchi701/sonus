@@ -733,7 +733,7 @@ fn espera_a_que_le_pidan_el_cuadro_siguiente() {
 #[test]
 fn cada_lienzo_se_pone_al_dia_con_lo_que_se_perdio() {
     let mut p = Prueba::mostrada(Opciones { devuelve: false, ..PLASMA });
-    let (a, b, c) = (Rect::nuevo(0, 0, 10, 10), Rect::nuevo(50, 0, 10, 10), Rect::nuevo(90, 0, 10, 10));
+    let (a, b, c) = (Rect::nuevo(0, 0, 10, 10), Rect::nuevo(0, 300, 10, 10), Rect::nuevo(0, 600, 10, 10));
     // El primero sigue en pantalla, así que hace falta otro y parte de cero.
     assert_eq!(p.pintar(&[a], 0xAA), [p.entera()]);
     p.haz(|e| {

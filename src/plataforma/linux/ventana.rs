@@ -15,6 +15,7 @@ use crate::nucleo::app::entrada::Tecla;
 use crate::nucleo::app::{Accion, App, Comando, Cual, Efecto, Foco, Opcion, Sucio};
 use crate::nucleo::biblioteca::Seccion;
 use crate::nucleo::distribucion::{ALTO_MINIMO, ANCHO_MINIMO, Medidas};
+use crate::nucleo::escena::cambios;
 use crate::nucleo::geometria::Rect;
 use crate::nucleo::lienzo::Lienzo;
 use crate::nucleo::pantalla::{Campo, Escena, componer};
@@ -219,47 +220,47 @@ impl Ventana {
         juntar(&mut self.sucias, r);
     }
 
-    /// Anota las partes que la app dice que cambiaron.
-    pub fn ensuciar(&mut self, app: &App, sucio: Sucio) {
-        if sucio == Sucio::default() {
-            return;
-        }
-        let Some(d) = app.distribucion().filter(|_| sucio != Sucio::TODO) else {
-            return self.ensuciar_todo();
-        };
-        self.por_componer = true;
-        let partes = [
-            (Sucio::AVANCE, d.avance),
-            // El tiempo que acompaña al puntero flota un poco más arriba.
-            (Sucio::BANDA, Rect { y: d.banda.y - d.m.p(36), al: d.banda.al + d.m.p(36), ..d.banda }),
-            (Sucio::BIBLIOTECA, d.biblioteca.unwrap_or_default()),
-            (Sucio::PANEL, d.panel.unwrap_or_default()),
-        ];
-        for (parte, r) in partes {
-            if sucio.tiene(parte) {
-                self.ensuciar_parte(r);
-            }
-        }
+    /// La app dice que algo pudo cambiar. Qué partes son se ve al armar la escena de nuevo.
+    pub fn ensuciar(&mut self, sucio: Sucio) {
+        self.por_componer |= sucio != Sucio::default();
     }
 
+    /// Pone la escena al día y anota en qué se diferencia de la anterior, que es la que está a la vista.
     fn componer(&mut self, app: &mut App, reloj: Reloj) {
-        if !std::mem::take(&mut self.por_componer) {
+        if !self.por_componer {
             return;
         }
+        let antes = self.escena.take();
         self.escena = componer(app, &self.tema, &self.taller, reloj);
+        match (&antes, &self.escena) {
+            (Some(antes), Some(ahora)) => {
+                let partes = cambios(&antes.trazadas, &ahora.trazadas);
+                partes.into_iter().for_each(|r| self.ensuciar_parte(r));
+            }
+            _ => self.ensuciar_todo(),
+        }
+        self.por_componer = false;
         self.acomodar_campo(app);
     }
 
     /// Dibuja lo que cambió, si el escritorio ya lo puede recibir. Verdadero si dibujó algo.
     pub fn pintar(&mut self, app: &mut App, reloj: Reloj) -> bool {
-        if self.sucias.is_empty() || !self.superficie.lista() {
+        if !self.superficie.lista() {
             return false;
         }
         self.componer(app, reloj);
+        let cursor = self.toca_cursor(reloj.mono);
+        if std::mem::replace(&mut self.cursor_visto, cursor) != cursor
+            && let Some(c) = self.campo
+        {
+            self.ensuciar_parte(c.r);
+        }
+        if self.sucias.is_empty() {
+            return false;
+        }
         let barra = self.barra();
         let sucias: Vec<Rect> =
             std::mem::take(&mut self.sucias).into_iter().map(|r| Rect { y: r.y + barra, ..r }).collect();
-        self.cursor_visto = self.toca_cursor(reloj.mono);
         let Self { superficie, taller, tema, escena: Some(escena), campo, edicion, menu, .. } = self else {
             return false;
         };
@@ -297,6 +298,10 @@ impl Ventana {
     /// Pone el campo donde lo dejó la última escena.
     fn acomodar_campo(&mut self, app: &mut App) {
         let nuevo = self.escena.as_ref().and_then(|e| e.campo);
+        if nuevo != self.campo {
+            // Se dibuja encima de la escena, así que esta no dice que cambió.
+            [self.campo, nuevo].into_iter().flatten().for_each(|c| self.ensuciar_parte(c.r));
+        }
         let otro = self.campo.map(|c| c.cual) != nuevo.map(|c| c.cual);
         self.campo = nuevo;
         match nuevo {
@@ -320,7 +325,7 @@ impl Ventana {
     fn avisar_foco(&mut self, app: &mut App) {
         let enfocado = self.con_cursor();
         if std::mem::replace(&mut app.campo_enfocado, enfocado) != enfocado {
-            self.ensuciar_todo();
+            self.por_componer = true;
         }
     }
 
@@ -370,7 +375,7 @@ impl Ventana {
             Efecto::EnfocarCampo => {
                 // La escena nueva puede traer el campo que la anterior no tenía.
                 let sucio = app.por_dibujar();
-                self.ensuciar(app, sucio);
+                self.ensuciar(sucio);
                 self.componer(app, reloj);
                 self.enfocar(app, true, reloj);
                 self.edicion.elegir_todo();
@@ -480,11 +485,6 @@ impl Ventana {
             if self.suceso(app, suceso, reloj) == Vida::Cerrar {
                 return Vida::Cerrar;
             }
-        }
-        if self.toca_cursor(reloj.mono) != self.cursor_visto
-            && let Some(c) = self.campo
-        {
-            self.ensuciar_parte(c.r);
         }
         vivo.map_or_else(|e| Vida::Perdida(e.to_string()), |()| Vida::Sigue)
     }
@@ -721,7 +721,7 @@ impl Ventana {
         // Lo que quedó bajo el puntero ya es otra fila.
         if self.parte() == Parte::Dentro && !self.sobre_el_campo() {
             let sucio = app.por_dibujar();
-            self.ensuciar(app, sucio);
+            self.ensuciar(sucio);
             self.componer(app, reloj);
             app.mover(x, y, self.en(self.puntero), reloj);
         }
@@ -875,8 +875,10 @@ pub mod pruebas {
     use super::*;
     use crate::nucleo::ajustes::Ajustes;
     use crate::nucleo::api::{Asunto, Datos};
+    use crate::nucleo::app::AvisoMotor;
     use crate::nucleo::geometria::Color;
     use crate::nucleo::modelo::{Ficha, Imagenes, Pagina};
+    use crate::nucleo::soloist::{self, Ancla, Entidad, Foto, Marcha};
     use crate::nucleo::tema::{CLARO, OSCURO};
     use crate::nucleo::uri::Uri;
     use crate::plataforma::superficie::{Borde, Pintor};
@@ -1076,8 +1078,54 @@ pub mod pruebas {
                 }
             }
             let sucio = self.app.por_dibujar();
-            self.v.ensuciar(&self.app, sucio);
+            self.v.ensuciar(sucio);
             self.v.pintar(&mut self.app, self.reloj);
+            self.comprobar();
+        }
+
+        /// El motor cuenta que suena esta canción, desde el minuto 1.
+        fn sonar(&mut self, cual: usize) {
+            let conectado =
+                AvisoMotor::Suceso(soloist::Suceso::Sesion { conectado: true, activo: Some(true) });
+            self.app.aviso_motor(conectado, self.reloj);
+            let foto = Foto {
+                marcha: Marcha::Sonando,
+                pista: Entidad {
+                    uri: format!("spotify:track:{cual:022}"),
+                    nombre: format!("Canción número {cual}"),
+                    duracion_ms: 222_000,
+                    ..Entidad::default()
+                },
+                ancla: Ancla { posicion_ms: 60_000, momento_ms: self.reloj.epoca, velocidad: 1.0 },
+                activo: Some(true),
+                volumen: Some(60),
+                ..Foto::default()
+            };
+            self.app.aviso_motor(AvisoMotor::Suceso(soloist::Suceso::Foto(Box::new(foto))), self.reloj);
+            self.seguir();
+        }
+
+        fn pasan(&mut self, ms: u64) {
+            self.reloj.mono += ms;
+            self.reloj.epoca += ms as i64;
+            self.app.tic(self.reloj);
+            self.seguir();
+        }
+
+        /// Lo que está a la vista tiene que ser lo mismo que quedaría al dibujar todo de nuevo.
+        fn comprobar(&mut self) {
+            let (pixeles, sucias) = {
+                let mut e = self.e.borrow_mut();
+                if e.ocupada {
+                    return;
+                }
+                (std::mem::take(&mut e.pixeles), std::mem::take(&mut e.sucias))
+            };
+            self.v.ensuciar_todo();
+            assert!(self.v.pintar(&mut self.app, self.reloj));
+            let mut e = self.e.borrow_mut();
+            assert!(e.pixeles == pixeles, "algo cambió y no se volvió a dibujar");
+            e.sucias = sucias;
         }
 
         fn llega(&mut self, sucesos: impl IntoIterator<Item = Suceso>) -> Vida {
@@ -1116,9 +1164,13 @@ pub mod pruebas {
             self.boton(Boton::Izquierdo, false, x, y);
         }
 
-        fn centro(&self, accion: Accion) -> (i32, i32) {
+        fn zona(&self, accion: Accion) -> Rect {
             let escena = self.v.escena.as_ref().unwrap();
-            let r = escena.zonas.iter().find(|z| z.accion == accion).expect("no se ve").r;
+            escena.zonas.iter().find(|z| z.accion == accion).expect("no se ve").r
+        }
+
+        fn centro(&self, accion: Accion) -> (i32, i32) {
+            let r = self.zona(accion);
             (r.x + r.an / 2, r.y + r.al / 2)
         }
 
@@ -1142,36 +1194,79 @@ pub mod pruebas {
         let mut p = Prueba::nueva();
         assert!(p.e.borrow().pixeles.iter().all(|c| *c != SIN_PINTAR));
         assert_eq!(p.e.borrow().sucias, [Rect::nuevo(0, 0, 980, 700)]);
-        // Sin cambios no se vuelve a pintar.
+        // Sin cambios no se vuelve a pintar, aunque la app avise por si acaso.
         assert!(!p.v.pintar(&mut p.app, p.reloj));
-        p.v.ensuciar(&p.app, Sucio::AVANCE);
-        assert!(p.v.pintar(&mut p.app, p.reloj));
-        assert_eq!(p.e.borrow().sucias, [p.app.distribucion().unwrap().avance]);
-        // La barra se repinta con el lugar donde flota el tiempo.
-        p.v.ensuciar(&p.app, Sucio(Sucio::BANDA.0 | Sucio::BIBLIOTECA.0));
-        p.v.pintar(&mut p.app, p.reloj);
+        p.v.ensuciar(Sucio::TODO);
+        assert!(!p.v.pintar(&mut p.app, p.reloj));
+        // El fondo que toma la fila al pasar el puntero, y nada más.
+        let (x, y) = p.centro(Accion::Ajustes);
+        p.llega([Suceso::Puntero(x, y)]);
+        let boton = p.zona(Accion::Ajustes);
+        let sucias = p.e.borrow().sucias.clone();
+        assert!(
+            !sucias.is_empty() && sucias.iter().all(|r| r.cruce(&boton) == *r),
+            "{sucias:?} en {boton:?}"
+        );
+    }
+
+    /// Mientras suena una canción esto se repite cada segundo, así que es lo que más pesa.
+    #[test]
+    fn cada_segundo_se_pinta_solo_lo_que_avanzo() {
+        let mut p = Prueba::nueva();
+        p.sonar(1);
         let d = p.app.distribucion().unwrap();
-        let banda = Rect { y: d.banda.y - 36, al: d.banda.al + 36, ..d.banda };
-        assert_eq!(p.e.borrow().sucias, [banda, d.biblioteca.unwrap()]);
+        p.pasan(1000);
+        let sucias = p.e.borrow().sucias.clone();
+        let hora = |r: &Rect| r.cruce(&d.transcurrido) == *r;
+        assert_eq!(sucias.iter().filter(|r| hora(r)).count(), 1, "{sucias:?}");
+        // Lo demás es una franja angosta donde va el avance.
+        assert!(
+            sucias.iter().filter(|r| !hora(r)).all(|r| r.an < 20 && r.cruce(&d.banda) == *r),
+            "{sucias:?}"
+        );
+        assert!(sucias.len() <= 3, "{sucias:?}");
+        // La cifra de la memoria cambia cada cinco.
+        p.app.medida(5_100_000, 12_300_000, p.reloj);
+        p.seguir();
+        let sucias = p.e.borrow().sucias.clone();
+        assert_eq!(sucias, [p.zona(Accion::Consumo)]);
+        p.app.medida(5_100_000, 12_300_000, p.reloj);
+        p.e.borrow_mut().sucias.clear();
+        p.seguir();
+        assert!(p.e.borrow().sucias.is_empty(), "la misma cifra no se vuelve a pintar");
+    }
+
+    /// El motor avisa varias veces por canción, y cada aviso puede cambiar cualquier parte.
+    #[test]
+    fn otra_cancion_no_repinta_la_ventana_entera() {
+        let mut p = Prueba::nueva();
+        p.sonar(1);
+        p.sonar(2);
+        let area = |r: &Rect| r.an * r.al;
+        let banda = area(&p.app.distribucion().unwrap().banda);
+        let pintado: i32 = p.e.borrow().sucias.iter().map(area).sum();
+        assert!(pintado > 0 && pintado < banda, "{pintado} de {banda}: {:?}", p.e.borrow().sucias);
+        p.e.borrow_mut().sucias.clear();
+        p.sonar(2);
+        assert!(p.e.borrow().sucias.is_empty(), "el mismo aviso otra vez");
     }
 
     #[test]
     fn mientras_el_escritorio_esta_ocupado_se_junta_lo_pendiente() {
         let mut p = Prueba::nueva();
+        p.sonar(1);
         p.e.borrow_mut().ocupada = true;
         p.e.borrow_mut().sucias.clear();
-        p.v.ensuciar(&p.app, Sucio::AVANCE);
-        p.v.ensuciar(&p.app, Sucio::PANEL);
-        assert!(!p.v.pintar(&mut p.app, p.reloj));
+        p.pasan(1000);
+        p.app.medida(5_100_000, 12_300_000, p.reloj);
+        p.pasan(1000);
         assert!(p.e.borrow().sucias.is_empty());
         p.e.borrow_mut().ocupada = false;
-        assert!(p.v.pintar(&mut p.app, p.reloj));
-        assert_eq!(p.e.borrow().sucias.len(), 2);
-        // Lo que ya está contenido no se repite, y muchas partes se vuelven una.
-        p.v.ensuciar(&p.app, Sucio::TODO);
-        p.v.ensuciar(&p.app, Sucio::PANEL);
-        p.v.pintar(&mut p.app, p.reloj);
-        assert_eq!(p.e.borrow().sucias, [Rect::nuevo(0, 0, 980, 700)]);
+        p.seguir();
+        let d = p.app.distribucion().unwrap();
+        let en = |parte: Rect| p.e.borrow().sucias.iter().any(|r| r.toca(&parte));
+        assert!(en(d.transcurrido) && en(d.biblioteca.unwrap()), "{:?}", p.e.borrow().sucias);
+        assert!(!en(d.titulo), "{:?}", p.e.borrow().sucias);
     }
 
     #[test]
@@ -1425,6 +1520,30 @@ pub mod pruebas {
         p.llega([Suceso::Tamano(M)]);
         assert!(p.v.campo.is_none_or(|c| c.cual != Cual::Clave));
         assert_eq!(p.v.edicion.texto(), "");
+    }
+
+    /// Un paso del comienzo puede traer otro campo en el lugar del anterior, y la escena quedar igual.
+    #[test]
+    fn otro_campo_en_el_mismo_lugar_se_vuelve_a_dibujar() {
+        let mut p = Prueba::nueva();
+        let buscador = p.v.campo.unwrap();
+        p.v.campo = Some(Campo { cual: Cual::Clave, ..buscador });
+        p.v.ensuciar(Sucio::TODO);
+        p.seguir();
+        assert_eq!(p.e.borrow().sucias, [buscador.r]);
+    }
+
+    /// Si justo cuando le toca cambiar se dibuja otra cosa, el cursor no puede quedar como estaba.
+    #[test]
+    fn el_cursor_parpadea_aunque_se_dibuje_por_otro_motivo() {
+        let mut p = Prueba::nueva();
+        p.sonar(1);
+        p.tecla(Simbolo::Letra('f'), CTRL);
+        assert!(p.v.cursor_visto);
+        p.pasan(PARPADEO_MS);
+        assert!(!p.v.cursor_visto);
+        p.pasan(PARPADEO_MS);
+        assert!(p.v.cursor_visto);
     }
 
     #[test]

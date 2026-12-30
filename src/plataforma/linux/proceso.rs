@@ -16,6 +16,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const MARCA: &str = "SONUS_TRABAJO";
+/// Un programa que se abrió hace menos que esto todavía puede estar abriendo a los suyos.
+const ASENTARSE: Duration = Duration::from_secs(10);
+/// Cada cuánto se busca otra vez si aparecieron más.
+const CADA_TANTO: Duration = Duration::from_secs(600);
 /// Cuánto se espera a que un programa termine por las buenas.
 const POR_LAS_BUENAS: Duration = Duration::from_millis(1000);
 
@@ -23,6 +27,7 @@ const POR_LAS_BUENAS: Duration = Duration::from_millis(1000);
 struct Hijo {
     id: u32,
     fd: OwnedFd,
+    desde: Instant,
     codigo: Mutex<Option<u32>>,
 }
 
@@ -31,9 +36,7 @@ impl Hijo {
         if let Some(codigo) = *self.codigo.lock().unwrap() {
             return Some(codigo);
         }
-        let mut p = libc::pollfd { fd: self.fd.as_raw_fd(), events: libc::POLLIN, revents: 0 };
-        let ms = plazo.as_millis().min(i32::MAX as u128) as i32;
-        unsafe { libc::poll(&mut p, 1, ms) };
+        termino(&self.fd, plazo);
         let mut codigo = self.codigo.lock().unwrap();
         if codigo.is_none() {
             let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
@@ -57,6 +60,12 @@ impl Hijo {
     }
 }
 
+fn termino(fd: &OwnedFd, plazo: Duration) -> bool {
+    let mut p = libc::pollfd { fd: fd.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+    let ms = plazo.as_millis().min(i32::MAX as u128) as i32;
+    unsafe { libc::poll(&mut p, 1, ms) == 1 }
+}
+
 fn senal_por(fd: &OwnedFd, senal: i32) {
     unsafe { libc::syscall(libc::SYS_pidfd_send_signal, fd.as_raw_fd(), senal, 0_usize, 0) };
 }
@@ -66,10 +75,30 @@ fn abrir_fd(id: u32) -> io::Result<OwnedFd> {
     if fd < 0 { Err(io::Error::last_os_error()) } else { Ok(unsafe { OwnedFd::from_raw_fd(fd as i32) }) }
 }
 
+/// Un programa que no abrió la app, sino uno de los que ella abrió.
+struct Ajeno {
+    id: u32,
+    fd: OwnedFd,
+}
+
+/// Los que se encontraron la última vez. Buscarlos es mirar todos los procesos del equipo.
+#[derive(Default)]
+struct Ajenos {
+    vistos: Vec<Ajeno>,
+    buscados: Option<Instant>,
+}
+
+impl Ajenos {
+    fn toca_buscar(&self, ultimo_abierto: Instant, ahora: Instant) -> bool {
+        self.buscados.is_none_or(|b| b < ultimo_abierto + ASENTARSE || ahora >= b + CADA_TANTO)
+    }
+}
+
 /// Grupo de procesos. Si la app termina de cualquier forma, terminan todos.
 pub struct Trabajo {
     marca: String,
     hijos: Mutex<Vec<Arc<Hijo>>>,
+    ajenos: Mutex<Ajenos>,
 }
 
 impl Trabajo {
@@ -78,7 +107,8 @@ impl Trabajo {
         let n = CUENTA.fetch_add(1, Ordering::Relaxed);
         // El reloj distingue esta app de otra anterior que haya tenido el mismo número.
         let reloj = super::sistema::reloj().mono;
-        Ok(Self { marca: format!("{}.{reloj}.{n}", std::process::id()), hijos: Mutex::new(Vec::new()) })
+        let marca = format!("{}.{reloj}.{n}", std::process::id());
+        Ok(Self { marca, hijos: Mutex::default(), ajenos: Mutex::default() })
     }
 
     /// Pide a todo el grupo que termine. Lo que devuelve sirve para esperarlos.
@@ -93,15 +123,22 @@ impl Trabajo {
         Salientes { hijos, otros, marca, desde: Some(Instant::now()) }
     }
 
-    /// Procesos que siguen vivos dentro del grupo, también los que abrieron los propios programas.
+    /// Procesos que siguen vivos dentro del grupo, también los que abrieron los propios programas. Uno de estos
+    /// que aparezca cuando el resto ya estaba andando puede tardar en verse.
     pub fn procesos(&self) -> Vec<u32> {
-        let vivos: Vec<_> = self.hijos.lock().unwrap().clone();
-        let mut ids: Vec<_> =
-            vivos.iter().filter(|h| h.esperar(Duration::ZERO).is_none()).map(|h| h.id).collect();
-        if !vivos.is_empty() {
-            ids.extend(con_marca(&self.marca).into_iter().filter(|id| vivos.iter().all(|h| h.id != *id)));
+        self.procesos_al(Instant::now())
+    }
+
+    fn procesos_al(&self, ahora: Instant) -> Vec<u32> {
+        let hijos: Vec<_> = self.hijos.lock().unwrap().clone();
+        let Some(ultimo) = hijos.iter().map(|h| h.desde).max() else { return Vec::new() };
+        let mut ajenos = self.ajenos.lock().unwrap();
+        if ajenos.toca_buscar(ultimo, ahora) {
+            *ajenos = Ajenos { vistos: abrir_marcados(&self.marca, &hijos), buscados: Some(ahora) };
         }
-        ids
+        ajenos.vistos.retain(|a| !termino(&a.fd, Duration::ZERO));
+        let vivos = hijos.iter().filter(|h| h.esperar(Duration::ZERO).is_none()).map(|h| h.id);
+        vivos.chain(ajenos.vistos.iter().map(|a| a.id)).collect()
     }
 }
 
@@ -134,19 +171,19 @@ fn con_marca(marca: &str) -> Vec<u32> {
 }
 
 /// Los que llevan la marca y no son de los que abrió la app. Con la marca vacía, ninguno.
-fn abrir_marcados(marca: &str, hijos: &[Arc<Hijo>]) -> Vec<OwnedFd> {
+fn abrir_marcados(marca: &str, hijos: &[Arc<Hijo>]) -> Vec<Ajeno> {
     if marca.is_empty() {
         return Vec::new();
     }
     let ajenos = con_marca(marca).into_iter().filter(|id| hijos.iter().all(|h| h.id != *id));
-    ajenos.filter_map(|id| abrir_fd(id).ok()).collect()
+    ajenos.filter_map(|id| Some(Ajeno { id, fd: abrir_fd(id).ok()? })).collect()
 }
 
 /// Procesos a los que ya se les pidió terminar. Al soltarlos, los que queden terminan por la fuerza.
 #[derive(Default)]
 pub struct Salientes {
     hijos: Vec<Arc<Hijo>>,
-    otros: Vec<OwnedFd>,
+    otros: Vec<Ajeno>,
     /// Vacía si no había nada que terminar.
     marca: String,
     desde: Option<Instant>,
@@ -168,18 +205,15 @@ impl Salientes {
     fn quedan(&mut self, limite: Instant) {
         let resto = || limite.saturating_duration_since(Instant::now());
         self.hijos.retain(|h| h.esperar(resto()).is_none());
-        self.otros.retain(|fd| {
-            let mut p = libc::pollfd { fd: fd.as_raw_fd(), events: libc::POLLIN, revents: 0 };
-            unsafe { libc::poll(&mut p, 1, resto().as_millis() as i32) != 1 }
-        });
+        self.otros.retain(|a| !termino(&a.fd, resto()));
     }
 
     fn obligar(&self) {
         for h in &self.hijos {
             h.mandar(libc::SIGKILL);
         }
-        for fd in &self.otros {
-            senal_por(fd, libc::SIGKILL);
+        for a in &self.otros {
+            senal_por(&a.fd, libc::SIGKILL);
         }
     }
 }
@@ -263,7 +297,7 @@ pub fn lanzar(orden: Orden) -> io::Result<Proceso> {
     let fd = abrir_fd(id).inspect_err(|_| {
         let _ = nacido.kill().and_then(|()| nacido.wait());
     })?;
-    let hijo = Arc::new(Hijo { id, fd, codigo: Mutex::new(None) });
+    let hijo = Arc::new(Hijo { id, fd, desde: Instant::now(), codigo: Mutex::new(None) });
     orden.trabajo.hijos.lock().unwrap().push(hijo.clone());
     let entrada = nacido.stdin.take().map(|e| File::from(OwnedFd::from(e)));
     Ok(Proceso { hijo, entrada, salida })
@@ -388,6 +422,51 @@ mod pruebas {
         assert!(otro.procesos().is_empty(), "los de otro grupo no se mezclan");
         assert!(trabajo.terminar().esperar(Duration::from_secs(5)));
         assert!(con_marca(&trabajo.marca).is_empty());
+    }
+
+    /// La app mide la memoria cada 5 segundos. Si cada vez mirara todos los procesos, en un escritorio con cientos de ellos
+    /// gastaría más en eso que en todo lo demás.
+    #[test]
+    fn recuerda_a_los_que_ya_encontro() {
+        let trabajo = Trabajo::nuevo().unwrap();
+        let p = lanzar(orden(&trabajo, "sleep", &["1000"])).unwrap();
+        let hallados = |ahora| {
+            let mut ids = trabajo.procesos_al(ahora);
+            ids.sort();
+            ids
+        };
+        let asentado = Instant::now() + ASENTARSE;
+        assert_eq!(hallados(asentado), [p.hijo.id]);
+        // Aparece otro, y no lo abrió la app.
+        let mut otro = Command::new("sleep").arg("1000").env(MARCA, &trabajo.marca).spawn().unwrap();
+        let limite = Instant::now() + Duration::from_secs(10);
+        while con_marca(&trabajo.marca).len() < 2 && Instant::now() < limite {
+            thread::sleep(Duration::from_millis(5));
+        }
+        let mut todos = [p.hijo.id, otro.id()];
+        todos.sort();
+        assert_eq!(hallados(asentado + Duration::from_secs(5)), [p.hijo.id], "en cada medida no se buscan");
+        assert_eq!(hallados(asentado + CADA_TANTO), todos);
+        // Para saber que terminó no hace falta buscar.
+        otro.kill().unwrap();
+        otro.wait().unwrap();
+        assert_eq!(hallados(asentado + CADA_TANTO + Duration::from_secs(5)), [p.hijo.id]);
+    }
+
+    /// El motor abre a su auxiliar un momento después de partir.
+    #[test]
+    fn los_busca_hasta_que_el_programa_termina_de_partir() {
+        let trabajo = Trabajo::nuevo().unwrap();
+        let p = lanzar(orden(&trabajo, "sleep", &["1000"])).unwrap();
+        assert_eq!(trabajo.procesos(), [p.hijo.id]);
+        let mut otro = Command::new("sleep").arg("1000").env(MARCA, &trabajo.marca).spawn().unwrap();
+        let limite = Instant::now() + Duration::from_secs(10);
+        while trabajo.procesos().len() < 2 && Instant::now() < limite {
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(trabajo.procesos(), [p.hijo.id, otro.id()]);
+        otro.kill().unwrap();
+        otro.wait().unwrap();
     }
 
     /// Mientras un programa cambia por otro, el sistema muestra su entorno vacío y la primera mirada se lo salta.
