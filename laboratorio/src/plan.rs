@@ -39,7 +39,17 @@ pub fn plan(motor: Vec<u32>, pasos: String) {
             }
             let (que, minimo) = paso.split_at(paso.find(|c: char| c.is_ascii_digit()).unwrap_or(paso.len()));
             let (mut copias_usadas, mut datos) = (0, 0);
-            for visto in procesos.iter().filter_map(|id| mirar(*id)) {
+            for id in &procesos {
+                let Some(visto) = mirar(*id) else { continue };
+                if std::env::var_os("LAB_VER").is_some() {
+                    let r = fs::read_to_string(format!("/proc/{id}/smaps_rollup")).unwrap_or_default();
+                    let mb = |c| renglon(&r, c).unwrap_or(0) as f64 / 1048576.0;
+                    println!(
+                        "    {}: datos {:.1}, sin usar {:.1}; programa {:.1}, usado {:.1}",
+                        if *id == std::process::id() { "propio" } else { "motor" },
+                        mb("Pss_Anon"), visto.datos_sin_usar as f64 / 1048576.0, mb("Pss_File"), visto.copias_usadas as f64 / 1048576.0
+                    );
+                }
                 copias_usadas += visto.copias_usadas;
                 datos += visto.datos_sin_usar;
             }

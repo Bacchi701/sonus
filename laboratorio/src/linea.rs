@@ -208,6 +208,8 @@ pub fn correr(a: &[String]) {
     let (version, programa) = (a[0].as_str(), a[1].as_str());
     let cambios: Vec<u64> = a[2].split(',').map(|c| c.parse().unwrap()).collect();
     let hasta: u64 = a[3].parse().unwrap();
+    // Que lo que ocupa esta prueba no se confunda con lo que ocupa el motor.
+    unsafe { libc::prctl(libc::PR_SET_THP_DISABLE, 1, 0, 0, 0) };
     let _grupo = preparar_grupo(&format!("linea-{}", std::process::id()));
     v132::leer_de_nuevo(std::path::Path::new(programa));
     let mut hijo = std::process::Command::new(programa).arg("motor").args(&a[4..]).spawn().unwrap();
@@ -216,7 +218,7 @@ pub fn correr(a: &[String]) {
     let (leido_antes, trabajo_antes, propio_antes) = (leido_del_disco(), trabajado(), reloj(libc::CLOCK_PROCESS_CPUTIME_ID));
     let (avisa, recibe) = mpsc::channel::<(Vec<(f64, f64, f64, f64, u64, u64)>, f64)>();
     let inicio = Instant::now();
-    std::thread::spawn(move || {
+    let _ = std::thread::Builder::new().stack_size(64 << 10).spawn(move || {
         let mut v = vec![];
         loop {
             let t = inicio.elapsed().as_secs_f64();
