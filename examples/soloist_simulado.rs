@@ -11,11 +11,6 @@ use std::{env, fs, process, thread};
 
 use sonus::nucleo::websocket::aceptacion;
 
-#[cfg(windows)]
-#[allow(dead_code)]
-#[path = "../laboratorio/src/imitador.rs"]
-mod imitador;
-
 /// Memoria que vuelve a usar entera con cada orden, para comprobar que después la devuelve.
 static POR_ORDEN: Mutex<Vec<u8>> = Mutex::new(Vec::new());
 
@@ -58,10 +53,6 @@ fn main() {
     #[cfg(target_os = "linux")]
     if env::var_os("SONUS_RAM_CON_MUSICA").is_some() {
         thread::spawn(ram::como_con_musica);
-    }
-    #[cfg(windows)]
-    if let Ok(modelo) = env::var("SONUS_RAM_CON_MUSICA") {
-        imitador::encender(imitador::Modelo::de(&modelo));
     }
     // Por aquí recibe el de verdad al celular que lo va a emparejar. En Windows, abrirlo haría aparecer el aviso del
     // firewall en cada prueba.
@@ -132,14 +123,6 @@ fn atender(mut app: TcpStream, puente: u16, presentacion: &str) -> io::Result<()
             if linea.starts_with(r#"{"type": "track_changed""#) {
                 ram::CANCIONES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             }
-            #[cfg(windows)]
-            if linea.starts_with(r#"{"type": "track_changed""#) {
-                imitador::pedir(imitador::Accion::Cancion);
-            }
-            #[cfg(windows)]
-            if linea.contains(r#""status": "buffering""#) && env::var_os("LAB_SEGUIDO").is_some() {
-                continue;
-            }
             if hacia_la_app.lock().unwrap().write_all(&trama(1, linea.as_bytes())).is_err() {
                 break;
             }
@@ -152,12 +135,6 @@ fn atender(mut app: TcpStream, puente: u16, presentacion: &str) -> io::Result<()
         match tipo {
             1 => {
                 POR_ORDEN.lock().unwrap().iter_mut().step_by(4096).for_each(|b| *b = b.wrapping_add(1));
-                #[cfg(windows)]
-                match String::from_utf8_lossy(&datos) {
-                    t if t.contains("set_volume") => imitador::pedir(imitador::Accion::Volumen),
-                    t if t.contains("\"seek\"") => imitador::pedir(imitador::Accion::Adelantar),
-                    _ => {}
-                }
                 simulador.write_all(&datos)?;
                 simulador.write_all(b"\n")?;
             }
