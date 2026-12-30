@@ -237,10 +237,12 @@ impl App {
     }
 
     pub fn respuesta(&mut self, asunto: Asunto, respuesta: Respuesta, reloj: Reloj) {
-        // Venía en camino cuando se borró todo o se entró con otra cuenta: devolvería al disco lo que ya no debe estar,
+        // Venía en camino cuando se borró todo o se dejó esa cuenta: devolvería al disco lo que ya no debe estar,
         // o mezclaría las dos.
         if let Asunto::Estante { cuenta, .. }
         | Asunto::Usuario { cuenta }
+        | Asunto::Guardada { cuenta, .. }
+        | Asunto::Guardadas { cuenta, .. }
         | Asunto::Guardar { cuenta, .. }
         | Asunto::Cambio { cuenta, .. } = asunto
             && cuenta != self.cuenta
@@ -271,7 +273,7 @@ impl App {
                 }
                 return;
             }
-            Asunto::Guardadas(uris) => return self.llegaron_guardadas(&uris, respuesta),
+            Asunto::Guardadas { uris, .. } => return self.llegaron_guardadas(&uris, respuesta),
             Asunto::Cambio { cambio, .. } => return self.respuesta_de_cambio(*cambio, respuesta, reloj),
             Asunto::Usuario { .. } => {
                 self.usuario_en_camino = false;
@@ -281,7 +283,7 @@ impl App {
                 }
                 return;
             }
-            Asunto::Guardada(uri) => {
+            Asunto::Guardada { uri, .. } => {
                 if let Ok(Datos::Guardada(valor)) = respuesta
                     && self.rep.pista.uri == uri.to_string()
                 {

@@ -433,8 +433,9 @@ impl App {
             rep.recordar(retorno, reloj.mono);
         }
         let motor = if ajustes.motor_fecha > 0 { EstadoMotor::Apagado } else { EstadoMotor::SinInstalar };
-        let sesion =
-            if tiene_permiso && !ajustes.id_cliente.is_empty() { Sesion::Lista } else { Sesion::SinEntrar };
+        // El permiso sigue en el disco aunque hayan elegido seguir sin biblioteca.
+        let con_cuenta = tiene_permiso && ajustes.con_biblioteca && !ajustes.id_cliente.is_empty();
+        let sesion = if con_cuenta { Sesion::Lista } else { Sesion::SinEntrar };
         Self {
             rep,
             motor,
@@ -859,6 +860,12 @@ impl App {
         self.biblioteca.olvidar_revision();
     }
 
+    /// Desde aquí nada se muestra ni se cambia con la cuenta que había, aunque su permiso siga sirviendo.
+    fn dejar_cuenta(&mut self, sesion: Sesion) {
+        self.sesion = sesion;
+        self.empezar_cuenta();
+    }
+
     fn asistente(&mut self, boton: BotonAsistente, reloj: Reloj) {
         match boton {
             BotonAsistente::AbrirPanelSpotify => {
@@ -925,7 +932,7 @@ impl App {
             return;
         }
         self.ajustes.id_cliente = id.clone();
-        self.sesion = Sesion::Entrando;
+        self.dejar_cuenta(Sesion::Entrando);
         self.efecto(Efecto::GuardarAjustes);
         self.efecto(Efecto::IniciarSesion(id));
         self.ensuciar(Sucio::TODO);
@@ -1006,7 +1013,7 @@ impl App {
             Ajuste::Cuenta | Ajuste::Clave => {
                 if ajuste == Ajuste::Cuenta {
                     self.ajustes.con_biblioteca = true;
-                    self.sesion = Sesion::SinEntrar;
+                    self.dejar_cuenta(Sesion::SinEntrar);
                 } else {
                     self.cambiar_clave(reloj);
                 }

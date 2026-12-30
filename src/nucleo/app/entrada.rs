@@ -341,7 +341,7 @@ impl App {
     fn volver_a_entrar(&mut self, reloj: Reloj) {
         if self.ajustes.id_cliente.is_empty() {
             self.ajustes.con_biblioteca = true;
-            self.sesion = Sesion::SinEntrar;
+            self.dejar_cuenta(Sesion::SinEntrar);
             self.abrir(Destino::Asistente, None, reloj);
         } else {
             self.entrar(reloj);
