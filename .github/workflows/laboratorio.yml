@@ -17,14 +17,10 @@ defaults:
     shell: pwsh
 
 jobs:
-  app:
-    # La app de antes y la de ahora, en el mismo equipo, con el motor imitado y un Spotify de mentira.
+  tocar:
+    # La comprobación que queda en Probar tiene que fallar con la app de antes y pasar con la de ahora.
     runs-on: windows-2025
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        modelo: [todo, poco]
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
         with:
@@ -44,7 +40,6 @@ jobs:
           cargo build @de --bin Sonus
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Pop-Location
-          ./laboratorio/preparar.ps1
       - name: Usarla
         run: |
           try { Set-DisplayResolution -Width 1600 -Height 900 -Force } catch { "resolución: $_" }
@@ -52,17 +47,11 @@ jobs:
           & $openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 2 -subj '/CN=127.0.0.1' `
             -addext 'subjectAltName=IP:127.0.0.1' -keyout clave.pem -out cert.pem 2>$null
           Import-Certificate -FilePath cert.pem -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
-          $env:LAB_MODELO = '${{ matrix.modelo }}'; $env:LAB_PROGRAMA = "$pwd\programa.bin"
           $r = 'target\simulacion\x86_64-pc-windows-msvc\release'
-          foreach ($v in @('antes', "antes\$r"), @('ahora', $r)) {
-            $env:LAB_VERSION = $v[0]
-            python -X utf8 laboratorio/saltos.py --app "$($v[1])\Sonus.exe" --motor "$r\examples\soloist_simulado.exe" `
-              --tls cert.pem clave.pem --salida "medicion-$($v[0])" --pasos saltos,bandeja
-            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $codigos = foreach ($v in @('antes', "antes\$r"), @('ahora', $r)) {
+            python -X utf8 herramientas/medir.py --app "$($v[1])\Sonus.exe" --motor "$r\examples\soloist_simulado.exe" `
+              --tls cert.pem clave.pem --salida "medicion-$($v[0])" --rapido --pasos recorrido,tocar | Out-Host
+            $LASTEXITCODE
           }
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: capturas-${{ matrix.modelo }}
-          retention-days: 3
-          path: medicion-*/capturas
+          "## antes: $($codigos[0]), ahora: $($codigos[1])"
+          exit [int]($codigos[0] -eq 0 -or $codigos[1] -ne 0)
