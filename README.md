@@ -198,3 +198,8 @@ Para sacar una versión nueva, lanza **Probar** y **Probar en Linux** en la pest
 real, corre las pruebas, usa la app como lo haría una persona y mide la memoria. La de Windows además revisa el ejecutable
 con el antivirus, y la de Linux repite todo dentro de otras distribuciones. Dejan las cifras, las capturas y el ejecutable
 en las ramas `medicion` y `medicion-linux`, y solo cambian el ejecutable si todo salió bien.
+
+## Créditos
+
+[Bacchi701](https://github.com/Bacchi701) tuvo la idea, decide cómo tiene que ser Sonus y lo prueba en sus equipos. El código
+lo escribió [Claude](https://claude.com/claude-code), de Anthropic.
