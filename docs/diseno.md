@@ -117,6 +117,19 @@ como estaba y la app dice por qué. Por un minuto vale más lo que se hizo aquí
 salir antes del cambio. Spotify no tiene cómo borrar una playlist: la da por eliminada cuando quien la creó la saca de su
 biblioteca, y eso es lo que hace Sonus.
 
+Al final de una playlist que se puede cambiar se ofrecen cinco canciones para agregarle. La lista «Recomendadas» de
+Spotify tampoco está abierta a apps personales, así que salen de dos partes:
+
+- Mientras la playlist no termina, del buscador: otras canciones de tres de sus artistas, elegidos al azar. Quien más se
+  repite en la playlist sale más. No se busca nada hasta que el final está a la vista.
+- Cuando termina y Autoplay sigue solo, del motor: las que eligió Spotify reemplazan a las anteriores. La cola se consulta
+  una vez por canción, y solo si esa playlist está abierta en su final. Recién elegidas pueden venir sin nombre: se
+  pregunta una vez más, a los 1,5 segundos.
+
+No se ofrece ninguna que ya esté en la playlist. Sonus tiene en memoria hasta 500 canciones de la que está abierta, así que
+en una más larga se puede colar una repetida. Con «Agregar» otra ocupa el lugar, y el final queda donde se estaba mirando
+aunque la playlist crezca. Se probó solo con el Spotify de mentira.
+
 Las parecidas, «Siguiente» y los cambios en las playlists se probaron con el Spotify de mentira en los dos sistemas y, en
 Windows, también con una cuenta de verdad.
 

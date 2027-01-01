@@ -50,6 +50,9 @@ BUSCADOR, LISTAS, ALBUMES, ARTISTAS = (134, 30), (43, 77), (114, 77), (193, 77)
 REPRODUCIR, SIGUIENTE, BARRA = (490, 656), (543, 656), (700, 620)
 fila = lambda i: (150, 130 + 57 * i)
 cancion = lambda i: (640, 194 + 52 * i)
+# Con la lista bajada hasta el final: la última canción, las que se ofrecen y el botón que las cambia.
+ULTIMA, OTRAS = (640, 226), (891, 292)
+agregar = lambda i: (891, 362 + 52 * i)
 
 
 class Contadores(ctypes.Structure):
@@ -588,6 +591,43 @@ def columna():
     return (CAPTURAS.parent / "datos/cache/listas.json").read_text(encoding="utf-8")
 
 
+def al_final():
+    """Al final de una playlist propia se ofrecen canciones para agregarle."""
+    clic(*LISTAS)
+    clic(*fila(2), 1.2)
+    playlist = lambda: control("listas")[1]["canciones"]
+    buscadas = lambda: sum("/v1/search" in p for p in control("pedidos"))
+    antes = playlist()
+    control("olvidar-pedidos")
+    time.sleep(0.5)
+    comprobar(buscadas() == 0, "mientras no se ve el final de la playlist no se busca nada para agregarle")
+    rueda(640, 400, -60)
+    time.sleep(1.5)
+    comprobar(buscadas() == 3, f"al llegar al final busca más canciones de tres de sus artistas ({buscadas()})")
+    foto("42-para-agregar")
+    clic(*agregar(0))
+    esperar(lambda: len(playlist()) == len(antes) + 1, 5, "que se agregue")
+    agregada = playlist()[-1]
+    comprobar(agregada["uri"] not in {p["uri"] for p in antes}, f"agrega una que no estaba ({agregada['name']})")
+    time.sleep(1)
+    clic(*OTRAS, 1.2)
+    foto("43-otras-para-agregar")
+
+    # La playlist termina y Spotify sigue solo.
+    control("autoplay?si=1")
+    doble(*ULTIMA)
+    esperar(lambda: control("motor")["uri"] == agregada["uri"], 5, "la última de la playlist")
+    control("orden?command=seek&position_ms=9999999")
+    esperar(lambda: control("motor")["uri"] != agregada["uri"], 5, "la que sigue")
+    time.sleep(1.5)
+    foto("44-las-de-spotify")
+    clic(*agregar(0))
+    esperar(lambda: len(playlist()) == len(antes) + 2, 5, "que se agregue")
+    nueva = playlist()[-1]
+    comprobar(nueva["artistas"][0] == agregada["artistas"][0], f"después ofrece las que eligió Spotify ({nueva['name']})")
+    control("autoplay?si=0")
+
+
 def en_menu():
     """Las opciones del clic derecho que cambian la cuenta, y lo que sigue después de una canción sola."""
     ajustes = CAPTURAS.parent / "datos" / "ajustes.json"
@@ -668,6 +708,7 @@ def en_menu():
     elegir(cancion(1), *[BAJAR] * 2)
     esperar(lambda: control("motor")["uri"] == canciones[1]["uri"], 5, "que suene la elegida")
     comprobar(not control("motor")["contexto"], "Descubrir parecidas la saca de su playlist")
+    al_final()
     cerrar()
 
 

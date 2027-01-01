@@ -23,6 +23,16 @@ impl ListaPistas {
         pistas.get(i % POR_PAGINA_PISTAS as usize)
     }
 
+    /// Las que están en memoria.
+    pub fn cargadas(&self) -> impl Iterator<Item = &Pista> {
+        self.paginas.iter().flat_map(|(_, pistas)| pistas)
+    }
+
+    /// El final de la lista está en memoria.
+    pub fn con_final(&self) -> bool {
+        self.total.is_some_and(|n| n > 0 && self.pista(n - 1).is_some())
+    }
+
     /// Posición desde la que hay que pedir cada página que falta para mostrar `desde..hasta`.
     /// Las que devuelve quedan anotadas como pedidas.
     pub fn faltan(&mut self, desde: usize, hasta: usize) -> Vec<u32> {

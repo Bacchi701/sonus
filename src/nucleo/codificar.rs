@@ -181,6 +181,13 @@ pub fn huella(datos: &[u8]) -> u64 {
     datos.iter().fold(0xCBF2_9CE4_8422_2325, |h, &b| (h ^ b as u64).wrapping_mul(0x0000_0100_0000_01B3))
 }
 
+/// Desordena un número. Alcanza para elegir una canción al azar.
+pub fn mezclar_bits(n: u64) -> u64 {
+    let n = (n ^ (n >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    let n = (n ^ (n >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    n ^ (n >> 31)
+}
+
 #[cfg(test)]
 mod pruebas {
     use super::*;

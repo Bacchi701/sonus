@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::nucleo::api::{Datos, Respuesta};
+use crate::nucleo::codificar::mezclar_bits;
 use crate::nucleo::modelo::{Ficha, Pista};
 use crate::nucleo::pedido::{Accion as PorHacer, SUELTAS_MAXIMO, Veredicto, Via};
 use crate::nucleo::reproduccion::{Cambios, Retorno};
@@ -177,7 +178,7 @@ impl App {
             return;
         }
         // Contar cómo va no le da trabajo.
-        if orden != Orden::VerEstado {
+        if !matches!(orden, Orden::VerEstado | Orden::VerCola) {
             self.soltar_pronto(reloj);
         }
         self.efecto(Efecto::Motor(PedidoMotor::Enviar(orden)));
@@ -407,7 +408,8 @@ impl App {
             if de_album { anticipar(&pista, &e.titulo, &e.imagen) } else { anticipar(&pista, "", "") };
         let pedido = Pedido::nuevo(contexto, Some(uri.to_string()), sueltas, 0).con_titulo(&pista.titulo);
         // Repetir la lista, cuando es una sola canción, sería no salir nunca de ella.
-        let buscada = matches!(self.panel.contenido, Contenido::Busqueda(_));
+        let buscada = matches!(self.panel.contenido, Contenido::Busqueda(_))
+            || matches!(fila, super::super::panel::Fila::Sugerida(_));
         let opciones = (buscada && self.rep.opciones.repetir == Repetir::Lista)
             .then_some(Opciones { repetir: Repetir::No, ..self.rep.opciones });
         self.reproducir(pedido, Some(anticipo), opciones, reloj);
@@ -524,6 +526,9 @@ impl App {
                 let sola =
                     pedido.via() == Via::Directa && pedido.contexto.is_none() && pedido.sueltas.len() < 2;
                 self.suelta = sola.then(|| self.rep.pista.uri.clone());
+                if pedido.contexto.is_none() {
+                    self.ultima_lista = None;
+                }
                 if pedido.via() == Via::Directa {
                     if pedido.posicion_ms > 0 {
                         self.ordenar(Orden::Ir(pedido.posicion_ms), reloj);
@@ -710,11 +715,15 @@ impl App {
         }
     }
 
-    fn suceso(&mut self, suceso: Suceso, reloj: Reloj) {
+    fn suceso(&mut self, mut suceso: Suceso, reloj: Reloj) {
         if !self.motor_encendido() {
             // Mensajes que venían en camino cuando se apagó.
             return;
         }
+        let parecidas = match &mut suceso {
+            Suceso::ColaCambio(p) => std::mem::take(p),
+            _ => Vec::new(),
+        };
         let es_sesion = matches!(suceso, Suceso::Sesion { .. });
         let es_foto = matches!(suceso, Suceso::Foto(_));
         let (sonaba, era_activo) = (self.rep.en_marcha(), self.rep.activo);
@@ -743,6 +752,11 @@ impl App {
         }
         if cambios.tiene(Cambios::PISTA) {
             self.revisar_guardada();
+            self.anotar_lista_que_suena();
+            self.mirar_cola();
+        }
+        if !parecidas.is_empty() {
+            self.llegaron_parecidas(parecidas, reloj);
         }
         if cambios.tiene(Cambios::PISTA | Cambios::COLA) && self.panel.destino == Destino::Cola {
             self.pedir_cola();
@@ -1079,11 +1093,4 @@ fn direcciones(pistas: &[Pista]) -> Vec<String> {
         .filter_map(|p| p.uri.map(|u| u.to_string()))
         .take(SUELTAS_MAXIMO)
         .collect()
-}
-
-/// Desordena un número. Alcanza para elegir por qué canción empezar.
-fn mezclar_bits(n: u64) -> u64 {
-    let n = (n ^ (n >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    let n = (n ^ (n >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    n ^ (n >> 31)
 }

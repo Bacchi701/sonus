@@ -209,6 +209,8 @@ impl App {
                 self.activar_fila(i, reloj)
             }
             Some(Accion::FilaBiblioteca(i)) => self.reproducir_fila_biblioteca(i, reloj),
+            // Otra pudo ocupar el lugar de la que se agregó con el primero.
+            Some(Accion::AgregarSugerida(_)) => {}
             // Dos clics seguidos en un botón son dos pulsaciones.
             Some(otra) if !matches!(otra, Accion::Fila(_)) => {
                 let (x, y) = self.puntero;
@@ -302,6 +304,8 @@ impl App {
                     self.reproducir_pista(fila, reloj);
                 }
             }
+            Accion::AgregarSugerida(i) => self.agregar_sugerida(i, reloj),
+            Accion::OtrasSugeridas => self.otras_sugeridas(),
             Accion::ReproducirTodo => self.reproducir_panel(false, reloj),
             Accion::TodoAleatorio => self.reproducir_panel(true, reloj),
             Accion::PanelEnSpotify => match self.panel.destino {
@@ -503,6 +507,8 @@ impl App {
             marcada: false,
         };
         let mut opciones = Vec::new();
+        // El botón es parte de su fila.
+        let accion = accion.map(|a| if let Accion::AgregarSugerida(i) = a { Accion::Fila(i) } else { a });
         self.objetivo = match accion {
             Some(a @ (Accion::Fila(i) | Accion::ReproducirFila(i))) => {
                 self.foco = Foco::Panel;
@@ -569,7 +575,9 @@ impl App {
             }
             let texto = "Agregar a una playlist".into();
             opciones.push(Opcion::Submenu { texto, opciones: listas, activa: con_cuenta });
-            if o.lista.is_some() {
+            if matches!(o.accion, Accion::Fila(i) | Accion::ReproducirFila(i) if self.es_sugerida(i)) {
+                opciones.push(opcion(Comando::AgregarAEsta, "Agregar a esta playlist", con_cuenta));
+            } else if o.lista.is_some() {
                 opciones.push(opcion(Comando::QuitarDeLista, "Quitar de esta playlist", con_cuenta));
             }
             opciones.push(Opcion::Separador);
@@ -625,6 +633,10 @@ impl App {
         let uri = &self.rep.contexto.uri;
         uri.contains(":collection")
             || Uri::leer(uri).is_some_and(|u| matches!(u.clase, Clase::Album | Clase::Artista | Clase::Lista))
+    }
+
+    fn es_sugerida(&self, i: usize) -> bool {
+        matches!(self.panel.fila(i), Some(Fila::Sugerida(_)))
     }
 
     fn objetivo_de_fila(&self, i: usize, accion: Accion) -> Option<Objetivo> {
@@ -737,6 +749,7 @@ impl App {
                 let que = EnLista::Agregar { lista, nombre, cancion: o.cancion(), recien_creada: false };
                 self.cambiar_lista(Cambio { que, con_permiso: false }, reloj);
             }
+            Comando::AgregarAEsta => self.agregar_a_la_abierta(o.cancion(), reloj),
             Comando::QuitarDeLista => {
                 let cancion = o.cancion();
                 if let Some((lista, nombre)) = o.lista {
@@ -805,8 +818,8 @@ fn parte_de(accion: Option<Accion>) -> Sucio {
             | LimpiarBusqueda,
         ) => Sucio::BIBLIOTECA,
         Some(
-            Fila(_) | ReproducirFila(_) | BarraPanel | ReproducirTodo | TodoAleatorio | PanelEnSpotify
-            | Atras | Reintentar | Asistente(_),
+            Fila(_) | ReproducirFila(_) | AgregarSugerida(_) | OtrasSugeridas | BarraPanel | ReproducirTodo
+            | TodoAleatorio | PanelEnSpotify | Atras | Reintentar | Asistente(_),
         ) => Sucio::PANEL,
         Some(_) => Sucio::BANDA,
     }

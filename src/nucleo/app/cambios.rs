@@ -23,7 +23,9 @@ impl App {
     pub(super) fn cambiar_lista(&mut self, cambio: Cambio, reloj: Reloj) {
         if !self.ajustes.cambia_listas {
             // Dio permiso cuando Sonus no pedía este. Mientras lo da, lo demás sigue funcionando con el que hay.
-            self.cambio_pendiente = Some(cambio);
+            if let Some(otro) = self.cambio_pendiente.replace(cambio) {
+                self.termino_de_agregar(&otro.que, false);
+            }
             self.efecto(Efecto::IniciarSesion(self.ajustes.id_cliente.clone()));
             self.anunciar(
                 "Falta tu permiso para cambiar playlists. Acéptalo en el navegador y Sonus sigue solo.",
@@ -51,6 +53,9 @@ impl App {
     /// Terminó la vuelta por el navegador que se abrió solo para cambiar una playlist.
     pub(super) fn seguir_con_el_cambio(&mut self, aviso: &AvisoSesion, reloj: Reloj) {
         let Some(cambio) = self.cambio_pendiente.take() else { return };
+        if *aviso != AvisoSesion::Lista {
+            self.termino_de_agregar(&cambio.que, false);
+        }
         match aviso {
             AvisoSesion::Lista => self.cambiar_lista(Cambio { con_permiso: true, ..cambio }, reloj),
             AvisoSesion::Cancelada => {
@@ -72,6 +77,7 @@ impl App {
                 return self.cambiar_lista(cambio, reloj);
             }
         }
+        self.termino_de_agregar(&cambio.que, false);
         let motivo = falla.mensaje();
         let texto = match &cambio.que {
             EnLista::Agregar { nombre, recien_creada: true, .. } => {
@@ -90,6 +96,7 @@ impl App {
     }
 
     fn se_hizo(&mut self, cambio: Cambio, datos: Datos, reloj: Reloj) {
+        self.termino_de_agregar(&cambio.que, true);
         let (lista, texto) = match cambio.que {
             EnLista::Crear { cancion, .. } => {
                 let Datos::Ficha(f) = datos else { return };

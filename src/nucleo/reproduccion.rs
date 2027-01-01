@@ -224,7 +224,7 @@ impl Reproduccion {
                 }
                 Cambios::POSICION
             }
-            Suceso::ColaCambio => Cambios::COLA,
+            Suceso::ColaCambio(_) => Cambios::COLA,
             Suceso::Hecho | Suceso::Error(_) | Suceso::Otro => Cambios::default(),
         }
     }

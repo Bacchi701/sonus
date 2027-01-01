@@ -7,6 +7,7 @@ use crate::nucleo::listas::pruebas::{pagina, pista};
 use crate::nucleo::modelo::{Dispositivo, Ficha, Imagenes, Pagina, Resultados};
 use crate::nucleo::panel::Fila;
 use crate::nucleo::soloist::{Ancla, Foto};
+use crate::nucleo::sugeridas::pruebas::{del_buscador, lista, suya};
 use crate::nucleo::uri::ME_GUSTA;
 
 const EPOCA: i64 = 1_798_300_000_000;
@@ -1116,7 +1117,11 @@ fn agregar_a_una_playlist_y_quitar_de_ella() {
     b.responder(es_cambio, Ok(Datos::Hecho));
     assert_eq!(anuncio(&b), "«Canción 2» ya no está en «Antología».");
     b.responder(|a| matches!(a, Asunto::Pistas { .. }), Ok(Datos::Pistas(pagina(0, 999))));
-    assert_eq!((b.app.panel.cuenta(), b.app.panel.desplazamiento), (1000, antes), "sigue donde estaba");
+    assert_eq!(
+        (b.app.panel.donde_sugiere(), b.app.panel.desplazamiento),
+        (Some(1000), antes),
+        "sigue donde estaba"
+    );
 
     en_menu(&mut b, Accion::Fila(3));
     b.hacer(|a, r| a.comando(Comando::QuitarDeLista, r));
@@ -2260,4 +2265,227 @@ fn un_motor_pegado_que_contesta_igual_se_reinicia() {
     b.suceso(Suceso::Foto(Box::new(foto)));
     b.avanzar(14_000);
     assert!(b.motor.contains(&PedidoMotor::Apagar));
+}
+
+// ---- Canciones para agregar al final de una playlist -----------------------------------------
+
+fn es_sugerida(a: &Asunto) -> bool {
+    matches!(a, Asunto::Sugeridas { .. })
+}
+
+/// Una playlist propia con una canción de cada uno de sus 29 artistas.
+fn con_artistas() -> Banco {
+    let mut b = en_una_propia();
+    b.hacer(|a, r| a.abrir_ficha(&ficha(2, "Asado & más"), r));
+    b.responder(|a| matches!(a, Asunto::Pistas { .. }), Ok(Datos::Pistas(lista(1..30))));
+    b
+}
+
+fn al_final(b: &mut Banco) {
+    b.hacer(|a, r| a.rueda(600, 500, -100.0, r));
+    b.avanzar(500);
+}
+
+fn contestar_sugeridas(b: &mut Banco) {
+    while let Some((Asunto::Sugeridas { artista, desde, .. }, _)) = b.api.iter().find(|(a, _)| es_sugerida(a))
+    {
+        let pistas = del_buscador(*artista, *desde);
+        b.responder(
+            es_sugerida,
+            Ok(Datos::Resultados(Box::new(Resultados { pistas, ..Default::default() }))),
+        );
+    }
+}
+
+/// Las canciones que se ofrecen, y en qué fila va la primera.
+fn ofrecidas(b: &Banco) -> (usize, Vec<Uri>) {
+    let p = &b.app.panel;
+    let titulo = p.donde_sugiere().unwrap();
+    let uri = |i| p.fila(i).and_then(|f| p.pista(f)).and_then(|p| p.uri);
+    (titulo + 1, (titulo + 1..p.cuenta()).filter_map(uri).collect())
+}
+
+fn de_autoplay(n: std::ops::Range<usize>, con_nombre: bool) -> Suceso {
+    let entidad = |n| Entidad {
+        uri: uri(n),
+        nombre: if con_nombre { format!("Parecida {n}") } else { String::new() },
+        duracion_ms: 180_000,
+        ..Default::default()
+    };
+    Suceso::ColaCambio(n.map(entidad).collect())
+}
+
+#[test]
+fn se_buscan_recien_al_llegar_al_final() {
+    let mut b = con_artistas();
+    assert!(!b.api.iter().any(|(a, _)| es_sugerida(a)), "el final todavía no se ve");
+    al_final(&mut b);
+    let pedidos: Vec<_> = b.api.iter().filter(|(a, _)| es_sugerida(a)).collect();
+    assert_eq!(pedidos.len(), 3);
+    assert!(pedidos.iter().all(|(_, p)| p.ruta.contains("type=track") && p.ruta.contains("artist")));
+    assert_eq!(ofrecidas(&b), (31, vec![]));
+    contestar_sugeridas(&mut b);
+    assert_eq!(ofrecidas(&b).1.len(), 5);
+    al_final(&mut b);
+    b.avanzar(60_000);
+    assert!(!b.api.iter().any(|(a, _)| es_sugerida(a)), "con cinco basta");
+}
+
+#[test]
+fn en_las_que_no_se_pueden_cambiar_no_se_ofrece_nada() {
+    let mut b = en_una_propia();
+    for f in [Ficha { dueno: "spotify".into(), ..ficha(9, "Éxitos") }, ficha(70, "De otra persona")] {
+        b.hacer(|a, r| a.abrir_ficha(&f, r));
+        b.responder(|a| matches!(a, Asunto::Pistas { .. }), Ok(Datos::Pistas(lista(1..30))));
+        al_final(&mut b);
+        assert_eq!((b.app.panel.donde_sugiere(), b.app.panel.cuenta()), (None, 30));
+        assert!(!b.api.iter().any(|(a, _)| es_sugerida(a)));
+    }
+}
+
+#[test]
+fn agregar_una_de_las_ofrecidas() {
+    let mut b = con_artistas();
+    al_final(&mut b);
+    contestar_sugeridas(&mut b);
+    b.api.clear();
+    let (fila, antes) = ofrecidas(&b);
+    b.hacer(|a, r| a.accionar(Accion::AgregarSugerida(fila), r));
+    b.hacer(|a, r| a.accionar(Accion::AgregarSugerida(fila), r));
+    let cambios: Vec<_> = b.api.iter().filter(|(a, _)| es_cambio(a)).collect();
+    assert_eq!(cambios.len(), 1, "una sola vez");
+    assert!(cambios[0].1.cuerpo.as_ref().unwrap().contains(&antes[0].to_string()));
+    b.responder(es_cambio, Ok(Datos::Hecho));
+    assert!(anuncio(&b).ends_with("quedó en «Asado & más»."));
+    let quedan = ofrecidas(&b).1;
+    assert_eq!(quedan.len(), 5, "otra ocupa su lugar");
+    assert!(!quedan.contains(&antes[0]));
+    assert_eq!(quedan[..4], antes[1..]);
+
+    // Al crecer la playlist, el final no se mueve de donde se está mirando.
+    let altura = |b: &Banco| b.app.panel.arriba(b.app.panel.donde_sugiere().unwrap(), &MEDIDAS);
+    let se_veia = altura(&b) - b.app.panel.desplazamiento;
+    let mut mas = lista(1..30);
+    mas.elementos.push(crate::nucleo::modelo::Pista { uri: Some(antes[0]), ..suya(4_000) });
+    (mas.total, mas.recibidos) = (30, 30);
+    b.responder(|a| matches!(a, Asunto::Pistas { .. }), Ok(Datos::Pistas(mas)));
+    assert_eq!(ofrecidas(&b), (32, quedan));
+    assert_eq!(altura(&b) - b.app.panel.desplazamiento, se_veia);
+}
+
+#[test]
+fn si_no_se_pudo_agregar_se_puede_otra_vez() {
+    let mut b = con_artistas();
+    al_final(&mut b);
+    contestar_sugeridas(&mut b);
+    let (fila, antes) = ofrecidas(&b);
+    b.hacer(|a, r| a.accionar(Accion::AgregarSugerida(fila), r));
+    assert!(b.app.panel.sugeridas.as_ref().unwrap().se_agrega(antes[0]));
+    b.responder(es_cambio, Err(FallaApi::SinInternet));
+    assert!(!b.app.panel.sugeridas.as_ref().unwrap().se_agrega(antes[0]));
+    assert_eq!(ofrecidas(&b).1, antes);
+}
+
+#[test]
+fn ver_otras_cambia_las_cinco() {
+    let mut b = con_artistas();
+    al_final(&mut b);
+    contestar_sugeridas(&mut b);
+    let antes = ofrecidas(&b).1;
+    b.hacer(|a, r| a.accionar(Accion::OtrasSugeridas, r));
+    contestar_sugeridas(&mut b);
+    let otras = ofrecidas(&b).1;
+    assert_eq!(otras.len(), 5);
+    assert!(otras.iter().all(|u| !antes.contains(u)));
+}
+
+#[test]
+fn una_falla_al_buscarlas_no_tapa_la_playlist() {
+    let mut b = con_artistas();
+    al_final(&mut b);
+    for _ in 0..3 {
+        b.responder(es_sugerida, Err(FallaApi::SinInternet));
+    }
+    let p = &b.app.panel;
+    assert!(p.falla.is_none() && p.fila(31) == Some(Fila::SinSugeridas));
+    b.hacer(|a, r| a.accionar(Accion::OtrasSugeridas, r));
+    contestar_sugeridas(&mut b);
+    assert_eq!(ofrecidas(&b).1.len(), 5);
+}
+
+#[test]
+fn el_menu_de_una_ofrecida_la_agrega_y_no_la_quita() {
+    let mut b = con_artistas();
+    al_final(&mut b);
+    contestar_sugeridas(&mut b);
+    let (fila, ofrece) = ofrecidas(&b);
+    for accion in [Accion::Fila(fila), Accion::AgregarSugerida(fila)] {
+        let opciones = en_menu(&mut b, accion);
+        let dice = rotulos(&opciones);
+        assert!(dice.contains(&"Agregar a esta playlist") && !dice.contains(&"Quitar de esta playlist"));
+    }
+    // Aunque las filas cambien con el menú abierto, es la que se eligió.
+    b.hacer(|a, _| a.otras_sugeridas());
+    b.hacer(|a, r| a.comando(Comando::AgregarAEsta, r));
+    let (_, p) = b.api.iter().find(|(a, _)| es_cambio(a)).unwrap();
+    assert!(p.cuerpo.as_ref().unwrap().contains(&ofrece[0].to_string()));
+}
+
+#[test]
+fn escuchar_una_ofrecida_no_arrastra_a_la_playlist() {
+    let mut b = con_artistas();
+    al_final(&mut b);
+    contestar_sugeridas(&mut b);
+    b.motor.clear();
+    let (fila, ofrece) = ofrecidas(&b);
+    b.hacer(|a, r| a.accionar(Accion::ReproducirFila(fila), r));
+    let pedido = b.app.pedido.as_ref().unwrap();
+    assert!(pedido.contexto.is_none() && pedido.sueltas.len() <= 1);
+    assert_eq!(pedido.pista, Some(ofrece[0].to_string()));
+}
+
+#[test]
+fn cuando_spotify_sigue_solo_se_ofrecen_las_suyas() {
+    let mut b = con_artistas();
+    al_final(&mut b);
+    contestar_sugeridas(&mut b);
+    let suya = ficha(2, "").uri.to_string();
+    b.motor.clear();
+    b.suena(&uri(2900), &suya, 0);
+    assert_eq!(b.ordenes(), [Orden::VerCola]);
+    b.suena(&uri(2900), &suya, 5_000);
+    assert!(b.ordenes().is_empty(), "una vez por canción");
+    b.suceso(de_autoplay(7_000..7_003, false));
+    let antes = ofrecidas(&b).1;
+    assert_eq!(antes.len(), 5, "sin nombre no sirven");
+    b.avanzar(3_000);
+    assert_eq!(b.ordenes(), [Orden::VerCola]);
+    b.suceso(de_autoplay(7_000..7_003, false));
+    b.avanzar(10_000);
+    assert!(b.ordenes().is_empty(), "no se insiste");
+    b.suceso(de_autoplay(7_000..7_003, true));
+    let de = |b: &Banco| ofrecidas(b).1.iter().map(Uri::to_string).collect::<Vec<_>>();
+    assert_eq!(de(&b), [uri(7_000), uri(7_001), uri(7_002)]);
+
+    // La playlist terminó: suena la primera de Spotify, y siguen llegando.
+    b.suena(&uri(7_000), "", 0);
+    b.suceso(de_autoplay(7_001..7_006, true));
+    assert_eq!(de(&b).len(), 5);
+    assert!(b.app.panel.sugeridas.as_ref().unwrap().de_spotify);
+}
+
+#[test]
+fn las_de_spotify_valen_solo_para_la_playlist_que_termino() {
+    let mut b = con_artistas();
+    al_final(&mut b);
+    contestar_sugeridas(&mut b);
+    let antes = ofrecidas(&b).1;
+    b.motor.clear();
+    b.suena(&uri(1), LISTA, 0);
+    b.suceso(de_autoplay(7_000..7_005, true));
+    assert!(b.ordenes().is_empty());
+    assert_eq!(ofrecidas(&b).1, antes);
+    // Lo que suena en el celular se mira, pero no se le pregunta al motor de aquí.
+    b.celular(&uri(2), &ficha(2, "").uri.to_string(), 0);
+    assert!(b.ordenes().is_empty());
 }
