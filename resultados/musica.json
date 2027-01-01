@@ -1,0 +1,81 @@
+{
+ "comprobaciones": [
+  [
+   true,
+   "sale limpio en 1.0 s (código 0, quedan [])"
+  ],
+  [
+   true,
+   "con la primera, el motor sube a 27 MB, y desde los 9 segundos no pasa de 9"
+  ],
+  [
+   true,
+   "con la siguiente, el motor sube a 12 MB, y desde los 9 segundos no pasa de 13"
+  ],
+  [
+   true,
+   "y cuando ya cargó, de 8"
+  ],
+  [
+   true,
+   "sin que la canción espere al disco (725, 384 µs)"
+  ],
+  [
+   true,
+   "sale limpio en 1.0 s (código 0, quedan [])"
+  ]
+ ],
+ "motor con música, por segundo": [
+  [
+   27,
+   27,
+   27,
+   27,
+   27,
+   27,
+   23,
+   23,
+   23,
+   9,
+   9,
+   9,
+   9
+  ],
+  [
+   9,
+   10,
+   11,
+   11,
+   12,
+   9,
+   10,
+   11,
+   11,
+   11,
+   11,
+   11,
+   11,
+   11,
+   11,
+   11,
+   10,
+   10,
+   10,
+   10,
+   13,
+   11,
+   11,
+   11,
+   11,
+   12,
+   8,
+   8,
+   8,
+   8,
+   8,
+   8,
+   8,
+   8
+  ]
+ ]
+}

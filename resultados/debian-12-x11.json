@@ -1,0 +1,157 @@
+{
+ "comprobaciones": [
+  [
+   true,
+   "suena la canción elegida (Nadie contesta)"
+  ],
+  [
+   true,
+   "un clic en la barra salta a ese punto (66449 ms)"
+  ],
+  [
+   true,
+   "la tecla multimedia pausa y sigue (playing, paused)"
+  ],
+  [
+   true,
+   "la tecla multimedia la deja sonando"
+  ],
+  [
+   true,
+   "la barra espaciadora pausa y sigue (playing, paused)"
+  ],
+  [
+   true,
+   "la barra espaciadora la deja sonando"
+  ],
+  [
+   true,
+   "la música sigue con la ventana cerrada"
+  ],
+  [
+   true,
+   "en la bandeja, a los 7 s de usar el teclado baja de 2.7 a 0.8 MB"
+  ],
+  [
+   true,
+   "sale limpio en 1.0 s (código 0, quedan [])"
+  ],
+  [
+   true,
+   "parte sin ventana y sin motor"
+  ],
+  [
+   true,
+   "deja su icono en la bandeja"
+  ],
+  [
+   true,
+   "la tecla retoma la canción (Nadie contesta, 65558 ms)"
+  ],
+  [
+   true,
+   "sale limpio en 1.0 s (código 0, quedan [])"
+  ],
+  [
+   true,
+   "lo que suena en el celular sigue igual (órdenes: [])"
+  ],
+  [
+   true,
+   "la música pasa del celular sin volver a empezar (4045 ms)"
+  ],
+  [
+   true,
+   "sale limpio en 1.0 s (código 0, quedan [])"
+  ],
+  [
+   true,
+   "al volver internet sigue donde iba (6049 ms, ahora 6102 ms)"
+  ],
+  [
+   true,
+   "sale limpio en 1.0 s (código 0, quedan [])"
+  ],
+  [
+   true,
+   "sin bandeja, con música sigue sonando"
+  ],
+  [
+   true,
+   "abrirla otra vez trae la misma ventana"
+  ],
+  [
+   true,
+   "sin bandeja y en pausa, cerrar la ventana la termina"
+  ],
+  [
+   true,
+   "queda instalada y sigue desde ahí (faltan [], corre /home/runner/work/sonus/sonus/medicion-linux/x11/casa/.local/bin/sonus)"
+  ],
+  [
+   true,
+   "el menú de aplicaciones la acepta []"
+  ],
+  [
+   true,
+   "la nueva cierra la anterior"
+  ],
+  [
+   true,
+   "y la reemplaza"
+  ],
+  [
+   true,
+   "abrir de nuevo la descargada no reinicia nada"
+  ],
+  [
+   true,
+   "desinstalar cierra la app"
+  ],
+  [
+   true,
+   "desinstalar no deja nada (quedan [])"
+  ],
+  [
+   true,
+   "sale limpio en 1.0 s (código 0, quedan [])"
+  ],
+  [
+   true,
+   "al desconectar se borra todo (quedan [])"
+  ],
+  [
+   true,
+   "los ajustes olvidan la cuenta y la canción"
+  ],
+  [
+   true,
+   "sale limpio en 0.0 s (código 0, quedan [])"
+  ]
+ ],
+ "ventana, recién usada": {
+  "app": 2.21,
+  "motor": 0.07
+ },
+ "procesador": {
+  "ms por segundo, quieta": 0.3353465980648259,
+  "ms por paso de la rueda": 0.9429747750000004,
+  "ms por fila que cruza el puntero": 0.609286316666667
+ },
+ "1. ventana abierta, con música": {
+  "app": 2.21,
+  "motor": 0.07
+ },
+ "bandeja, recién cerrada": {
+  "app": 0.5,
+  "motor": 0.07
+ },
+ "2. en la bandeja, con música": {
+  "app": 0.5,
+  "motor": 0.07
+ },
+ "recién iniciada en la bandeja": {
+  "app": 0.22,
+  "motor": 0
+ }
+}

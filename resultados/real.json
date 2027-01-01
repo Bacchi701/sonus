@@ -1,0 +1,116 @@
+{
+ "comprobaciones": [
+  [
+   true,
+   "la que se publica se instala (/home/runner/work/sonus/sonus/medicion-linux/casa/.local/bin/sonus)"
+  ],
+  [
+   true,
+   "sin cortafuegos el celular entra (contesta 10.77.0.1)"
+  ],
+  [
+   true,
+   "y la app no le pide nada a la persona"
+  ],
+  [
+   true,
+   "ufw no deja entrar al celular (lo busca: contesta 10.77.0.1)"
+  ],
+  [
+   true,
+   "la app da la orden para ufw: sudo sh -c 'systemd-run --on-active=1h iptables -D ufw-user-input -p tcp --dport 34577 -j ACCEPT && iptables -I ufw-user-input -p tcp --dport 34577 -j ACCEPT'"
+  ],
+  [
+   true,
+   "pegada en fish, el celular entra y encuentra a «Sonus» (contesta 10.77.0.1)"
+  ],
+  [
+   true,
+   "queda anotado el cierre ({'run-p4124-i9197'})"
+  ],
+  [
+   true,
+   "y la regla no queda guardada"
+  ],
+  [
+   true,
+   "pegarla otra vez la alarga ({'run-p4151-i13524'})"
+  ],
+  [
+   true,
+   "después el paso se cierra solo"
+  ],
+  [
+   true,
+   "si el equipo se apaga antes, tampoco queda abierto"
+  ],
+  [
+   true,
+   "firewalld no deja entrar al celular (lo busca: nadie)"
+  ],
+  [
+   true,
+   "la app da la orden para firewalld: sudo firewall-cmd --timeout=1h --add-port=5353/udp --add-port=34577/tcp"
+  ],
+  [
+   true,
+   "pegada en bash, el celular entra y encuentra a «Sonus» (contesta 10.77.0.1)"
+  ],
+  [
+   true,
+   "firewalld cierra solo lo que se abre por un rato"
+  ],
+  [
+   true,
+   "sale limpio en 1.0 s (código 0, quedan [])"
+  ],
+  [
+   true,
+   "el motor devuelve la memoria que no usa (0.17 MB) y sigue atendiendo"
+  ],
+  [
+   true,
+   "sus datos quedan comprimidos en la RAM (4.0 MB)"
+  ],
+  [
+   true,
+   "el motor creció de 0.17 a 21.25 MB "
+  ],
+  [
+   true,
+   "lo recupera sin cerrar la ventana: 0.14 MB a los 17 s"
+  ],
+  [
+   true,
+   "y lo próximo que hace no espera al disco (7 lecturas)"
+  ],
+  [
+   true,
+   "desinstalar cierra la app"
+  ],
+  [
+   true,
+   "desinstalar no deja nada (quedan [])"
+  ]
+ ],
+ "motor real encendido, sin cuenta": {
+  "app": 0.73,
+  "motor": 4.98
+ },
+ "motor real, recién encendido": {
+  "app": 0.54,
+  "motor": 5.04
+ },
+ "motor real, después de devolver lo que no usa": {
+  "app": 0.22,
+  "motor": 0.17
+ },
+ "motor real, crecido": {
+  "app": 0.24,
+  "motor": 21.25
+ },
+ "motor real, tras crecer con la ventana abierta": {
+  "app": 0.17,
+  "motor": 0.14
+ }
+}

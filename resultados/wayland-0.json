@@ -1,0 +1,77 @@
+{
+ "comprobaciones": [
+  [
+   true,
+   "suena la canción elegida (Nadie contesta)"
+  ],
+  [
+   true,
+   "un clic en la barra salta a ese punto (66450 ms)"
+  ],
+  [
+   true,
+   "sigue los colores del escritorio (11-claro: 244,244,244)"
+  ],
+  [
+   true,
+   "sigue los colores del escritorio (12-oscuro: 0,0,0)"
+  ],
+  [
+   true,
+   "la tecla multimedia pausa y sigue (playing, paused)"
+  ],
+  [
+   true,
+   "la tecla multimedia la deja sonando"
+  ],
+  [
+   true,
+   "la barra espaciadora pausa y sigue (playing, paused)"
+  ],
+  [
+   true,
+   "la barra espaciadora la deja sonando"
+  ],
+  [
+   true,
+   "1. ventana abierta, con música: cumple la meta de 15 MB de 75"
+  ],
+  [
+   true,
+   "2. en la bandeja, con música: cumple la meta de 6 MB de 66"
+  ],
+  [
+   true,
+   "la música sigue con la ventana cerrada"
+  ],
+  [
+   true,
+   "en la bandeja, a los 8 s de usar el teclado baja de 3.1 a 0.9 MB"
+  ],
+  [
+   true,
+   "sale limpio en 1.0 s (código 0, quedan [])"
+  ]
+ ],
+ "ventana, recién usada": {
+  "app": 4.8,
+  "motor": 0.07
+ },
+ "procesador": {
+  "ms por segundo, quieta": 0.055838039802887485,
+  "ms por paso de la rueda": 0.5241188499999997,
+  "ms por fila que cruza el puntero": 0.5334678666666671
+ },
+ "1. ventana abierta, con música": {
+  "app": 4.73,
+  "motor": 0.07
+ },
+ "bandeja, recién cerrada": {
+  "app": 0.54,
+  "motor": 0.07
+ },
+ "2. en la bandeja, con música": {
+  "app": 0.54,
+  "motor": 0.07
+ }
+}

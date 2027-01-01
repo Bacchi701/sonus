@@ -1,0 +1,204 @@
+{
+ "comprobaciones": [
+  [
+   true,
+   "sale limpio en 1.0 s (código 0, quedan [])"
+  ],
+  [
+   true,
+   "parte sin ventana y sin motor"
+  ],
+  [
+   true,
+   "deja su icono en la bandeja"
+  ],
+  [
+   true,
+   "la tecla retoma la canción (Nadie contesta, 1094 ms)"
+  ],
+  [
+   true,
+   "sale limpio en 1.0 s (código 0, quedan [])"
+  ],
+  [
+   true,
+   "lo que suena en el celular sigue igual (órdenes: [])"
+  ],
+  [
+   true,
+   "la música pasa del celular sin volver a empezar (4019 ms)"
+  ],
+  [
+   true,
+   "sale limpio en 1.0 s (código 0, quedan [])"
+  ],
+  [
+   true,
+   "al volver internet sigue donde iba (6020 ms, ahora 6100 ms)"
+  ],
+  [
+   true,
+   "sale limpio en 1.0 s (código 0, quedan [])"
+  ],
+  [
+   true,
+   "antes de crear una playlist pregunta cómo se llama"
+  ],
+  [
+   true,
+   "crea una playlist con la canción (Domingo de asado)"
+  ],
+  [
+   true,
+   "pide una vez el permiso que faltaba (1)"
+  ],
+  [
+   true,
+   "agrega otra a la playlist elegida"
+  ],
+  [
+   true,
+   "quita una de la playlist abierta"
+  ],
+  [
+   true,
+   "la opción de guardar sabía si ya estaba guardada (antes: True)"
+  ],
+  [
+   true,
+   "el nombre nuevo se ve sin esperar a Spotify"
+  ],
+  [
+   true,
+   "antes de eliminar una playlist pregunta"
+  ],
+  [
+   true,
+   "la playlist eliminada desaparece de la columna"
+  ],
+  [
+   true,
+   "la canción buscada suena sola (Viento sur)"
+  ],
+  [
+   true,
+   "después sigue una parecida (La vuelta del chincol)"
+  ],
+  [
+   true,
+   "Descubrir parecidas la saca de su playlist"
+  ],
+  [
+   true,
+   "mientras no se ve el final de la playlist no se busca nada para agregarle"
+  ],
+  [
+   true,
+   "al llegar al final busca más canciones de tres de sus artistas (3)"
+  ],
+  [
+   true,
+   "agrega una que no estaba (Mañana te cuento)"
+  ],
+  [
+   true,
+   "después ofrece las que eligió Spotify (Un día de semana)"
+  ],
+  [
+   true,
+   "cuando se acaban las de Spotify sigue con las de los artistas (3 búsquedas)"
+  ],
+  [
+   true,
+   "sale limpio en 1.0 s (código 0, quedan [])"
+  ],
+  [
+   true,
+   "sin bandeja, con música sigue sonando"
+  ],
+  [
+   true,
+   "abrirla otra vez trae la misma ventana"
+  ],
+  [
+   true,
+   "sin bandeja y en pausa, cerrar la ventana la termina"
+  ],
+  [
+   true,
+   "sale limpio en 1.0 s (código 0, quedan [])"
+  ],
+  [
+   true,
+   "el permiso queda cifrado con el chip"
+  ],
+  [
+   true,
+   "al abrirla otra vez no se espera al chip: las canciones cargan en 0.7 s"
+  ],
+  [
+   true,
+   "sale limpio en 1.0 s (código 0, quedan [])"
+  ],
+  [
+   true,
+   "la llave estaba en el llavero de la cuenta"
+  ],
+  [
+   true,
+   "la ventana no espera al chip: se ve en 0.7 s, y las canciones cargan en 4.1 s"
+  ],
+  [
+   true,
+   "sale limpio en 1.0 s (código 0, quedan [])"
+  ],
+  [
+   true,
+   "queda instalada y sigue desde ahí (faltan [], corre /home/runner/work/sonus/sonus/medicion-linux/casa/.local/bin/sonus)"
+  ],
+  [
+   true,
+   "el menú de aplicaciones la acepta []"
+  ],
+  [
+   true,
+   "la nueva cierra la anterior"
+  ],
+  [
+   true,
+   "y la reemplaza"
+  ],
+  [
+   true,
+   "abrir de nuevo la descargada no reinicia nada"
+  ],
+  [
+   true,
+   "desinstalar cierra la app"
+  ],
+  [
+   true,
+   "desinstalar no deja nada (quedan [])"
+  ],
+  [
+   true,
+   "sale limpio en 1.0 s (código 0, quedan [])"
+  ],
+  [
+   true,
+   "al desconectar se borra todo (quedan [])"
+  ],
+  [
+   true,
+   "los ajustes olvidan la cuenta y la canción"
+  ],
+  [
+   true,
+   "sale limpio en 0.0 s (código 0, quedan [])"
+  ]
+ ],
+ "recién iniciada en la bandeja": {
+  "app": 0.21,
+  "motor": 0
+ }
+}
