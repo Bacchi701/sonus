@@ -1,0 +1,366 @@
+{
+ "comprobaciones": [
+  [
+   true,
+   "en 127.0.0.1 nadie contesta (ConnectionRefusedError)"
+  ],
+  [
+   true,
+   "suena la canción elegida (Nadie contesta)"
+  ],
+  [
+   true,
+   "un clic en la barra salta a ese punto (de 631 a 66403 ms)"
+  ],
+  [
+   true,
+   "la tecla multimedia pausa y sigue"
+  ],
+  [
+   true,
+   "la barra espaciadora sigue la canción"
+  ],
+  [
+   true,
+   "la música sigue con la ventana cerrada"
+  ],
+  [
+   true,
+   "sale limpio en 0.1 s (código 0, quedan [])"
+  ],
+  [
+   true,
+   "parte sin ventana y sin motor"
+  ],
+  [
+   true,
+   "la tecla retoma la canción (Nadie contesta, 159704 ms)"
+  ],
+  [
+   true,
+   "al suspender se pausa, y al volver no parte sola"
+  ],
+  [
+   true,
+   "sigue en el mismo punto (7858 ms, ahora 7890 ms)"
+  ],
+  [
+   true,
+   "sale limpio en 0.1 s (código 0, quedan [])"
+  ],
+  [
+   true,
+   "lo que suena en el celular sigue igual (órdenes: [])"
+  ],
+  [
+   true,
+   "la música pasa del celular sin volver a empezar (4123 ms)"
+  ],
+  [
+   true,
+   "sale limpio en 0.1 s (código 0, quedan [])"
+  ],
+  [
+   true,
+   "al volver internet sigue donde iba (6090 ms, ahora 6179 ms)"
+  ],
+  [
+   true,
+   "sale limpio en 0.1 s (código 0, quedan [])"
+  ],
+  [
+   true,
+   "antes de crear una playlist pregunta cómo se llama"
+  ],
+  [
+   true,
+   "crea una playlist con la canción (Domingo de asado)"
+  ],
+  [
+   true,
+   "pide una vez el permiso que faltaba (1)"
+  ],
+  [
+   true,
+   "agrega otra a la playlist elegida"
+  ],
+  [
+   true,
+   "quita una de la playlist abierta"
+  ],
+  [
+   true,
+   "la opción de guardar sabía si ya estaba guardada (antes: True)"
+  ],
+  [
+   true,
+   "el nombre nuevo se ve sin esperar a Spotify"
+  ],
+  [
+   true,
+   "antes de eliminar una playlist pregunta"
+  ],
+  [
+   true,
+   "la playlist eliminada desaparece de la columna"
+  ],
+  [
+   true,
+   "la canción buscada suena sola (Viento sur)"
+  ],
+  [
+   true,
+   "después sigue una parecida (La vuelta del chincol)"
+  ],
+  [
+   true,
+   "Descubrir parecidas la saca de su playlist"
+  ],
+  [
+   true,
+   "mientras no se ve el final de la playlist no se busca nada para agregarle"
+  ],
+  [
+   true,
+   "al llegar al final busca más canciones de tres de sus artistas (3)"
+  ],
+  [
+   true,
+   "agrega una que no estaba (Mañana te cuento)"
+  ],
+  [
+   true,
+   "después ofrece las que eligió Spotify (Un día de semana)"
+  ],
+  [
+   true,
+   "cuando se acaban las de Spotify sigue con las de los artistas (3 búsquedas)"
+  ],
+  [
+   true,
+   "sale limpio en 0.1 s (código 0, quedan [])"
+  ],
+  [
+   true,
+   "Windows respeta el límite del motor (55.92 MB)"
+  ],
+  [
+   true,
+   "sale limpio en 0.1 s (código 0, quedan [])"
+  ],
+  [
+   true,
+   "el motor devuelve lo que usó para obedecer (de 24.22 a 0.0 MB)"
+  ],
+  [
+   true,
+   "sale limpio en 0.1 s (código 0, quedan [])"
+  ],
+  [
+   true,
+   "la versión anterior se cierra sola (código 0)"
+  ],
+  [
+   true,
+   "conserva la carpeta que ya tenía"
+  ],
+  [
+   true,
+   "abre lista para usar, con su biblioteca"
+  ],
+  [
+   true,
+   "parte con Windows la nueva y no la anterior ({'Sonus': '\"D:\\\\a\\\\sonus\\\\sonus\\\\target\\\\simulacion\\\\x86_64-pc-windows-msvc\\\\release\\\\Sonus.exe\" --bandeja'})"
+  ],
+  [
+   true,
+   "al desconectar se borra también la carpeta con el otro nombre (quedan [])"
+  ],
+  [
+   true,
+   "sale limpio en 0.1 s (código 0, quedan [])"
+  ],
+  [
+   true,
+   "la descargada cierra la anterior y se retira"
+  ],
+  [
+   true,
+   "queda abierta la instalada (D:\\a\\sonus\\sonus\\medicion\\perfil-instalada\\Programs\\Sonus\\Sonus.exe)"
+  ],
+  [
+   true,
+   "el inicio con Windows pasa a la instalada (\"D:\\a\\sonus\\sonus\\medicion\\perfil-instalada\\Programs\\Sonus\\Sonus.exe\" --bandeja)"
+  ],
+  [
+   true,
+   "el menú Inicio abre la instalada (D:\\a\\sonus\\sonus\\medicion\\perfil-instalada\\Programs\\Sonus\\Sonus.exe)"
+  ],
+  [
+   true,
+   "aparece en Aplicaciones instaladas"
+  ],
+  [
+   true,
+   "abrir de nuevo la descargada solo muestra la que ya está"
+  ],
+  [
+   true,
+   "desinstalar cierra la app"
+  ],
+  [
+   true,
+   "desinstalar no deja nada (quedan [], al iniciar [])"
+  ],
+  [
+   true,
+   "al desconectar se borra todo (quedan ['ajustes.json'])"
+  ],
+  [
+   true,
+   "los ajustes olvidan la cuenta y la canción"
+  ],
+  [
+   true,
+   "sale limpio en 0.1 s (código 0, quedan [])"
+  ],
+  [
+   true,
+   "la que se publica se instala (D:\\a\\sonus\\sonus\\medicion\\perfil\\Programs\\Sonus\\Sonus.exe)"
+  ],
+  [
+   true,
+   "el motor no abre ninguna ventana"
+  ],
+  [
+   true,
+   "el motor en reposo ocupa 0.3 MB"
+  ],
+  [
+   true,
+   "en 127.0.0.1 nadie contesta (ConnectionRefusedError)"
+  ],
+  [
+   true,
+   "sale limpio en 0.1 s (código 0, quedan [])"
+  ],
+  [
+   true,
+   "la que se publica se desinstala, con el motor de verdad (quedan [])"
+  ]
+ ],
+ "ventana, recién usada": {
+  "app": 4.46,
+  "motor": 0.31,
+  "app_total": 12.28,
+  "app_reservada": 8.51,
+  "procesos": {
+   "Sonus.exe 5928": "1.9 MB, 9 hilos",
+   "soloist_simulado.exe 3076": "0.0 MB, 3 hilos",
+   "conhost.exe 4300": "0.0 MB, 2 hilos"
+  }
+ },
+ "procesador": {
+  "ms por segundo, quieta": 2.430493590380579,
+  "ms por paso de la rueda": 2.2135416666666665,
+  "ms por fila que cruza el puntero": 3.3854166666666665
+ },
+ "1. ventana abierta, con música": {
+  "app": 2.45,
+  "motor": 0.15,
+  "app_total": 7.28,
+  "app_reservada": 7.79,
+  "procesos": {
+   "Sonus.exe 5928": "2.4 MB, 7 hilos",
+   "soloist_simulado.exe 3076": "0.2 MB, 3 hilos",
+   "conhost.exe 4300": "0.0 MB, 2 hilos"
+  }
+ },
+ "bandeja, recién cerrada": {
+  "app": 4.01,
+  "motor": 0.15,
+  "app_total": 10.81,
+  "app_reservada": 6.82,
+  "procesos": {
+   "Sonus.exe 5928": "0.4 MB, 7 hilos",
+   "soloist_simulado.exe 3076": "0.0 MB, 3 hilos",
+   "conhost.exe 4300": "0.0 MB, 2 hilos"
+  }
+ },
+ "2. en la bandeja, con música": {
+  "app": 1.0,
+  "motor": 0.15,
+  "app_total": 1.89,
+  "app_reservada": 6.33,
+  "procesos": {
+   "Sonus.exe 5928": "1.0 MB, 7 hilos",
+   "soloist_simulado.exe 3076": "0.2 MB, 3 hilos",
+   "conhost.exe 4300": "0.0 MB, 2 hilos"
+  }
+ },
+ "recién iniciada en la bandeja": {
+  "app": 0.09,
+  "motor": 0.0,
+  "app_total": 0.21,
+  "app_reservada": 1.89,
+  "procesos": {
+   "Sonus.exe 5056": "0.1 MB, 4 hilos"
+  }
+ },
+ "iniciada en la bandeja, con música": {
+  "app": 0.62,
+  "motor": 0.27,
+  "app_total": 1.51,
+  "app_reservada": 5.43,
+  "procesos": {
+   "Sonus.exe 5056": "0.6 MB, 8 hilos",
+   "soloist_simulado.exe 5088": "0.2 MB, 3 hilos",
+   "conhost.exe 1664": "0.1 MB, 2 hilos"
+  }
+ },
+ "motor que quiere 150 MB": {
+  "app": 5.85,
+  "motor": 55.92,
+  "app_total": 25.67,
+  "app_reservada": 6.89,
+  "procesos": {
+   "Sonus.exe 5780": "1.4 MB, 12 hilos",
+   "soloist_simulado.exe 6652": "55.9 MB, 6 hilos",
+   "conhost.exe 6720": "0.0 MB, 4 hilos"
+  }
+ },
+ "motor, al cambiar el volumen": {
+  "app": 1.98,
+  "motor": 24.22,
+  "app_total": 6.31,
+  "app_reservada": 6.98,
+  "procesos": {
+   "Sonus.exe 9188": "2.0 MB, 10 hilos",
+   "soloist_simulado.exe 2196": "24.2 MB, 5 hilos",
+   "conhost.exe 5544": "0.0 MB, 4 hilos"
+  }
+ },
+ "motor, un momento después": {
+  "app": 1.84,
+  "motor": 0.0,
+  "app_total": 6.01,
+  "app_reservada": 6.95,
+  "procesos": {
+   "Sonus.exe 9188": "1.8 MB, 9 hilos",
+   "soloist_simulado.exe 2196": "0.0 MB, 3 hilos",
+   "conhost.exe 5544": "0.0 MB, 3 hilos"
+  }
+ },
+ "motor real encendido, sin cuenta": {
+  "app": 0.59,
+  "motor": 0.3,
+  "app_total": 1.36,
+  "app_reservada": 3.08,
+  "procesos": {
+   "Sonus.exe 3588": "0.6 MB, 6 hilos",
+   "soloist.exe 2064": "0.3 MB, 16 hilos",
+   "conhost.exe 8408": "0.0 MB, 3 hilos",
+   "soloist.exe 6544": "0.0 MB, 9 hilos"
+  }
+ }
+}
