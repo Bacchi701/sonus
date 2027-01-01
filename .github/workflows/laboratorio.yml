@@ -1,0 +1,44 @@
+name: Laboratorio
+
+on:
+  push:
+    paths:
+      - .github/workflows/laboratorio.yml
+
+permissions:
+  contents: read
+
+jobs:
+  # Los programas tal como los compilan Probar y Probar en Linux, para usarlos antes de publicarlos. Salen en el registro.
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: cargo build --release --locked --target x86_64-pc-windows-msvc --bin Sonus
+      - run: ./herramientas/revisar-exe.ps1 target/x86_64-pc-windows-msvc/release/Sonus.exe
+      - run: |
+          $exe = 'target/x86_64-pc-windows-msvc/release/Sonus.exe'
+          "version $((Get-Item $exe).VersionInfo.FileVersion)"
+          "sha256 $((Get-FileHash $exe).Hash.ToLower())"
+          python -c "import base64, gzip, sys; t = base64.b64encode(gzip.compress(open(sys.argv[1], 'rb').read())).decode(); [print('exe|' + t[i:i + 4000]) for i in range(0, len(t), 4000)]" $exe
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends musl-tools > /dev/null
+          rustup target add x86_64-unknown-linux-musl
+          cargo build --release --locked --target x86_64-unknown-linux-musl --bin Sonus
+      - run: |
+          exe=target/x86_64-unknown-linux-musl/release/Sonus
+          echo "sha256 $(sha256sum < $exe)"
+          gzip -c $exe | base64 -w 4000 | sed 's/^/exe|/'
