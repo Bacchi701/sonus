@@ -625,6 +625,12 @@ def al_final():
     esperar(lambda: len(playlist()) == len(antes) + 2, 5, "que se agregue")
     nueva = playlist()[-1]
     comprobar(nueva["artistas"][0] == agregada["artistas"][0], f"después ofrece las que eligió Spotify ({nueva['name']})")
+    control("olvidar-pedidos")
+    for _ in range(4):
+        clic(*OTRAS, 0.6)
+    comprobar(buscadas() > 0, f"cuando se acaban las de Spotify sigue con las de los artistas ({buscadas()} búsquedas)")
+    time.sleep(0.6)
+    foto("45-despues-de-las-de-spotify")
     control("autoplay?si=0")
 
 

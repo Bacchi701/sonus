@@ -9,6 +9,7 @@ use super::listas::ListaPistas;
 use super::modelo::{Pagina, Pista};
 use super::rutas::POR_PAGINA_CATALOGO;
 use super::uri::{Clase, Id, Uri};
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 /// Las que se muestran a la vez.
 pub const A_LA_VISTA: usize = 5;
@@ -17,8 +18,8 @@ const POR_TANDA: usize = 3;
 /// Cuántas veces se insiste sin que nadie toque nada, si lo que llega ya está en la playlist.
 const TANDAS: u8 = 3;
 /// Hasta dónde se recorren las canciones de un mismo artista.
-const TOPE_POR_ARTISTA: u32 = 50;
-const EN_MEMORIA: usize = 40;
+const TOPE_POR_ARTISTA: u32 = 200;
+const EN_MEMORIA: usize = 60;
 
 /// Por qué artista preguntar, y desde qué canción suya.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,13 +36,29 @@ struct Consultado {
     sigue: Option<u32>,
 }
 
+#[derive(Debug)]
+struct Ofrecida {
+    pista: Pista,
+    /// La eligió Spotify para seguir cuando termina la playlist.
+    de_spotify: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Origen {
+    Artistas,
+    Spotify,
+    Ambos,
+}
+
 #[derive(Debug, Default)]
 pub struct Sugeridas {
-    /// Primero las que faltan por ver y después las que ya pasaron.
-    pistas: Vec<Pista>,
-    nuevas: usize,
-    /// Las eligió Spotify para seguir cuando termina la playlist.
-    pub de_spotify: bool,
+    /// Las que faltan por ver. Las primeras son las que están a la vista.
+    pistas: Vec<Ofrecida>,
+    /// Las que ya se ofrecieron, para no repetirlas. De cada una se guarda solo lo que hace falta para reconocerla.
+    vistas: Vec<Sena>,
+    agregadas: Vec<Sena>,
+    /// Spotify ya siguió solo alguna vez.
+    siguio: bool,
     en_camino: usize,
     /// Lo que llegó de cada artista. Se muestra junto, para que las filas no salten.
     llegadas: Vec<Vec<Pista>>,
@@ -51,17 +68,16 @@ pub struct Sugeridas {
     agotada: bool,
     pub falla: Option<FallaApi>,
     agregando: Vec<Uri>,
-    agregadas: Vec<Uri>,
 }
 
 impl Sugeridas {
     /// Filas que ocupan. Mientras se buscan se guarda el lugar de todas.
     pub fn filas(&self) -> usize {
-        if self.por_llegar() { A_LA_VISTA } else { self.nuevas.min(A_LA_VISTA) }
+        if self.por_llegar() { A_LA_VISTA } else { self.pistas.len().min(A_LA_VISTA) }
     }
 
     fn por_llegar(&self) -> bool {
-        self.en_camino > 0 || !self.de_spotify && self.falla.is_none() && !self.agotada && self.tandas == 0
+        self.en_camino > 0 || self.falla.is_none() && !self.agotada && self.tandas == 0
     }
 
     /// Se buscó y no hay ninguna.
@@ -70,12 +86,32 @@ impl Sugeridas {
     }
 
     pub fn pista(&self, i: usize) -> Option<&Pista> {
-        self.pistas[..self.nuevas].get(i).filter(|_| i < A_LA_VISTA)
+        self.pistas.get(i).filter(|_| i < A_LA_VISTA).map(|o| &o.pista)
     }
 
-    /// Hay otras que mostrar, o se puede volver a intentar.
-    pub fn hay_otras(&self) -> bool {
-        self.falla.is_some() || self.pistas.len() > A_LA_VISTA || !self.de_spotify && !self.agotada
+    /// De dónde salieron las que están a la vista.
+    pub fn origen(&self) -> Origen {
+        let a_la_vista = self.pistas.iter().take(A_LA_VISTA);
+        match a_la_vista.fold((false, false), |(si, no), o| (si || o.de_spotify, no || !o.de_spotify)) {
+            (true, true) => Origen::Ambos,
+            (true, false) => Origen::Spotify,
+            _ => Origen::Artistas,
+        }
+    }
+
+    /// Qué hace el botón que las cambia. `None` si no serviría de nada.
+    pub fn boton(&self) -> Option<&'static str> {
+        if self.falla.is_some() {
+            Some("Reintentar")
+        } else if !self.ya_se_vieron_todas() {
+            Some("Ver otras")
+        } else {
+            (!self.vistas.is_empty()).then_some("Volver a empezar")
+        }
+    }
+
+    pub fn ya_se_vieron_todas(&self) -> bool {
+        self.agotada && self.pistas.len() <= A_LA_VISTA
     }
 
     pub fn se_agrega(&self, uri: Uri) -> bool {
@@ -84,17 +120,14 @@ impl Sugeridas {
 
     /// Por quiénes hay que preguntar ahora. Quedan anotados como preguntados.
     pub fn buscar(&mut self, lista: &ListaPistas, azar: &mut u64) -> Vec<Consulta> {
-        let bastan = self.nuevas >= A_LA_VISTA || self.de_spotify;
+        let bastan = self.pistas.len() >= A_LA_VISTA;
         if bastan || self.en_camino > 0 || self.falla.is_some() || self.agotada || self.tandas >= TANDAS {
             return Vec::new();
         }
         let elegidos = self.elegir(lista, azar);
         self.tandas += 1;
         self.en_camino = elegidos.len();
-        if elegidos.is_empty() {
-            self.agotada = true;
-            self.dar_la_vuelta();
-        }
+        self.agotada = elegidos.is_empty();
         elegidos
     }
 
@@ -132,14 +165,15 @@ impl Sugeridas {
         respuesta: Result<Pagina<Pista>, FallaApi>,
         lista: &ListaPistas,
     ) {
-        if self.de_spotify || self.en_camino == 0 {
+        if self.en_camino == 0 {
             return;
         }
         self.en_camino -= 1;
         match respuesta {
             Ok(pagina) => {
                 let sigue = desde + POR_PAGINA_CATALOGO;
-                let quedan = pagina.recibidos == POR_PAGINA_CATALOGO && sigue < TOPE_POR_ARTISTA;
+                // Una página puede venir incompleta sin ser la última.
+                let quedan = pagina.recibidos > 0 && sigue < TOPE_POR_ARTISTA;
                 if let Some(c) = self.consultados.iter_mut().find(|c| c.artista == artista) {
                     c.sigue = quedan.then_some(sigue);
                 }
@@ -155,8 +189,10 @@ impl Sugeridas {
         }
         if self.en_camino == 0 {
             let tanda = intercalar(std::mem::take(&mut self.llegadas));
-            self.sumar(tanda, lista);
-            if self.nuevas > 0 {
+            for p in tanda {
+                self.sumar(self.pistas.len(), p, false, lista);
+            }
+            if !self.pistas.is_empty() {
                 self.falla = None;
             }
         }
@@ -164,38 +200,48 @@ impl Sugeridas {
 
     /// Spotify ya decidió con qué sigue. Devuelve si cambió lo que se ve.
     pub fn sigue_spotify(&mut self, pistas: Vec<Pista>, lista: &ListaPistas) -> bool {
-        let antes = self.nuevas;
-        if !self.de_spotify {
-            // Alguna puede ser de las que ya se ofrecían: esas no cuentan como repetidas.
-            let de_antes = std::mem::take(&mut self.pistas);
-            if !pistas.iter().any(|p| self.sirve(p, lista)) {
-                self.pistas = de_antes;
-                return false;
+        let huellas =
+            |s: &Self| s.pistas.iter().take(A_LA_VISTA).map(|o| huella(&o.pista)).collect::<Vec<_>>();
+        let antes = (huellas(self), self.origen());
+        // La primera vez van adelante. Después detrás de lo que se ve, para no moverlo.
+        let ultima = self.pistas.iter().rposition(|o| o.de_spotify).map_or(0, |i| i + 1);
+        let mut donde = if self.siguio { ultima.max(self.pistas.len().min(A_LA_VISTA)) } else { 0 };
+        for p in pistas {
+            let esta = huella(&p);
+            if let Some(i) = self.pistas.iter().position(|o| o.pista.uri == p.uri || huella(&o.pista) == esta)
+            {
+                // Ya se iba a ofrecer: pasa a estar entre las suyas, salvo que ya esté a la vista.
+                if self.pistas[i].de_spotify || i < donde {
+                    continue;
+                }
+                self.pistas.remove(i);
             }
-            self.llegadas.clear();
-            (self.nuevas, self.en_camino, self.falla, self.de_spotify) = (0, 0, None, true);
-            self.sumar(pistas, lista);
-            return true;
+            let sumada = self.sumar(donde, p, true, lista);
+            donde += sumada as usize;
+            self.siguio |= sumada;
         }
-        self.sumar(pistas, lista);
-        self.nuevas != antes
+        if !self.pistas.is_empty() {
+            self.falla = None;
+        }
+        (huellas(self), self.origen()) != antes
     }
 
-    fn sumar(&mut self, pistas: Vec<Pista>, lista: &ListaPistas) {
-        for p in pistas {
-            if self.sirve(&p, lista) {
-                self.pistas.insert(self.nuevas, p);
-                self.nuevas += 1;
-            }
+    fn sumar(&mut self, donde: usize, pista: Pista, de_spotify: bool, lista: &ListaPistas) -> bool {
+        let sirve = self.sirve(&pista, lista);
+        if sirve {
+            self.pistas.insert(donde, Ofrecida { pista, de_spotify });
+            self.pistas.truncate(EN_MEMORIA);
         }
-        self.pistas.truncate(EN_MEMORIA);
-        self.nuevas = self.nuevas.min(self.pistas.len());
+        sirve
     }
 
     fn sirve(&self, p: &Pista, lista: &ListaPistas) -> bool {
-        let Some(uri) = p.uri.filter(|u| u.clase == Clase::Pista && p.disponible) else { return false };
-        !self.agregadas.contains(&uri)
-            && !self.pistas.iter().chain(lista.cargadas()).any(|o| es_la_misma(o, p))
+        let esta = huella(p);
+        p.disponible
+            && p.uri.is_some_and(|u| u.clase == Clase::Pista)
+            && !self.vistas.iter().chain(&self.agregadas).any(|s| s.es(p))
+            && !self.pistas.iter().any(|o| o.pista.uri == p.uri || huella(&o.pista) == esta)
+            && !lista.cargadas().any(|o| o.uri == p.uri || huella(o) == esta)
     }
 
     /// Cambia las que están a la vista. Si no alcanzan, hay que buscar más.
@@ -203,20 +249,19 @@ impl Sugeridas {
         if self.en_camino > 0 {
             return;
         }
-        (self.falla, self.tandas) = (None, 0);
-        let pasan = self.nuevas.min(A_LA_VISTA);
-        self.pistas.rotate_left(pasan);
-        self.nuevas -= pasan;
-        if self.de_spotify || self.agotada {
-            self.dar_la_vuelta();
+        self.tandas = 0;
+        if self.falla.take().is_some() {
+            return;
         }
-    }
-
-    /// No hay de dónde sacar más: las que ya pasaron vuelven.
-    fn dar_la_vuelta(&mut self) {
-        if self.nuevas < A_LA_VISTA {
-            self.nuevas = self.pistas.len();
+        if self.ya_se_vieron_todas() {
+            self.pistas.clear();
+            self.vistas.clear();
+            self.consultados.clear();
+            self.agotada = false;
+            return;
         }
+        let pasan = self.pistas.len().min(A_LA_VISTA);
+        self.vistas.extend(self.pistas.drain(..pasan).map(|o| Sena::de(&o.pista)));
     }
 
     pub fn se_pidio_agregar(&mut self, uri: Uri) {
@@ -230,18 +275,10 @@ impl Sugeridas {
     /// Ya está en la playlist: otra ocupa su lugar.
     pub fn se_agrego(&mut self, uri: Uri) {
         self.no_se_agrego(uri);
-        self.agregadas.push(uri);
-        let Some(i) = self.pistas.iter().position(|p| p.uri == Some(uri)) else { return };
-        self.pistas.remove(i);
-        self.nuevas -= (i < self.nuevas) as usize;
-        self.tandas = 0;
-        if self.de_spotify || self.agotada {
-            self.dar_la_vuelta();
-        }
-        if self.pistas.is_empty() {
-            // Se agregaron todas las de Spotify.
-            self.de_spotify = false;
-        }
+        let Some(i) = self.pistas.iter().position(|o| o.pista.uri == Some(uri)) else { return };
+        self.agregadas.push(Sena::de(&self.pistas.remove(i).pista));
+        // Puede ser de un artista que no estaba.
+        (self.tandas, self.agotada) = (0, false);
     }
 }
 
@@ -268,14 +305,32 @@ fn intercalar(grupos: Vec<Vec<Pista>>) -> Vec<Pista> {
     }
 }
 
-/// La misma grabación, u otra versión: Spotify suele tener varias de una canción conocida.
-fn es_la_misma(a: &Pista, b: &Pista) -> bool {
-    if a.uri == b.uri {
-        return a.uri.is_some();
+/// Lo que alcanza para reconocer una canción. El buscador y el motor no siempre la describen igual.
+#[derive(Debug)]
+struct Sena {
+    uri: Option<Uri>,
+    huella: u64,
+}
+
+impl Sena {
+    fn de(p: &Pista) -> Self {
+        Self { uri: p.uri, huella: huella(p) }
     }
-    let mismo = if a.artista_id.is_some() { a.artista_id == b.artista_id } else { a.artistas == b.artistas };
-    let letras = |t: &str| sin_version(t).chars().flat_map(char::to_lowercase).collect::<Vec<_>>();
-    mismo && letras(&a.titulo) == letras(&b.titulo)
+
+    fn es(&self, p: &Pista) -> bool {
+        self.uri == p.uri || self.huella == huella(p)
+    }
+}
+
+/// Igual para todas las versiones de una canción: Spotify suele tener varias de las conocidas.
+fn huella(p: &Pista) -> u64 {
+    let mut h = DefaultHasher::new();
+    match p.artista_id {
+        Some(id) => id.como_texto().hash(&mut h),
+        None => p.artistas.hash(&mut h),
+    }
+    sin_version(&p.titulo).chars().flat_map(char::to_lowercase).for_each(|c| c.hash(&mut h));
+    h.finish()
 }
 
 /// «Viento sur - Remasterizada 2011» y «Viento sur (en vivo)» son «Viento sur».
@@ -341,8 +396,8 @@ pub mod pruebas {
         contestar(&mut s, consultas, &l);
         let dos: Vec<Pista> = (0..2).map(|i| s.pista(i).unwrap().clone()).collect();
         let titulos: Vec<_> = dos.iter().map(|p| p.titulo.clone()).collect();
-        assert!(s.sigue_spotify(dos, &l) && s.de_spotify);
-        assert_eq!(a_la_vista(&s), titulos.iter().map(|t| &**t).collect::<Vec<_>>());
+        assert!(s.sigue_spotify(dos, &l) && s.origen() == Origen::Ambos);
+        assert_eq!(a_la_vista(&s)[..2], titulos.iter().map(|t| &**t).collect::<Vec<_>>());
     }
 
     #[test]
@@ -390,19 +445,88 @@ pub mod pruebas {
         assert!(s.pistas.len() <= EN_MEMORIA);
     }
 
-    #[test]
-    fn con_un_solo_artista_sigue_con_las_demas_suyas_y_despues_da_la_vuelta() {
-        let l = con(lista(1..2));
-        let mut s = Sugeridas::default();
-        let mut desde = Vec::new();
-        for _ in 0..20 {
-            let consultas = s.buscar(&l, &mut 7);
-            desde.extend(consultas.iter().map(|c| c.desde));
-            contestar(&mut s, consultas, &l);
-            assert_eq!(a_la_vista(&s).len(), 5);
+    /// Pulsa «Ver otras» hasta que no quede ninguna. Devuelve cuántas mostró, y falla si repite una.
+    fn ver_todas(s: &mut Sugeridas, l: &ListaPistas, da: impl Fn(Id, u32) -> Pagina<Pista>) -> usize {
+        let (mut vistas, mut azar) = (std::collections::HashSet::new(), 7);
+        loop {
+            loop {
+                let consultas = s.buscar(l, &mut azar);
+                if consultas.is_empty() {
+                    break;
+                }
+                for c in consultas {
+                    s.llegaron(c.artista, c.desde, Ok(da(c.artista, c.desde)), l);
+                }
+            }
+            for t in a_la_vista(s) {
+                assert!(
+                    vistas.insert(sin_version(t).to_string()),
+                    "se repite «{t}» después de {}",
+                    vistas.len()
+                );
+            }
+            if s.boton() != Some("Ver otras") {
+                return vistas.len();
+            }
             s.otras();
         }
-        assert_eq!(desde, [0, 10, 20, 30, 40]);
+    }
+
+    #[test]
+    fn ver_otras_no_repite_hasta_que_no_quedan() {
+        for artistas in [1, 3, 8] {
+            let l = con(lista(1..artistas + 1));
+            // De las cien que se le conocen a cada uno en estas pruebas, una ya está en la playlist.
+            let cien = |a, desde| if desde < 100 { del_buscador(a, desde) } else { Pagina::default() };
+            assert_eq!(ver_todas(&mut Sugeridas::default(), &l, cien), artistas * 99);
+            // Una página incompleta no es la última.
+            let de_nueve = |a, desde| {
+                let mut p = cien(a, desde);
+                p.recibidos -= (p.elementos.pop().is_some()) as u32;
+                p
+            };
+            assert_eq!(ver_todas(&mut Sugeridas::default(), &l, de_nueve), artistas * 89);
+            // Una versión de otra que se vio hace mucho tampoco es nueva.
+            let con_versiones = |a, desde| {
+                let mut p = cien(a, desde);
+                for (e, i) in p.elementos.iter_mut().zip(desde as usize..).filter(|(_, i)| *i >= 50) {
+                    let n: usize = a.como_texto().parse().unwrap();
+                    e.titulo = format!("{} - En vivo", suya(n * 100 + i - 50).titulo).into();
+                }
+                p
+            };
+            assert_eq!(ver_todas(&mut Sugeridas::default(), &l, con_versiones), artistas * 49);
+        }
+    }
+
+    #[test]
+    fn despues_de_las_de_spotify_siguen_las_de_los_artistas() {
+        let l = con(lista(1..4));
+        let mut s = Sugeridas::default();
+        let suyas = || (9001..9012).map(suya).collect::<Vec<_>>();
+        assert!(s.sigue_spotify(suyas(), &l));
+        let mut origenes = Vec::new();
+        for _ in 0..4 {
+            let consultas = s.buscar(&l, &mut 7);
+            contestar(&mut s, consultas, &l);
+            assert_eq!(a_la_vista(&s).len(), 5);
+            origenes.push(s.origen());
+            s.otras();
+            assert!(!s.sigue_spotify(suyas(), &l), "las que ya se vieron no vuelven");
+        }
+        assert_eq!(origenes, [Origen::Spotify, Origen::Spotify, Origen::Ambos, Origen::Artistas]);
+    }
+
+    #[test]
+    fn cuando_no_quedan_se_puede_volver_a_empezar() {
+        let l = con(lista(1..2));
+        let mut s = Sugeridas::default();
+        let diez = |a, desde| if desde < 10 { del_buscador(a, desde) } else { Pagina::default() };
+        assert_eq!(ver_todas(&mut s, &l, diez), 9);
+        assert_eq!(s.boton(), Some("Volver a empezar"));
+        s.otras();
+        assert_eq!((s.boton(), s.filas()), (Some("Ver otras"), 5));
+        assert_eq!(ver_todas(&mut s, &l, diez), 9);
     }
 
     #[test]
@@ -422,7 +546,7 @@ pub mod pruebas {
             }
         }
         assert_eq!(veces, 3);
-        assert!(s.sin_nada() && s.hay_otras());
+        assert!(s.sin_nada() && s.boton().is_some());
     }
 
     #[test]
@@ -430,7 +554,7 @@ pub mod pruebas {
         let l = con(Pagina::de(vec![pista(1)], 1));
         let mut s = Sugeridas::default();
         assert!(s.buscar(&l, &mut 7).is_empty());
-        assert!(s.sin_nada() && !s.hay_otras());
+        assert!(s.sin_nada() && !s.boton().is_some());
     }
 
     #[test]
@@ -440,7 +564,7 @@ pub mod pruebas {
         for c in s.buscar(&l, &mut 7) {
             s.llegaron(c.artista, c.desde, Err(FallaApi::SinInternet), &l);
         }
-        assert!(s.sin_nada() && s.hay_otras());
+        assert!(s.sin_nada() && s.boton().is_some());
         assert_eq!(s.falla, Some(FallaApi::SinInternet));
         assert!(s.buscar(&l, &mut 7).is_empty(), "no insiste sola");
         s.otras();
@@ -459,7 +583,7 @@ pub mod pruebas {
         let mut s = Sugeridas::default();
         let consultas = s.buscar(&l, &mut 7);
         contestar(&mut s, consultas, &l);
-        let (esta, sexta) = (s.pista(1).unwrap().uri.unwrap(), s.pistas[5].uri);
+        let (esta, sexta) = (s.pista(1).unwrap().uri.unwrap(), s.pistas[5].pista.uri);
         s.se_pidio_agregar(esta);
         assert!(s.se_agrega(esta));
         s.no_se_agrego(esta);
@@ -478,18 +602,22 @@ pub mod pruebas {
         assert!(s.sigue_spotify((9001..9004).map(suya).collect(), &l));
         assert_eq!(a_la_vista(&s), ["Canción 9001", "Canción 9002", "Canción 9003"]);
         contestar(&mut s, consultas, &l);
-        assert_eq!(s.filas(), 3, "lo que venía del buscador ya no hace falta");
-        assert!(s.buscar(&l, &mut 7).is_empty());
-        // La que empezó a sonar no se va, y las nuevas quedan detrás.
-        assert!(s.sigue_spotify((9002..9009).map(suya).collect(), &l));
+        assert_eq!(
+            (a_la_vista(&s).len(), s.origen()),
+            (5, Origen::Ambos),
+            "se completan con las de los artistas"
+        );
+        // Las que siguen llegando no mueven lo que se está mirando.
+        let antes: Vec<String> = a_la_vista(&s).into_iter().map(String::from).collect();
         assert!(!s.sigue_spotify((9002..9009).map(suya).collect(), &l));
-        assert_eq!(a_la_vista(&s)[..2], ["Canción 9001", "Canción 9002"]);
+        assert_eq!(a_la_vista(&s), antes);
         s.otras();
-        assert_eq!(a_la_vista(&s)[..3], ["Canción 9006", "Canción 9007", "Canción 9008"]);
-        for n in 9001..9009 {
+        assert_eq!(s.origen(), Origen::Spotify);
+        assert_eq!(a_la_vista(&s), (9004..9009).map(|n| format!("Canción {n}")).collect::<Vec<_>>());
+        for n in 9004..9009 {
             s.se_agrego(suya(n).uri.unwrap());
         }
-        assert!(!s.de_spotify && !s.buscar(&l, &mut 7).is_empty(), "vuelve a buscar");
+        assert_eq!((a_la_vista(&s).len(), s.origen()), (5, Origen::Artistas));
     }
 
     #[test]
@@ -497,10 +625,10 @@ pub mod pruebas {
         let titulada = |n, t: &str| Pista { titulo: t.into(), ..suya(n) };
         let original = titulada(100, "Viento Sur");
         for t in ["Viento sur - Remasterizada 2011", "VIENTO SUR (en vivo)", "Viento Sur [demo]"] {
-            assert!(es_la_misma(&original, &titulada(101, t)), "{t}");
+            assert!(huella(&original) == huella(&titulada(101, t)), "{t}");
         }
-        assert!(!es_la_misma(&original, &titulada(101, "Viento Surazo")));
-        assert!(!es_la_misma(&original, &titulada(201, "Viento Sur")), "es de otro artista");
+        assert!(huella(&original) != huella(&titulada(101, "Viento Surazo")));
+        assert!(huella(&original) != huella(&titulada(201, "Viento Sur")), "es de otro artista");
         assert_eq!(sin_version("(Intro)"), "(Intro)");
         assert_eq!(sin_version(" (Intro)"), " (Intro)");
     }

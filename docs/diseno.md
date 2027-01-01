@@ -128,7 +128,12 @@ Spotify tampoco está abierta a apps personales, así que salen de dos partes:
 
 No se ofrece ninguna que ya esté en la playlist. Sonus tiene en memoria hasta 500 canciones de la que está abierta, así que
 en una más larga se puede colar una repetida. Con «Agregar» otra ocupa el lugar, y el final queda donde se estaba mirando
-aunque la playlist crezca. Se probó solo con el Spotify de mentira.
+aunque la playlist crezca.
+
+«Ver otras» tampoco repite: de cada una que pasó se guardan su dirección y una huella, igual para todas las versiones
+de una canción. Spotify entrega unas diez, y después de ellas se sigue con las de los artistas. De cada artista se
+recorren hasta 200 resultados del buscador. Cuando no queda ninguna, la app lo dice y el botón pasa a ser «Volver a
+empezar».
 
 Las parecidas, «Siguiente» y los cambios en las playlists se probaron con el Spotify de mentira en los dos sistemas y, en
 Windows, también con una cuenta de verdad.

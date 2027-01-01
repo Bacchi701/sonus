@@ -7,6 +7,7 @@ use crate::nucleo::consumo::Situacion;
 use crate::nucleo::modelo::{Ficha, Pista};
 use crate::nucleo::panel::{Ajuste, Destino, Fila, Panel};
 use crate::nucleo::soloist::Calidad;
+use crate::nucleo::sugeridas::Origen;
 use crate::nucleo::{segun, tiempo, uri};
 
 /// Desde este ancho las canciones muestran también el álbum.
@@ -66,8 +67,14 @@ impl Obra<'_> {
             }
             Fila::Sugeridas => self.titulo_de_sugeridas(r, limite),
             Fila::SinSugeridas => {
-                let falla = self.app.panel.sugeridas.as_ref().and_then(|s| s.falla.as_ref());
-                let texto = falla.map_or("No hay otras canciones de estos artistas.".into(), |f| f.mensaje());
+                let Some(s) = &self.app.panel.sugeridas else { return };
+                let texto = match &s.falla {
+                    Some(falla) => falla.mensaje(),
+                    None if s.ya_se_vieron_todas() && s.boton().is_some() => {
+                        "Ya viste todas las que encontramos.".into()
+                    }
+                    None => "No encontramos otras canciones de estos artistas.".into(),
+                };
                 self.texto(self.linea(r, 6, 22), &texto, Fuente::Cuerpo, self.t.suave, Lado::Izquierda);
             }
             Fila::Cargando => {
@@ -201,11 +208,10 @@ impl Obra<'_> {
     /// Separa la playlist de lo que se le puede agregar.
     fn titulo_de_sugeridas(&mut self, r: Rect, limite: Rect) {
         let Some(s) = &self.app.panel.sugeridas else { return };
-        let (de_spotify, falla, hay_otras) = (s.de_spotify, s.falla.is_some(), s.hay_otras());
+        let (origen, boton) = (s.origen(), s.boton());
         self.rect(self.linea(r, 16, 1), self.t.linea);
         let mut renglon = self.linea(r, 0, 0);
-        if hay_otras {
-            let texto = if falla { "Reintentar" } else { "Ver otras" };
+        if let Some(texto) = boton {
             let an = self.ancho(texto, Fuente::CuerpoFuerte) + self.p(2 * RELLENO);
             let boton = Rect::nuevo(r.derecha() - self.p(MARGEN + 4) - an, r.y + self.p(36), an, self.p(32));
             if self.encima(Accion::OtrasSugeridas) {
@@ -217,10 +223,10 @@ impl Obra<'_> {
         }
         let titulo = Rect { y: r.y + self.p(32), al: self.p(24), ..renglon };
         self.texto(titulo, "Para agregar a esta playlist", Fuente::Subtitulo, self.t.texto, Lado::Izquierda);
-        let origen = if de_spotify {
-            "Recomendadas por Spotify, que sigue con ellas al terminar"
-        } else {
-            "Más canciones de los artistas de esta playlist"
+        let origen = match origen {
+            Origen::Artistas => "Más canciones de los artistas de esta playlist",
+            Origen::Spotify => "Recomendadas por Spotify, que sigue con ellas al terminar",
+            Origen::Ambos => "Recomendadas por Spotify y más canciones de estos artistas",
         };
         let detalle = Rect { y: r.y + self.p(56), al: self.p(18), ..renglon };
         self.texto(detalle, origen, Fuente::Menuda, self.t.suave, Lado::Izquierda);

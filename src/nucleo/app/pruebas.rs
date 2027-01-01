@@ -7,6 +7,7 @@ use crate::nucleo::listas::pruebas::{pagina, pista};
 use crate::nucleo::modelo::{Dispositivo, Ficha, Imagenes, Pagina, Resultados};
 use crate::nucleo::panel::Fila;
 use crate::nucleo::soloist::{Ancla, Foto};
+use crate::nucleo::sugeridas::Origen;
 use crate::nucleo::sugeridas::pruebas::{del_buscador, lista, suya};
 use crate::nucleo::uri::ME_GUSTA;
 
@@ -2465,13 +2466,16 @@ fn cuando_spotify_sigue_solo_se_ofrecen_las_suyas() {
     assert!(b.ordenes().is_empty(), "no se insiste");
     b.suceso(de_autoplay(7_000..7_003, true));
     let de = |b: &Banco| ofrecidas(b).1.iter().map(Uri::to_string).collect::<Vec<_>>();
-    assert_eq!(de(&b), [uri(7_000), uri(7_001), uri(7_002)]);
+    assert_eq!(de(&b)[..3], [uri(7_000), uri(7_001), uri(7_002)]);
+    b.hacer(|a, r| a.accionar(Accion::OtrasSugeridas, r));
+    contestar_sugeridas(&mut b);
 
     // La playlist terminó: suena la primera de Spotify, y siguen llegando.
     b.suena(&uri(7_000), "", 0);
     b.suceso(de_autoplay(7_001..7_006, true));
-    assert_eq!(de(&b).len(), 5);
-    assert!(b.app.panel.sugeridas.as_ref().unwrap().de_spotify);
+    b.hacer(|a, r| a.accionar(Accion::OtrasSugeridas, r));
+    assert_eq!(de(&b)[..3], [uri(7_003), uri(7_004), uri(7_005)]);
+    assert_eq!(b.app.panel.sugeridas.as_ref().unwrap().origen(), Origen::Ambos);
 }
 
 #[test]
