@@ -24,6 +24,7 @@ pub mod pedido;
 pub mod reproduccion;
 pub mod rutas;
 pub mod soloist;
+pub mod sugeridas;
 pub mod tema;
 pub mod tiempo;
 pub mod uri;

@@ -145,16 +145,22 @@ pub struct Foto {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Suceso {
-    Sesion { conectado: bool, activo: Option<bool> },
+    Sesion {
+        conectado: bool,
+        activo: Option<bool>,
+    },
     Foto(Box<Foto>),
     Pista(Box<Entidad>),
     Marcha(Marcha),
     Volumen(u8),
-    Dispositivo { activo: bool },
+    Dispositivo {
+        activo: bool,
+    },
     Contexto(Box<Entidad>),
     Opciones(Opciones),
     Posicion(Ancla),
-    ColaCambio,
+    /// Trae las que eligió Spotify para seguir cuando termine lo que se pidió.
+    ColaCambio(Vec<Entidad>),
     Hecho,
     Error(String),
     Otro,
@@ -166,6 +172,7 @@ pub fn leer_suceso(texto: &str) -> Resultado<Suceso> {
     let mut foto = Foto::default();
     let mut conectado = false;
     let mut mensaje = String::new();
+    let mut parecidas = Vec::new();
 
     let mut l = Lector::nuevo(texto.as_bytes());
     l.objeto(|l, clave| {
@@ -180,6 +187,7 @@ pub fn leer_suceso(texto: &str) -> Resultado<Suceso> {
             "logged_in" => conectado = l.logico()?,
             "options" => foto.opciones = opciones(l)?,
             "audio_quality" => foto.calidad = calidad(l)?,
+            "upcoming" => parecidas = las_parecidas(l)?,
             "message" => mensaje = l.texto()?.into_owned(),
             _ => l.saltar()?,
         }
@@ -197,14 +205,22 @@ pub fn leer_suceso(texto: &str) -> Resultado<Suceso> {
         "context_changed" => Suceso::Contexto(Box::new(foto.contexto)),
         "options_changed" => Suceso::Opciones(foto.opciones),
         "position_sync" => Suceso::Posicion(foto.ancla),
-        "queue_changed" => Suceso::ColaCambio,
+        "queue_changed" => Suceso::ColaCambio(parecidas),
         "command_result" => Suceso::Hecho,
         "error" => Suceso::Error(mensaje),
         _ => Suceso::Otro,
     })
 }
 
+/// Tamaños de carátula, del que más conviene al que menos.
+const PARA_LA_BARRA: [&str; 4] = ["default", "large", "small", "xlarge"];
+const PARA_UNA_FILA: [&str; 4] = ["small", "default", "large", "xlarge"];
+
 fn entidad(l: &mut Lector) -> Resultado<Entidad> {
+    entidad_con(l, &PARA_LA_BARRA)
+}
+
+fn entidad_con(l: &mut Lector, tamanos: &[&str; 4]) -> Resultado<Entidad> {
     let mut e = Entidad::default();
     l.objeto(|l, clave| match clave {
         "uri" => {
@@ -214,7 +230,7 @@ fn entidad(l: &mut Lector) -> Resultado<Entidad> {
         "decorations" => l.objeto(|l, clave| {
             match clave {
                 "identity" => e.nombre = nombre(l)?,
-                "visual_identity" => e.caratula = caratula(l)?,
+                "visual_identity" => e.caratula = caratula(l, tamanos)?,
                 "parent" => l.objeto(|l, clave| {
                     if clave == "entity" { referencia(l).map(|r| e.origen = r) } else { l.saltar() }
                 })?,
@@ -241,6 +257,27 @@ fn entidad(l: &mut Lector) -> Resultado<Entidad> {
         _ => l.saltar(),
     })?;
     Ok(e)
+}
+
+/// De la cola, solo lo que puso Autoplay.
+fn las_parecidas(l: &mut Lector) -> Resultado<Vec<Entidad>> {
+    let mut salida = Vec::new();
+    l.lista(|l| {
+        let (mut una, mut de_autoplay) = (Entidad::default(), false);
+        l.objeto(|l, clave| {
+            match clave {
+                "source" => de_autoplay = l.texto()? == "autoplay",
+                "item" => una = entidad_con(l, &PARA_UNA_FILA)?,
+                _ => l.saltar()?,
+            }
+            Ok(())
+        })?;
+        if de_autoplay {
+            salida.push(una);
+        }
+        Ok(())
+    })?;
+    Ok(salida)
 }
 
 fn nombre(l: &mut Lector) -> Resultado<String> {
@@ -276,27 +313,22 @@ fn referencia(l: &mut Lector) -> Resultado<Referencia> {
     Ok(r)
 }
 
-/// Se queda con la carátula más parecida a 300 píxeles, que alcanza para la ventana.
-fn caratula(l: &mut Lector) -> Resultado<String> {
-    let mut mejor = (u8::MAX, String::new());
+/// La carátula del tamaño que más conviene. La normal mide 300 píxeles, que alcanza para la ventana.
+fn caratula(l: &mut Lector, tamanos: &[&str; 4]) -> Resultado<String> {
+    let mut mejor = (usize::MAX, String::new());
     l.objeto(|l, clave| {
         if clave != "cover" {
             return l.saltar();
         }
         l.lista(|l| {
             let mut direccion = String::new();
-            let mut preferencia = 4;
+            let mut preferencia = tamanos.len();
             l.objeto(|l, clave| {
                 match clave {
                     "url" => direccion = l.texto()?.into_owned(),
                     "size" => {
-                        preferencia = match &*l.texto()? {
-                            "default" => 0,
-                            "large" => 1,
-                            "small" => 2,
-                            "xlarge" => 3,
-                            _ => 4,
-                        }
+                        let este = l.texto()?;
+                        preferencia = tamanos.iter().position(|t| *t == este).unwrap_or(tamanos.len());
                     }
                     _ => l.saltar()?,
                 }
@@ -403,6 +435,8 @@ fn leer_avance(linea: &str) -> Option<Registro> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Orden {
     VerEstado,
+    /// Lo que viene después. No contesta todo: alcanza con lo más cercano.
+    VerCola,
     /// Pasa a ser el dispositivo donde suena la cuenta. Sin esto, lo que se pida puede empezar en el
     /// celular.
     Activar,
@@ -425,6 +459,7 @@ impl Orden {
         let interruptor = |nombre: &str, valor: bool| orden(nombre).logico("enabled", valor).fin();
         vec![match self {
             Self::VerEstado => orden("get_state").fin(),
+            Self::VerCola => orden("get_queue").numero("limit", 10).fin(),
             Self::Activar => orden("activate").fin(),
             Self::Seguir => orden("play").fin(),
             Self::Abrir(uri) => orden("play").texto("uri", uri).fin(),
@@ -519,7 +554,7 @@ mod pruebas {
             ),
             (r#"{"type":"device_changed","device_name":"x"}"#, Suceso::Otro),
             (r#"{"type":"auth_state","logged_in":true}"#, Suceso::Sesion { conectado: true, activo: None }),
-            (r#"{"type":"queue_changed","previous":[],"upcoming":[]}"#, Suceso::ColaCambio),
+            (r#"{"type":"queue_changed","previous":[],"upcoming":[]}"#, Suceso::ColaCambio(vec![])),
             (r#"{"type":"command_result","command":"pause"}"#, Suceso::Hecho),
             (r#"{"type":"algo_nuevo","x":[1,{"y":2}]}"#, Suceso::Otro),
             (
@@ -530,6 +565,27 @@ mod pruebas {
         for (texto, esperado) in casos {
             assert_eq!(leer_suceso(texto).as_ref(), Ok(&esperado), "{texto}");
         }
+    }
+
+    /// Con la forma de la referencia oficial.
+    #[test]
+    fn de_la_cola_lee_lo_que_puso_autoplay() {
+        let texto = r#"{"type":"queue_changed",
+          "previous":[{"uid":"a","source":"autoplay","item":{"uri":"spotify:track:ya-paso"}}],
+          "upcoming":[{"uid":"b","source":"context","item":{"uri":"spotify:track:de-la-lista"}},
+            {"uid":"c","source":"queue","item":{"uri":"spotify:track:encolada"}},
+            {"uid":"d","item":{"uri":"spotify:track:parecida","entity_type":"track","decorations":{
+              "identity":{"name":"Parecida"},"visual_identity":{"cover":[{"url":"https://i.scdn.co/image/media","size":"default"},
+                {"url":"https://i.scdn.co/image/chica","size":"small"}]}}},"source":"autoplay"},
+            {"uid":"e","source":"autoplay","item":{"uri":"spotify:track:sin-nombre","decorations":{}}}]}"#;
+        let Ok(Suceso::ColaCambio(p)) = leer_suceso(texto) else { panic!() };
+        assert_eq!(p.iter().map(|e| &*e.nombre).collect::<Vec<_>>(), ["Parecida", ""]);
+        assert_eq!(p[0].caratula, "https://i.scdn.co/image/chica", "va en una fila");
+        assert!(matches!(
+            leer_suceso(r#"{"type":"queue_changed","upcoming":null}"#),
+            Ok(Suceso::ColaCambio(_))
+        ));
+        assert_eq!(Orden::VerCola.mensajes(), [r#"{"type":"command","command":"get_queue","limit":10}"#]);
     }
 
     /// Al terminar todo, Soloist manda la pista vacía o con campos nulos.

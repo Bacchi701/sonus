@@ -6,6 +6,7 @@ use super::distribucion::Medidas;
 use super::listas::{ListaFichas, ListaPistas};
 use super::modelo::{Ficha, Pista, Resultados};
 use super::rutas::TOPE_BUSQUEDA;
+use super::sugeridas::Sugeridas;
 use super::uri::{Clase, Uri};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,6 +73,10 @@ pub enum Fila {
     /// Nombre de una pantalla sin carátula.
     Rotulo,
     Pista(usize),
+    /// Lo que va al final de una playlist: el título, cada canción para agregar y el aviso de que no hay.
+    Sugeridas,
+    Sugerida(usize),
+    SinSugeridas,
     Ficha(usize),
     /// Lo que calza en la propia biblioteca.
     Propias,
@@ -217,6 +222,8 @@ pub struct Panel {
     pub desplazamiento: i32,
     pub elegida: Option<usize>,
     pub falla: Option<FallaApi>,
+    /// Solo en las playlists que esta persona puede cambiar.
+    pub sugeridas: Option<Box<Sugeridas>>,
 }
 
 impl Panel {
@@ -245,6 +252,7 @@ impl Panel {
             desplazamiento: 0,
             elegida: None,
             falla: None,
+            sugeridas: None,
         }
     }
 
@@ -304,12 +312,32 @@ impl Panel {
     }
 
     pub fn cuenta(&self) -> usize {
-        self.parejas().map_or_else(|| self.sueltas().len(), |n| n + 1)
+        self.parejas().map_or_else(|| self.sueltas().len(), |n| n + 1 + self.al_final())
+    }
+
+    /// Filas que van después de las canciones.
+    fn al_final(&self) -> usize {
+        let n = self.sugeridas.as_ref().filter(|_| self.parejas().is_some());
+        n.map_or(0, |s| 1 + s.filas().max(1))
+    }
+
+    /// Qué lugar ocupa el título de las canciones para agregar.
+    pub fn donde_sugiere(&self) -> Option<usize> {
+        self.parejas().filter(|_| self.sugeridas.is_some()).map(|n| n + 1)
+    }
+
+    fn fila_del_final(&self, i: usize) -> Option<Fila> {
+        let s = self.sugeridas.as_ref()?;
+        match i {
+            0 => Some(Fila::Sugeridas),
+            1 if s.sin_nada() => Some(Fila::SinSugeridas),
+            _ => (i <= s.filas()).then_some(Fila::Sugerida(i - 1)),
+        }
     }
 
     pub fn fila(&self, i: usize) -> Option<Fila> {
         match self.parejas() {
-            Some(n) if i > n => None,
+            Some(n) if i > n => self.fila_del_final(i - n - 1),
             Some(_) => Some(match &self.contenido {
                 Contenido::Cola(_) if i == 0 => Fila::Rotulo,
                 _ if i == 0 => Fila::Cabecera,
@@ -327,6 +355,8 @@ impl Panel {
             Fila::Cabecera => 120,
             Fila::Rotulo => 76,
             Fila::Pista(_) | Fila::Resultado(Grupo::Pistas, _) => 52,
+            Fila::Sugeridas => 84,
+            Fila::Sugerida(_) | Fila::SinSugeridas => 52,
             Fila::Ficha(_) | Fila::Propia(_) | Fila::Resultado(..) => 56,
             Fila::Propias | Fila::Grupo(_) => 48,
             Fila::VerMas(_) => 40,
@@ -339,13 +369,14 @@ impl Panel {
 
     /// Distancia desde el comienzo del contenido hasta la fila `i`, en píxeles.
     pub fn arriba(&self, i: usize, m: &Medidas) -> i32 {
-        if self.parejas().is_some() {
+        if let Some(n) = self.parejas() {
             if i == 0 {
                 return 0;
             }
             let primera = self.fila(0).map_or(0, |f| m.p(Self::alto(f, m)));
             let alto = self.fila(1).map_or(0, |f| m.p(Self::alto(f, m)));
-            return primera + alto * (i as i32 - 1);
+            let despues: i32 = (n + 1..i).filter_map(|i| self.fila(i)).map(|f| m.p(Self::alto(f, m))).sum();
+            return primera + alto * (i.min(n + 1) as i32 - 1) + despues;
         }
         self.sueltas().iter().take(i).map(|f| m.p(Self::alto(*f, m))).sum()
     }
@@ -357,10 +388,15 @@ impl Panel {
 
     /// Fila que ocupa la altura `y`, contada desde el comienzo del contenido.
     pub fn en(&self, y: i32, m: &Medidas) -> usize {
-        if self.parejas().is_some() {
+        if let Some(n) = self.parejas() {
             let primera = self.arriba(1, m);
             let alto = (self.arriba(2, m) - primera).max(1);
-            return if y < primera { 0 } else { 1 + ((y - primera) / alto) as usize };
+            let i = if y < primera { 0 } else { 1 + ((y - primera) / alto) as usize };
+            return if i <= n || self.sugeridas.is_none() {
+                i
+            } else {
+                (n + 1..self.cuenta()).find(|i| y < self.arriba(i + 1, m)).unwrap_or(self.cuenta())
+            };
         }
         let mut arriba = 0;
         let filas = self.sueltas();
@@ -379,6 +415,7 @@ impl Panel {
             self.fila(i),
             Some(
                 Fila::Pista(_)
+                    | Fila::Sugerida(_)
                     | Fila::Ficha(_)
                     | Fila::Propia(_)
                     | Fila::Resultado(..)
@@ -392,6 +429,7 @@ impl Panel {
         match (fila, &self.contenido) {
             (Fila::Pista(i), Contenido::Pistas(l)) => l.pista(i),
             (Fila::Pista(i), Contenido::Cola(Some(c))) => c.get(i),
+            (Fila::Sugerida(i), _) => self.sugeridas.as_ref()?.pista(i),
             (Fila::Resultado(Grupo::Pistas, i), Contenido::Busqueda(b)) => b.hallados.pistas.elementos.get(i),
             _ => None,
         }
@@ -445,6 +483,47 @@ mod pruebas {
         }
         assert!(p.elegible(1) && !p.elegible(0));
         assert_eq!(p.pista(Fila::Pista(7)), Some(&pista(7)));
+    }
+
+    #[test]
+    fn las_sugeridas_van_despues_de_la_ultima() {
+        use super::super::sugeridas::pruebas::{del_buscador, lista};
+        let mut p = Panel::nuevo(Destino::MeGusta, 1);
+        p.sugeridas = Some(Box::default());
+        assert_eq!((p.cuenta(), p.donde_sugiere()), (2, None), "con la lista vacía no hay de dónde sacarlas");
+        let Contenido::Pistas(l) = &mut p.contenido else { panic!() };
+        l.recibir(0, lista(1..41));
+        let s = p.sugeridas.as_mut().unwrap();
+        let revisar = |p: &Panel, final_: &[Fila]| {
+            assert_eq!(p.cuenta(), 41 + final_.len());
+            assert_eq!(p.donde_sugiere(), Some(41));
+            for (i, f) in final_.iter().enumerate() {
+                assert_eq!(p.fila(41 + i), Some(*f));
+            }
+            assert_eq!(p.fila(p.cuenta()), None);
+            for i in 0..p.cuenta() {
+                assert_eq!(p.en(p.arriba(i, &M), &M), i);
+                assert_eq!(p.en(p.arriba(i + 1, &M) - 1, &M), i);
+            }
+            assert_eq!(p.en(p.alto_total(&M), &M), p.cuenta());
+        };
+        let consultas = s.buscar(l, &mut 7);
+        let cinco = [Fila::Sugeridas].into_iter().chain((0..5).map(Fila::Sugerida)).collect::<Vec<_>>();
+        revisar(&p, &cinco);
+        assert!(p.elegible(42) && !p.elegible(41) && p.pista(Fila::Sugerida(0)).is_none());
+        for c in consultas {
+            let (Contenido::Pistas(l), Some(s)) = (&p.contenido, &mut p.sugeridas) else { panic!() };
+            s.llegaron(c.artista, c.desde, Ok(del_buscador(c.artista, c.desde)), l);
+        }
+        revisar(&p, &cinco);
+        assert!(p.pista(Fila::Sugerida(4)).is_some());
+        // Si no hay ninguna, se dice.
+        p.sugeridas = Some(Box::default());
+        let (Contenido::Pistas(l), Some(s)) = (&p.contenido, &mut p.sugeridas) else { panic!() };
+        for c in s.buscar(l, &mut 7) {
+            s.llegaron(c.artista, 0, Err(FallaApi::SinInternet), l);
+        }
+        revisar(&p, &[Fila::Sugeridas, Fila::SinSugeridas]);
     }
 
     #[test]

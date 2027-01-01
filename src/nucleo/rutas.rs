@@ -106,6 +106,11 @@ pub fn buscar(texto: &str, tipos: &str, desde: u32) -> Peticion {
     get(format!("/v1/search?{q}&limit={POR_PAGINA_CATALOGO}&offset={desde}"))
 }
 
+/// Canciones de un artista. El nombre va entre comillas, para que lo tome completo.
+pub fn canciones_de(artista: &str, desde: u32) -> Peticion {
+    buscar(&format!("artist:\"{}\"", artista.replace('"', " ")), "track", desde)
+}
+
 pub fn cola() -> Peticion {
     get("/v1/me/player/queue".into())
 }

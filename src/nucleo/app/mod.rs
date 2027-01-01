@@ -10,6 +10,7 @@ pub mod navegar;
 #[cfg(test)]
 mod pruebas;
 pub mod sonido;
+mod sugerir;
 
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -190,6 +191,8 @@ pub enum Comando {
     Guardar(bool),
     AgregarALista(Uri),
     AgregarAListaNueva,
+    /// A la playlist abierta, una de las que se ofrecen al final.
+    AgregarAEsta,
     /// De la playlist que se está mirando.
     QuitarDeLista,
     Renombrar,
@@ -260,6 +263,9 @@ pub enum Accion {
     VolverAEntrar,
     Fila(usize),
     ReproducirFila(usize),
+    /// Poner en la playlist abierta la canción de esa fila.
+    AgregarSugerida(usize),
+    OtrasSugeridas,
     BarraPanel,
     ReproducirTodo,
     TodoAleatorio,
@@ -385,6 +391,14 @@ pub struct App {
     suelta: Option<String>,
     /// La canción sola ya terminó. Si a esta hora no ha seguido otra, se dice por qué.
     sin_parecida_en: Option<u64>,
+    /// La última lista que sonó aquí, aunque Spotify ya haya seguido con otras canciones.
+    ultima_lista: Option<Uri>,
+    /// Qué sonaba cuando se le preguntó al motor con qué sigue, y cuando hubo que preguntarle de nuevo.
+    cola_de: String,
+    repreguntada: String,
+    cola_en: Option<u64>,
+    /// Para no ofrecer siempre lo mismo.
+    azar: u64,
     /// Última canción por la que hubo que reiniciar el motor.
     pegada: String,
     registro_en: Option<u64>,
@@ -475,6 +489,11 @@ impl App {
             volumen_pendiente: None,
             suelta: None,
             sin_parecida_en: None,
+            ultima_lista: None,
+            cola_de: String::new(),
+            repreguntada: String::new(),
+            cola_en: None,
+            azar: reloj.epoca as u64,
             pegada: String::new(),
             registro_en: None,
             sin_entrar: None,
@@ -668,6 +687,9 @@ impl App {
         self.objetivo = None;
         self.busqueda_en = None;
         self.cargar_en = None;
+        self.cola_en = None;
+        self.cola_de = String::new();
+        self.repreguntada = String::new();
         self.texto_id = String::new();
         self.texto_clave = String::new();
         self.cuadro = None;
@@ -713,6 +735,7 @@ impl App {
             self.despachar_en,
             self.registro_en,
             self.sin_parecida_en,
+            self.cola_en,
             self.reintentar_en,
             self.rotulo_en,
             self.borrar_hasta,
@@ -770,6 +793,9 @@ impl App {
         }
         if vencio(&mut self.sin_parecida_en) {
             self.avisar_sin_parecida(reloj);
+        }
+        if vencio(&mut self.cola_en) {
+            self.mirar_cola_otra_vez();
         }
         self.revisar_pedido(reloj);
         self.vigilar_motor(reloj);

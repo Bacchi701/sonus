@@ -2,14 +2,14 @@
 
 use super::*;
 use crate::nucleo::ajustes::Ajustes;
-use crate::nucleo::api::{Asunto, Datos};
+use crate::nucleo::api::{Asunto, Datos, FallaApi};
 use crate::nucleo::app::cuadro::BotonCuadro;
 use crate::nucleo::app::{AvisoMotor, BotonAsistente, Comando, Efecto, EstadoMotor, Opcion, Sesion};
 use crate::nucleo::biblioteca::Seccion;
 use crate::nucleo::consumo::Medicion;
 use crate::nucleo::distribucion::Columna;
 use crate::nucleo::escena::MedidorSimple;
-use crate::nucleo::modelo::{Ficha, Imagenes, Pagina};
+use crate::nucleo::modelo::{Ficha, Imagenes, Pagina, Resultados};
 use crate::nucleo::soloist::{Ancla, Calidad, Entidad, Foto, Marcha, Suceso};
 use crate::nucleo::tema;
 use crate::nucleo::uri::Uri;
@@ -532,5 +532,91 @@ fn el_nombre_de_lo_abierto_tiene_menu_y_sus_botones_siguen_ahi() {
             let boton = e.zonas.iter().find(|z| z.accion == a).unwrap().r;
             assert_eq!(e.en(boton.x + boton.an / 2, boton.y + boton.al / 2), Some(a));
         }
+    }
+}
+
+/// Una playlist propia mirada hasta el final, con canciones para agregar.
+fn con_sugeridas(m: Medidas, hay: bool) -> App {
+    use crate::nucleo::sugeridas::pruebas::{del_buscador, lista};
+    let mut app = preparada(m);
+    app.ajustes.usuario = "violeta".into();
+    app.columna = Columna::Panel;
+    let propia = Ficha {
+        uri: Uri::leer("spotify:playlist:3cEYpjA9oz9GiPac4AsH4n").unwrap(),
+        nombre: "Una playlist".into(),
+        detalle: "Violeta".into(),
+        imagenes: Imagenes::default(),
+        total: 29,
+        dueno: "violeta".into(),
+        compartida: false,
+    };
+    let efectos = app.efectos();
+    let Some(asunto) = efectos.into_iter().find_map(|e| match e {
+        Efecto::Api(a @ Asunto::Estante { .. }, _) => Some(a),
+        _ => None,
+    }) else {
+        panic!("no pidió las playlists")
+    };
+    app.respuesta(asunto, Ok(Datos::Fichas(Pagina::de(vec![propia], 1))), RELOJ);
+    app.accionar(Accion::FilaBiblioteca(1), RELOJ);
+    for _ in 0..4 {
+        for e in app.efectos() {
+            let Efecto::Api(asunto, _) = e else { continue };
+            let datos = match &asunto {
+                Asunto::Pistas { .. } => Ok(Datos::Pistas(lista(1..30))),
+                Asunto::Sugeridas { .. } if !hay => Err(FallaApi::SinInternet),
+                Asunto::Sugeridas { artista, desde, .. } => {
+                    let pistas = del_buscador(*artista, *desde);
+                    Ok(Datos::Resultados(Box::new(Resultados { pistas, ..Default::default() })))
+                }
+                _ => continue,
+            };
+            app.respuesta(asunto, datos, RELOJ);
+        }
+        app.rueda(m.an - m.p(40), m.al / 2, -500.0, RELOJ);
+        app.tic(Reloj { mono: RELOJ.mono + 500, ..RELOJ });
+    }
+    app
+}
+
+#[test]
+fn las_canciones_para_agregar_caben_y_se_pueden_pulsar() {
+    for m in tamanos() {
+        let app = con_sugeridas(m, true);
+        let e = ver(&app);
+        revisar(&e);
+        let titulo = app.panel.donde_sugiere().unwrap();
+        assert!(escrito(&e).contains("Más canciones de los artistas de esta playlist"), "{m:?}");
+        for i in titulo + 1..titulo + 6 {
+            let z = e.zonas.iter().rfind(|z| z.accion == Accion::AgregarSugerida(i));
+            let Some(r) = z.map(|z| z.r) else {
+                // En las ventanas bajas no caben todas a la vez.
+                assert!(app.panel.arriba(i, &m) < app.panel.desplazamiento, "falta un botón en {m:?}");
+                continue;
+            };
+            assert!(r.an >= m.p(60), "«Agregar» cortado en {m:?}: {r:?}");
+            assert_eq!(e.en(r.x + r.an / 2, r.abajo() - 2), Some(Accion::AgregarSugerida(i)));
+        }
+        let ancho = |t: &str, f| MedidorSimple(m.escala).ancho(t, f);
+        for t in &e.trazadas {
+            if let Trazada::Texto { r, texto, fuente, .. } = t
+                && ["Agregar", "Ver otras"].contains(&&**texto)
+            {
+                assert!(ancho(texto, *fuente) <= r.an, "«{texto}» cortado en {m:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn si_no_hay_canciones_para_agregar_lo_dice() {
+    for m in tamanos() {
+        let e = ver(&con_sugeridas(m, false));
+        revisar(&e);
+        let textos = escrito(&e);
+        assert!(
+            textos.contains("Reintentar") && textos.contains(&FallaApi::SinInternet.mensaje()),
+            "{textos}"
+        );
     }
 }

@@ -138,14 +138,16 @@ def llano(texto):
 
 def buscar(q):
     texto = llano(q.get("q", ""))
-    palabras = texto.split()
+    # Con artist:"…" se busca solo en el nombre del artista.
+    de_quien = re.fullmatch(r'artist:"(.*)"', texto)
+    palabras = (de_quien[1] if de_quien else texto).split()
 
     def calza(*campos):
         junto = llano(" ".join(campos))
         return all(p in junto for p in palabras)
 
     artista = lambda id_: C.artistas[id_]["name"]
-    pistas = [i for i, p in C.pistas.items() if calza(p["name"], artista(p["artistas"][0]))]
+    pistas = [i for i, p in C.pistas.items() if calza("" if de_quien else p["name"], artista(p["artistas"][0]))]
     pistas.sort(key=lambda i: not llano(C.pistas[i]["name"]).startswith(texto))
     todo = {
         "track": ("tracks", pistas, j_pista),
@@ -190,6 +192,8 @@ class Motor:
     def __init__(self):
         self.emparejado = self.con_internet = True
         self.demora = 0.25
+        # Si al terminar una playlist Spotify sigue con otras canciones.
+        self.autoplay = False
         self.conexion = None
         self.nombre = ""
         self.celular = self.dentro = False
@@ -203,6 +207,7 @@ class Motor:
             self.sonando, self.posicion, self.desde = False, 0, ahora()
             self.aleatorio, self.repetir = False, "off"
             self.sola = False
+            self.propias = 0
         self.volumen, self.activo, self.molestias = 40, False, []
         self.avance = 0
 
@@ -263,8 +268,8 @@ class Motor:
     def donde(self):
         return min(self.posicion + (ahora() - self.desde if self.sonando else 0), self.ms())
 
-    def entidad(self):
-        direccion = self.actual()
+    def entidad(self, direccion=None):
+        direccion = direccion or self.actual()
         if not direccion:
             return {"uri": "", "entity_type": "", "decorations": {}}
         p = C.pistas[direccion.split(":")[-1]]
@@ -363,7 +368,7 @@ class Motor:
     def abrir(self, contexto, lista, indice, posicion, sola=False):
         with CANDADO:
             self.celular, self.contexto, self.sola = False, contexto, sola
-            self.lista, self.indice = lista, indice
+            self.lista, self.indice, self.propias = lista, indice, len(lista)
             self.ubicar(True)
             self.decir(type="context_changed", context=self.j_contexto())
             self.empezar(posicion)
@@ -371,6 +376,7 @@ class Motor:
     def empezar(self, posicion=0):
         self.sonar(False, posicion)
         self.decir(type="track_changed", item=self.entidad())
+        self.contar_cola(con_nombre=False)
         self.decir(type="playback_changed", status="buffering")
         threading.Timer(self.demora, self.arrancar, (self.actual(),)).start()
 
@@ -396,19 +402,34 @@ class Motor:
         self.decir(type="position_sync", position=self.ancla())
         self.foto()
 
+    def contar_cola(self, hasta=10, con_nombre=True):
+        """Lo que viene. Cuando recién lo elige, el motor todavía no sabe cómo se llama cada una."""
+
+        def una(direccion, origen):
+            item = self.entidad(direccion) if con_nombre else {"uri": direccion, "entity_type": "track", "decorations": {}}
+            return {"uid": direccion[-8:], "source": origen, "item": item}
+
+        siguen = [una(u, "queue") for u in self.cola]
+        for i, u in list(enumerate(self.lista))[self.indice + 1 :]:
+            siguen.append(una(u, "autoplay" if i >= self.propias else "context"))
+        self.decir(type="queue_changed", previous=[], upcoming=siguen[:hasta])
+
     def saltar(self, paso, solo=False):
         if self.cola and paso > 0:
             self.lista.insert(self.indice + 1, self.cola.pop(0))
+            self.propias += 1
         if solo and self.repetir == "track":
             paso = 0
         elif self.aleatorio and paso > 0 and not self.cola:
             paso = random.randrange(1, max(2, len(self.lista)))
         siguiente = self.indice + paso
-        if self.sola and siguiente >= len(self.lista):
-            if not solo:
+        de_lista = ":playlist:" in self.contexto and self.autoplay
+        if (self.sola or de_lista) and siguiente >= len(self.lista) and self.repetir == "off":
+            if not solo and self.sola:
                 # Mientras no termina, Spotify todavía no elige lo que sigue y no hay a dónde ir.
                 return
             self.lista += self.parecidas()
+            self.contexto, self.sola = "", True
         if siguiente >= len(self.lista) and self.repetir == "off" and not self.aleatorio:
             self.sonar(False, 0)
             self.indice = 0
@@ -418,10 +439,10 @@ class Motor:
         self.empezar()
 
     def parecidas(self):
-        """Lo que Spotify llama Autoplay: cuando termina una canción pedida sola, sigue con otras de su artista."""
+        """Lo que Spotify llama Autoplay: cuando termina lo que se pidió, sigue con otras de su artista."""
         ultima = C.pistas[self.actual().split(":")[-1]]
         suyas = [p["uri"] for p in C.pistas.values() if p["artistas"][0] == ultima["artistas"][0] and p["disponible"]]
-        return [u for u in suyas if u not in self.lista][:5]
+        return [u for u in suyas if u not in self.lista][:11]
 
     def vigilar(self):
         while True:
@@ -442,6 +463,8 @@ class Motor:
             return self.decir(type="error", message="command requires authentication")
         if nombre == "get_state":
             return self.foto()
+        if nombre == "get_queue":
+            return self.contar_cola(m.get("limit", 10))
         if nombre == "activate":
             self.decir(type="command_result", command=nombre)
             return threading.Thread(target=self.traer, daemon=True).start()
@@ -453,7 +476,7 @@ class Motor:
             return self.abrir(m["uri"] if es_lista else "", pistas, 0, 0, sola=not es_lista)
         if nombre == "add_to_queue":
             self.cola.append(m["uri"])
-            return self.decir(type="queue_changed", previous=[], upcoming=[])
+            return self.contar_cola()
         if nombre == "set_volume":
             # Soloist solo distingue 16 pasos.
             self.volumen = round(round(m["volume"] * 16 / 100) * 100 / 16)
@@ -655,6 +678,8 @@ def control(ruta, q):
                 M.con_internet = True
             else:
                 M.cortar()
+        case ["autoplay"]:
+            M.autoplay = q["si"] == "1"
         case ["celular"]:
             M.al_celular()
         case ["motor"]:

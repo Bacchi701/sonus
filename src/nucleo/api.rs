@@ -3,7 +3,7 @@
 use super::biblioteca::Seccion;
 use super::json::Resultado;
 use super::modelo::{self, Dispositivo, Ficha, Pagina, Pista, Resultados};
-use super::uri::Uri;
+use super::uri::{Id, Uri};
 
 /// Grupos de resultados del buscador, con el nombre que les da Spotify.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -111,6 +111,12 @@ pub enum Asunto {
     },
     Cola {
         vuelta: u32,
+    },
+    /// Canciones de un artista, para ofrecerlas al final de una playlist.
+    Sugeridas {
+        vuelta: u32,
+        artista: Id,
+        desde: u32,
     },
     Guardada {
         uri: Uri,
@@ -221,7 +227,9 @@ fn leer(asunto: &Asunto, cuerpo: &[u8]) -> Resultado<Datos> {
         Asunto::Encabezado { .. } => Datos::Ficha(Box::new(modelo::una_ficha(cuerpo)?)),
         Asunto::Pistas { .. } => Datos::Pistas(modelo::pistas_envueltas(cuerpo)?),
         Asunto::PistasDeAlbum { .. } => Datos::Pistas(modelo::pistas_de_album(cuerpo)?),
-        Asunto::Busqueda { .. } => Datos::Resultados(Box::new(modelo::resultados(cuerpo)?)),
+        Asunto::Busqueda { .. } | Asunto::Sugeridas { .. } => {
+            Datos::Resultados(Box::new(modelo::resultados(cuerpo)?))
+        }
         Asunto::Cola { .. } => Datos::Cola(modelo::cola(cuerpo)?),
         Asunto::Dispositivos => Datos::Dispositivos(modelo::dispositivos(cuerpo)?),
         Asunto::Guardada { .. } => Datos::Guardada(modelo::guardadas(cuerpo)?.first() == Some(&true)),

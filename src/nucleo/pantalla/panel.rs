@@ -13,6 +13,10 @@ use crate::nucleo::{segun, tiempo, uri};
 const CON_ALBUM: i32 = 600;
 /// Margen a cada lado de las filas.
 const MARGEN: i32 = 16;
+/// Con menos ancho, lo que se ofrece para agregar no dice cuánto dura.
+const CON_DURACION: i32 = 460;
+/// A cada lado del texto de los botones que van dentro de una fila.
+const RELLENO: i32 = 16;
 
 impl Obra<'_> {
     pub(super) fn panel(&mut self) {
@@ -59,6 +63,12 @@ impl Obra<'_> {
                     Grupo::Listas => "Ver más playlists",
                 };
                 self.texto(self.linea(r, 0, 40), texto, Fuente::Subtitulo, self.t.acento, Lado::Izquierda);
+            }
+            Fila::Sugeridas => self.titulo_de_sugeridas(r, limite),
+            Fila::SinSugeridas => {
+                let falla = self.app.panel.sugeridas.as_ref().and_then(|s| s.falla.as_ref());
+                let texto = falla.map_or("No hay otras canciones de estos artistas.".into(), |f| f.mensaje());
+                self.texto(self.linea(r, 6, 22), &texto, Fuente::Cuerpo, self.t.suave, Lado::Izquierda);
             }
             Fila::Cargando => {
                 self.texto(self.linea(r, 14, 22), "Cargando…", Fuente::Cuerpo, self.t.suave, Lado::Izquierda)
@@ -188,13 +198,74 @@ impl Obra<'_> {
         self.texto(self.linea(r, 18, 24), texto, Fuente::Subtitulo, self.t.suave, Lado::Izquierda);
     }
 
+    /// Separa la playlist de lo que se le puede agregar.
+    fn titulo_de_sugeridas(&mut self, r: Rect, limite: Rect) {
+        let Some(s) = &self.app.panel.sugeridas else { return };
+        let (de_spotify, falla, hay_otras) = (s.de_spotify, s.falla.is_some(), s.hay_otras());
+        self.rect(self.linea(r, 16, 1), self.t.linea);
+        let mut renglon = self.linea(r, 0, 0);
+        if hay_otras {
+            let texto = if falla { "Reintentar" } else { "Ver otras" };
+            let an = self.ancho(texto, Fuente::CuerpoFuerte) + self.p(2 * RELLENO);
+            let boton = Rect::nuevo(r.derecha() - self.p(MARGEN + 4) - an, r.y + self.p(36), an, self.p(32));
+            if self.encima(Accion::OtrasSugeridas) {
+                self.redondo(boton, 16, self.t.elegida);
+            }
+            self.texto(boton, texto, Fuente::CuerpoFuerte, self.t.texto, Lado::Centro);
+            self.zona_en(limite, boton, Accion::OtrasSugeridas);
+            renglon.an = boton.x - self.p(4) - renglon.x;
+        }
+        let titulo = Rect { y: r.y + self.p(32), al: self.p(24), ..renglon };
+        self.texto(titulo, "Para agregar a esta playlist", Fuente::Subtitulo, self.t.texto, Lado::Izquierda);
+        let origen = if de_spotify {
+            "Recomendadas por Spotify, que sigue con ellas al terminar"
+        } else {
+            "Más canciones de los artistas de esta playlist"
+        };
+        let detalle = Rect { y: r.y + self.p(56), al: self.p(18), ..renglon };
+        self.texto(detalle, origen, Fuente::Menuda, self.t.suave, Lado::Izquierda);
+    }
+
+    /// El botón de una canción que se ofrece. Devuelve dónde empieza.
+    fn boton_de_agregar(&mut self, i: usize, p: &Pista, r: Rect, limite: Rect) -> i32 {
+        let accion = Accion::AgregarSugerida(i);
+        let en_camino = self.app.panel.sugeridas.as_ref().zip(p.uri).is_some_and(|(s, u)| s.se_agrega(u));
+        let an = self.ancho("Agregar", Fuente::CuerpoFuerte) + self.p(2 * RELLENO);
+        let boton = Rect::nuevo(
+            r.derecha() - self.p(MARGEN + 14) - an,
+            r.y + (r.al - self.p(32)) / 2,
+            an,
+            self.p(32),
+        );
+        let (fondo, color) = if en_camino {
+            (self.t.elegida, mezclar(self.t.elegida, self.t.suave, 130))
+        } else if self.encima(accion) {
+            (self.t.barra, self.t.tinta)
+        } else {
+            (mezclar(self.t.elegida, self.t.suave, 30), self.t.texto)
+        };
+        self.redondo(boton, 16, fondo);
+        self.texto(boton, "Agregar", Fuente::CuerpoFuerte, color, Lado::Centro);
+        if !en_camino {
+            self.zona_en(limite, boton, accion);
+        }
+        boton.x
+    }
+
+    /// El puntero está sobre la fila o sobre alguno de sus botones.
+    fn encima_de_fila(&self, i: usize) -> bool {
+        [Accion::Fila(i), Accion::ReproducirFila(i), Accion::AgregarSugerida(i)]
+            .iter()
+            .any(|a| self.encima(*a))
+    }
+
     /// Pinta la fila según esté elegida, bajo el puntero o enfocada, y la vuelve pulsable.
     fn fondo_de_fila(&mut self, i: usize, r: Rect, limite: Rect) {
         let accion = Accion::Fila(i);
         let marco = r.margen(self.p(MARGEN), 0);
         let suena = self.app.panel.fila(i).is_some_and(|f| self.app.es_la_que_suena(f));
         let elegida = self.app.panel.elegida == Some(i);
-        let encima = self.encima(accion) || self.encima(Accion::ReproducirFila(i));
+        let encima = self.encima_de_fila(i);
         if elegida && self.app.con_teclado && self.app.foco == Foco::Panel {
             self.redondo(marco, 8, self.t.acento);
             self.redondo(marco.margen(self.p(2), self.p(2)), 6, self.t.elegida);
@@ -229,7 +300,7 @@ impl Obra<'_> {
     fn pista(&mut self, i: usize, fila: Fila, p: &Pista, r: Rect, limite: Rect) {
         self.fondo_de_fila(i, r, limite);
         let suena = self.app.es_la_que_suena(fila);
-        let encima = self.encima(Accion::Fila(i)) || self.encima(Accion::ReproducirFila(i));
+        let encima = self.encima_de_fila(i);
         let (fuerte, suave) = if p.disponible {
             (self.t.texto, self.t.suave)
         } else {
@@ -259,11 +330,19 @@ impl Obra<'_> {
             self.caratula(&p.imagen, caratula, 5, self.t.hueco, Icono::Nota);
             x = caratula.derecha() + self.p(12);
         }
-        let duracion = Rect::nuevo(r.derecha() - self.p(30 + 56), r.y, self.p(56), r.al);
+        let mut fin = r.derecha() - self.p(30);
+        let mut an_duracion = self.p(56);
+        if matches!(fila, Fila::Sugerida(_)) {
+            fin = self.boton_de_agregar(i, p, r, limite) - self.p(16);
+            if r.an < self.p(CON_DURACION) {
+                an_duracion = 0;
+            }
+        }
+        let duracion = Rect::nuevo(fin - an_duracion, r.y, an_duracion, r.al);
         if p.duracion_ms > 0 {
             self.texto(duracion, &tiempo::duracion(p.duracion_ms), Fuente::Menuda, suave, Lado::Derecha);
         }
-        let libre = duracion.derecha() - self.p(56) - x;
+        let libre = duracion.x - x;
         let con_album = !p.album.is_empty() && r.an >= self.p(CON_ALBUM);
         let an = if con_album { libre * 53 / 100 } else { libre };
         let titulo = Rect::nuevo(x, r.y + self.p(7), an, self.p(20));
@@ -285,8 +364,10 @@ impl Obra<'_> {
 
     /// Fila cuyo contenido viene en camino.
     fn pista_por_llegar(&mut self, fila: Fila, r: Rect) {
-        if let Fila::Pista(n) = fila {
-            self.numero(n, r, mezclar(self.t.hoja, self.t.suave, 120));
+        if let Fila::Pista(n) | Fila::Sugerida(n) = fila {
+            if matches!(fila, Fila::Pista(_)) {
+                self.numero(n, r, mezclar(self.t.hoja, self.t.suave, 120));
+            }
             let mut x = r.x + self.p(EJE + 30);
             if self.con_caratulas() {
                 let lado = self.p(38);

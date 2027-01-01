@@ -124,6 +124,10 @@ Una canción elegida en el buscador suena sola y después Spotify sigue con otra
 menú, hace lo mismo desde cualquier parte. Para eso, **Autoplay** tiene que estar encendido en la configuración de la app
 de Spotify. Si al terminar no sigue ninguna, Sonus te lo recuerda.
 
+Al final de cada playlist que puedes cambiar hay cinco canciones para agregarle, con un botón **Agregar** en cada una.
+Son otras canciones de sus mismos artistas, y cuando la playlist termina y Spotify sigue solo, las que él eligió. **Ver
+otras** las cambia.
+
 En los ajustes puedes hacer que parta con el equipo, igualar el volumen entre canciones y elegir colores claros u
 oscuros. Si no eliges, siguen a los del sistema.
 

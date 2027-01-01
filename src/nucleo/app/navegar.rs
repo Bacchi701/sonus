@@ -171,6 +171,7 @@ impl App {
         {
             self.panel.encabezado = encabezado_de(&f);
         }
+        self.quizas_se_pueda_agregar();
         self.ensuciar(Sucio::TODO);
     }
 
@@ -212,6 +213,7 @@ impl App {
             self.pedir(asunto, peticion);
         }
         self.preguntar_guardadas(desde, hasta);
+        self.sugerir();
     }
 
     /// Vuelve a pedir lo que se está mirando.
@@ -280,8 +282,12 @@ impl App {
                 if let Ok(Datos::Usuario(id)) = respuesta {
                     self.ajustes.usuario = id;
                     self.efecto(Efecto::GuardarAjustes);
+                    self.quizas_se_pueda_agregar();
                 }
                 return;
+            }
+            Asunto::Sugeridas { vuelta, artista, desde } => {
+                return self.llegaron_sugeridas(vuelta, artista, desde, respuesta);
             }
             Asunto::Guardada { uri, .. } => {
                 if let Ok(Datos::Guardada(valor)) = respuesta
@@ -329,6 +335,7 @@ impl App {
             }
             Ok(_) => self.biblioteca.fallo(seccion),
         }
+        self.quizas_se_pueda_agregar();
         self.acomodar();
         self.ensuciar(Sucio::BIBLIOTECA);
     }
@@ -345,6 +352,7 @@ impl App {
         };
         // Puede ser para la pantalla actual o para una que quedó en el historial.
         let actual = self.panel.vuelta == vuelta;
+        let final_a_la_vista = self.panel.donde_sugiere().filter(|_| actual && self.se_ven_sugeridas());
         let panel = if actual {
             &mut self.panel
         } else {
@@ -390,9 +398,21 @@ impl App {
         }
         if actual {
             self.completar_encabezado();
+            if let Some(antes) = final_a_la_vista {
+                self.sujetar_el_final(antes);
+            }
             self.acomodar();
             self.cargar_visible();
             self.ensuciar(Sucio::PANEL);
+        }
+    }
+
+    /// La playlist creció mientras se miraba su final. Se corre lo mismo, para que lo que está bajo el puntero siga ahí.
+    fn sujetar_el_final(&mut self, antes: usize) {
+        let (Some(ahora), Some(m)) = (self.panel.donde_sugiere(), self.medidas) else { return };
+        if ahora > antes {
+            self.panel.desplazamiento += self.panel.arriba(ahora, &m) - self.panel.arriba(antes, &m);
+            self.panel.elegida = self.panel.elegida.map(|i| if i >= antes { i + ahora - antes } else { i });
         }
     }
 
