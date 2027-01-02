@@ -16,8 +16,9 @@ jobs:
       fail-fast: false
       matrix:
         equipo: [windows-2025, windows-11-arm]
+        nivel: [Default, High]
     runs-on: ${{ matrix.equipo }}
-    timeout-minutes: 20
+    timeout-minutes: 8
     defaults:
       run:
         shell: pwsh
@@ -51,10 +52,8 @@ jobs:
           & $d -SignatureUpdate | Select-Object -Last 2
           Bajar
           (Get-FileHash $exe).Hash
-          Estado
-          Pasar 'sin la nube'
           Get-MpPreference | Select-Object -ExpandProperty ExclusionPath -ErrorAction Ignore | ForEach-Object { Remove-MpPreference -ExclusionPath $_ }
-          Set-MpPreference -MAPSReporting Advanced -SubmitSamplesConsent SendSafeSamples -DisableBlockAtFirstSeen $false -CloudExtendedTimeout 50
+          Set-MpPreference -MAPSReporting Advanced -SubmitSamplesConsent SendSafeSamples -DisableBlockAtFirstSeen $false -CloudExtendedTimeout 50 -CloudBlockLevel ${{ matrix.nivel }}
           Set-MpPreference -DisableRealtimeMonitoring $false -DisableIOAVProtection $false
           Start-Sleep 20
           & $d -ValidateMapsConnection
@@ -65,9 +64,16 @@ jobs:
           Start-Sleep 20
           Pasar 'bajado de nuevo con la protección encendida'
           "=== abrirlo"
-          try { $p = Start-Process $exe -PassThru; Start-Sleep 60; "abrió, id $($p.Id)" } catch { "no abrió: $_" }
+          # Sin colgar de esta consola, que si no el paso no termina nunca.
+          $r = Invoke-CimMethod Win32_Process -MethodName Create -Arguments @{ CommandLine = $exe }
+          "resultado $($r.ReturnValue)"
+          Start-Sleep 45
           Get-Process Sonus -ErrorAction Ignore | Format-List Id, Path
           Test-Path "$env:LOCALAPPDATA\Programs\Sonus\Sonus.exe"
           Pasar 'después de abrirlo'
+          & $d -Scan -ScanType 3 -File "$env:LOCALAPPDATA\Programs\Sonus\Sonus.exe" -DisableRemediation | Out-String
           Get-WinEvent -LogName 'Microsoft-Windows-Windows Defender/Operational' -MaxEvents 60 -ErrorAction Ignore |
             Where-Object Id -in 1006,1007,1015,1116,1117,2050,2051 | Format-List TimeCreated, Id, Message
+          Get-Process Sonus -ErrorAction Ignore | Stop-Process -Force
+          'fin'
+          exit 0
